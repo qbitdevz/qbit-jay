@@ -838,6 +838,8 @@ func (s *Server) handleAddObservation(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrObservationTitleRequired),
 			errors.Is(err, store.ErrObservationContentRequired):
 			jsonError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, store.ErrObservationTooLarge):
+			jsonError(w, http.StatusRequestEntityTooLarge, err.Error())
 		case errors.Is(err, store.ErrObservationOperationConflict):
 			jsonError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, store.ErrObservationOperationExpired):
@@ -1073,6 +1075,8 @@ func (s *Server) handleUpdateObservation(w http.ResponseWriter, r *http.Request)
 	obs, err := s.store.UpdateObservationForProject(id, r.URL.Query().Get("expected_project"), body)
 	if err != nil {
 		switch {
+		case errors.Is(err, store.ErrObservationTooLarge):
+			jsonError(w, http.StatusRequestEntityTooLarge, err.Error())
 		case errors.Is(err, store.ErrExpectedProjectRequired),
 			errors.Is(err, store.ErrObservationTitleRequired),
 			errors.Is(err, store.ErrObservationContentRequired),

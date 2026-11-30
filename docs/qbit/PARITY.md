@@ -17,12 +17,12 @@ Base: upstream Engram `11521f4`. Evidence comes from the green CI suites on `mai
 | 9 | `doctor`, project aliases and merges, `consolidate`, `conflicts`, `prune`, `rescue-ownership` | `cmd/qbit-jay` and `internal/diagnostic` suites | `doctor` in temp HOME | Met by tests |
 | 10 | Protocol instructions, `memory-protocol` skills, agent contract | memory-protocol ownership tests, agent contract check | — | Met |
 | 11 | Import from `~/.engram` and `ENGRAM_*` fallback | `internal/qbit/engramimport`, `internal/qbit/env` guard and precedence tests | import keeps the source hash, works with the source open, `--force` keeps the db on a corrupt source (T0.5 L10) | Met |
-| 12 | gentle-ai compatibility (`GENTLE_AI_ENGRAM_BIN`; the spec said `ENGRAM_BIN`) | `internal/qbit/compat` (12 tests) | real gentle-ai 5.1.0 in a temp HOME (T0.6 L6) | Met with known gaps: G3 (mirrors over 50,000 bytes are truncated), G7 duplicate entries in gentle-ai's default setup mode |
+| 12 | gentle-ai compatibility (`GENTLE_AI_ENGRAM_BIN`; the spec said `ENGRAM_BIN`) | `internal/qbit/compat` (12 tests) | real gentle-ai 5.1.0 in a temp HOME (T0.6 L6) | Met with known gaps: G7 duplicate entries in gentle-ai's default setup mode |
 | 13 | Windows, macOS and Linux (including WSL) | CI on ubuntu, macOS ARM64 and windows-2025; baseline in WSL | install scripts tested on Linux and Windows PowerShell 5.1 and 7 (T0.9a L9) | Met in CI; real-machine run pending |
 
 ## Known gaps carried into Phase 1
 
-- G3 / H2: ODD mirrors over 50,000 bytes are stored truncated (`... [truncated]`). A test pins today's behavior.
+- G3 / H2: fixed in Phase 1 M1 for ODD mirrors (`odd/*/tasks`, up to 1,000,000 bytes, explicit error above). Replication through sync and Cloud (M1 T2) is still open.
 - E2: Spanish queries against English memories get 0 % recall (`docs/qbit/BASELINE.md`).
 - Real-machine checks: the user's WSL with gentle-ai and `eco-update`, Claude Code, Codex and OpenCode end to end, a real terminal for the TUI.
 - Follow-ups recorded in `odd/tasks/qbit-jay-fase-0-rest.md` (telemetry degradation warnings, setup manifest atomicity, restore leaving the Pi plugin directory).

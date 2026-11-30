@@ -1697,6 +1697,14 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 			}
 		}
 
+		// Admission before any write: a document topic_key above its hard limit
+		// is rejected, never truncated, and nothing (not even an implicit
+		// session) is created.
+		truncation, truncationErr := s.ContentTruncationForTopic(content, topicKey)
+		if truncationErr != nil {
+			return mcp.NewToolResultError("Failed to save: " + truncationErr.Error()), nil
+		}
+
 		provenance := captureProjectEvidence(s, detRes, sessionID, projectChoice, cfg.DefaultProject)
 		_ = ensureImplicitSessionWithCWD(s, sessionID, project, provenance)
 
@@ -1712,8 +1720,6 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 				}
 			}
 		}
-
-		truncation := s.ContentTruncation(content)
 
 		var saveStarted time.Time
 		if timing != nil {
@@ -1896,15 +1902,19 @@ func handleUpdate(s *store.Store, _ MCPConfig) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("provide at least one field to update"), nil
 		}
 
-		var truncation *store.TruncationMetadata
-		if update.Content != nil {
-			metadata := s.ContentTruncation(*update.Content)
-			truncation = &metadata
-		}
-
 		obs, err := s.UpdateObservationForProject(id, expected, update)
 		if err != nil {
 			return mcp.NewToolResultError("Failed to update memory: " + err.Error()), nil
+		}
+
+		var truncation *store.TruncationMetadata
+		if update.Content != nil {
+			topic := ""
+			if obs.TopicKey != nil {
+				topic = *obs.TopicKey
+			}
+			metadata, _ := s.ContentTruncationForTopic(*update.Content, topic)
+			truncation = &metadata
 		}
 
 		msg := fmt.Sprintf("Memory updated: #%d %q (%s, scope=%s)", obs.ID, obs.Title, obs.Type, obs.Scope)

@@ -815,6 +815,7 @@ func main() {
 	if dir := env.Get("DATA_DIR"); strings.TrimSpace(dir) != "" {
 		cfg.DataDir = dir
 	}
+	cfg = applyDocumentEnv(cfg)
 
 	if os.Args[1] == "instance-id" {
 		id, err := store.EnsureInstanceID(cfg.DataDir)
@@ -1785,7 +1786,11 @@ func cmdSave(cfg store.Config) {
 		fatal(err)
 		return
 	}
-	truncation := s.ContentTruncation(content)
+	truncation, err := s.ContentTruncationForTopic(content, topicKey)
+	if err != nil {
+		fatal(err)
+		return
+	}
 	id, err := storeAddObservation(s, store.AddObservationParams{
 		ProjectProvenance: provenance,
 		SessionID:         sessionID,

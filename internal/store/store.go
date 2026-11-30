@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -877,9 +878,18 @@ func (d *ExportData) UnmarshalJSON(data []byte) error {
 type Config struct {
 	DataDir              string
 	MaxObservationLength int
-	MaxContextResults    int
-	MaxSearchResults     int
-	DedupeWindow         time.Duration
+	// DocumentMaxLength is the hard byte limit for observations whose topic_key
+	// matches DocumentTopicPatterns. Content above it is rejected with
+	// ObservationTooLargeError instead of truncated. A value at or below
+	// MaxObservationLength (including zero) disables the document limit and
+	// keeps the upstream truncating behavior for every observation.
+	DocumentMaxLength int
+	// DocumentTopicPatterns are path.Match globs applied to the normalized
+	// topic_key (for example "odd/*/tasks").
+	DocumentTopicPatterns []string
+	MaxContextResults     int
+	MaxSearchResults      int
+	DedupeWindow          time.Duration
 }
 
 func DefaultConfig() (Config, error) {
@@ -888,11 +898,13 @@ func DefaultConfig() (Config, error) {
 		return Config{}, fmt.Errorf("engram: determine home directory: %w", err)
 	}
 	return Config{
-		DataDir:              filepath.Join(home, paths.DataDirName),
-		MaxObservationLength: 50000,
-		MaxContextResults:    20,
-		MaxSearchResults:     20,
-		DedupeWindow:         15 * time.Minute,
+		DataDir:               filepath.Join(home, paths.DataDirName),
+		MaxObservationLength:  50000,
+		DocumentMaxLength:     DefaultDocumentMaxLength,
+		DocumentTopicPatterns: DefaultDocumentTopicPatterns(),
+		MaxContextResults:     20,
+		MaxSearchResults:      20,
+		DedupeWindow:          15 * time.Minute,
 	}, nil
 }
 
@@ -901,11 +913,13 @@ func DefaultConfig() (Config, error) {
 // through alternative means.
 func FallbackConfig(dataDir string) Config {
 	return Config{
-		DataDir:              dataDir,
-		MaxObservationLength: 50000,
-		MaxContextResults:    20,
-		MaxSearchResults:     20,
-		DedupeWindow:         15 * time.Minute,
+		DataDir:               dataDir,
+		MaxObservationLength:  50000,
+		DocumentMaxLength:     DefaultDocumentMaxLength,
+		DocumentTopicPatterns: DefaultDocumentTopicPatterns(),
+		MaxContextResults:     20,
+		MaxSearchResults:      20,
+		DedupeWindow:          15 * time.Minute,
 	}
 }
 
@@ -4653,7 +4667,10 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 func (s *Store) prepareObservationBody(p AddObservationParams) (string, string, error) {
 	// Strip <private>...</private> tags before persisting ANYTHING.
 	title := stripPrivateTags(p.Title)
-	content, _ := s.prepareStoredContent(p.Content)
+	content, _, err := s.prepareStoredContentForTopic(p.Content, p.TopicKey)
+	if err != nil {
+		return "", "", err
+	}
 
 	// The title guard runs on the post-strip title so redaction cannot turn a
 	// valid title into an empty one behind our back. Persisting a titleless
@@ -5401,10 +5418,19 @@ func (s *Store) AddPromptIfMissing(p AddPromptParams) (int64, bool, error) {
 	return promptID, inserted, nil
 }
 
-// ContentTruncation returns the byte-based truncation metadata used by storage writes.
+// ContentTruncation returns the byte-based truncation metadata used by storage
+// writes for ordinary (non-document) observations.
 func (s *Store) ContentTruncation(content string) TruncationMetadata {
 	_, metadata := s.prepareStoredContent(content)
 	return metadata
+}
+
+// ContentTruncationForTopic is ContentTruncation for an observation stored
+// under topicKey. For a document topic_key it reports the document limit and
+// returns ObservationTooLargeError above it.
+func (s *Store) ContentTruncationForTopic(content, topicKey string) (TruncationMetadata, error) {
+	_, metadata, err := s.prepareStoredContentForTopic(content, topicKey)
+	return metadata, err
 }
 
 func (s *Store) prepareStoredContent(content string) (string, TruncationMetadata) {
@@ -5415,6 +5441,81 @@ func (s *Store) prepareStoredContent(content string) (string, TruncationMetadata
 		Truncated:     len(content) > s.cfg.MaxObservationLength,
 	}
 	return truncateContent(content, s.cfg.MaxObservationLength), metadata
+}
+
+// prepareStoredContentForTopic strips private tags, then either truncates
+// (ordinary topics, upstream behavior) or rejects (document topics above the
+// document limit).
+func (s *Store) prepareStoredContentForTopic(content, topicKey string) (string, TruncationMetadata, error) {
+	if !s.isDocumentTopic(topicKey) {
+		out, metadata := s.prepareStoredContent(content)
+		return out, metadata, nil
+	}
+	content = stripPrivateTags(content)
+	limit := s.cfg.DocumentMaxLength
+	metadata := TruncationMetadata{OriginalBytes: len(content), LimitBytes: limit}
+	if len(content) > limit {
+		return "", metadata, &ObservationTooLargeError{TopicKey: normalizeTopicKey(topicKey), Bytes: len(content), LimitBytes: limit}
+	}
+	return content, metadata, nil
+}
+
+// DefaultDocumentMaxLength is the default hard limit for document observations.
+const DefaultDocumentMaxLength = 1_000_000
+
+// DefaultDocumentTopicPatterns returns the default document topic_key globs.
+func DefaultDocumentTopicPatterns() []string { return []string{"odd/*/tasks"} }
+
+// ErrObservationTooLarge matches ObservationTooLargeError with errors.Is.
+var ErrObservationTooLarge = errors.New("document observation too large")
+
+// ObservationTooLargeError reports content above the hard limit of a document
+// topic_key. Nothing is stored when it is returned.
+type ObservationTooLargeError struct {
+	TopicKey   string
+	Bytes      int
+	LimitBytes int
+}
+
+func (e *ObservationTooLargeError) Error() string {
+	return fmt.Sprintf("document observation too large: content is %d bytes, the limit for topic_key %q is %d bytes (QBIT_JAY_DOCUMENT_MAX_LENGTH); nothing was saved",
+		e.Bytes, e.TopicKey, e.LimitBytes)
+}
+
+func (e *ObservationTooLargeError) Is(target error) bool { return target == ErrObservationTooLarge }
+
+// isDocumentTopic reports whether topicKey matches a document pattern and the
+// document limit is enabled.
+func (s *Store) isDocumentTopic(topicKey string) bool {
+	if s.cfg.DocumentMaxLength <= s.cfg.MaxObservationLength {
+		return false
+	}
+	key := normalizeTopicKey(topicKey)
+	if key == "" {
+		return false
+	}
+	for _, pattern := range s.cfg.DocumentTopicPatterns {
+		if ok, err := path.Match(strings.TrimSpace(pattern), key); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// contentLimitForTopic is the byte limit that applies to topicKey.
+func (s *Store) contentLimitForTopic(topicKey string) int {
+	if s.isDocumentTopic(topicKey) {
+		return s.cfg.DocumentMaxLength
+	}
+	return s.cfg.MaxObservationLength
+}
+
+// maxContentLimit is the largest limit any topic can have.
+func (s *Store) maxContentLimit() int {
+	if s.cfg.DocumentMaxLength > s.cfg.MaxObservationLength && len(s.cfg.DocumentTopicPatterns) > 0 {
+		return s.cfg.DocumentMaxLength
+	}
+	return s.cfg.MaxObservationLength
 }
 
 const observationTruncationMarker = "... [truncated]"
@@ -5809,8 +5910,19 @@ func (s *Store) validateObservationUpdate(p UpdateObservationParams) error {
 	if hasFindReplace && p.Content != nil {
 		return ErrObservationFindReplaceContentConflict
 	}
-	if hasFindReplace && (len(*p.Find) > s.cfg.MaxObservationLength || len(*p.Replace) > s.cfg.MaxObservationLength) {
-		return ErrObservationFindReplaceInputTooLarge
+	if hasFindReplace {
+		// Cheap pre-check before the transaction. The stored row's topic_key is
+		// unknown here, so without an explicit topic_key only the widest limit
+		// can be enforced; updateObservationTx re-checks against the exact one.
+		var limit int
+		if p.TopicKey != nil {
+			limit = s.contentLimitForTopic(*p.TopicKey)
+		} else {
+			limit = s.maxContentLimit()
+		}
+		if len(*p.Find) > limit || len(*p.Replace) > limit {
+			return ErrObservationFindReplaceInputTooLarge
+		}
 	}
 	if p.Title != nil {
 		if err := ValidateObservationTitle(stripPrivateTags(*p.Title)); err != nil {
@@ -5854,12 +5966,24 @@ func (s *Store) updateObservationTx(tx *sql.Tx, id int64, p UpdateObservationPar
 	if p.Title != nil {
 		title = stripPrivateTags(*p.Title)
 	}
+	// The limit follows the topic_key the row will have after this update.
+	effectiveTopic := topicKey
+	if p.TopicKey != nil {
+		effectiveTopic = *p.TopicKey
+	}
 	if p.Content != nil {
-		content, _ = s.prepareStoredContent(*p.Content)
+		content, _, err = s.prepareStoredContentForTopic(*p.Content, effectiveTopic)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if p.Find != nil {
+		limit := s.contentLimitForTopic(effectiveTopic)
+		if len(*p.Find) > limit || len(*p.Replace) > limit {
+			return nil, ErrObservationFindReplaceInputTooLarge
+		}
 		var contentNoop bool
-		content, contentNoop, err = replaceObservationContent(content, *p.Find, *p.Replace, s.cfg.MaxObservationLength)
+		content, contentNoop, err = replaceObservationContent(content, *p.Find, *p.Replace, limit)
 		if err != nil {
 			return nil, err
 		}
