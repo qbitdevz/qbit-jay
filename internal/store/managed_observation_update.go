@@ -119,6 +119,10 @@ func (s *Store) UpdateManagedRuntimeObservation(ctx context.Context, scope Manag
 				topic = *update.Changes.TopicKey
 			} else {
 				current, getErr := s.getObservationTx(tx, update.ID)
+				if errors.Is(getErr, sql.ErrNoRows) {
+					// Same outcome the update itself gives for a missing id.
+					return ErrObservationNotFound
+				}
 				if getErr != nil {
 					return getErr
 				}

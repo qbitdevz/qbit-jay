@@ -127,3 +127,32 @@ func TestManagedObservationUpdateDocumentLimit(t *testing.T) {
 		t.Fatalf("managed update stored %d bytes, want %d", len(got.Content), len(mirror))
 	}
 }
+
+// Content edit without a topic_key on an id that does not exist: the response
+// must be the one the baseline gave (the lookup that finds the stored topic_key
+// must not change the status mapping).
+func TestManagedObservationUpdateContentOnMissingObservation(t *testing.T) {
+	st := newServerTestStore(t)
+	const token = "managed-edit-missing"
+	srv := New(st, 0)
+	srv.SetSessionOwnedToken(token)
+	scope := store.ManagedRuntimeScope{Root: "root", Project: "project", Directory: t.TempDir(), Mode: store.SessionOwnershipProjectOwned}
+	host := store.ManagedRuntimeHost{PID: 12, Start: "fixture-start", Domain: "fixture-domain"}
+	id, _, err := st.AttachManagedRuntime(scope, host, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope.EffectiveID = id
+	data, _ := json.Marshal(map[string]any{
+		"scope": scope, "host": host, "operation_id": "missing",
+		"update": map[string]any{"id": 987654, "expected_project": scope.Project, "changes": map[string]string{"content": "new content"}},
+	})
+	r := httptest.NewRequest(http.MethodPost, "/internal/managed-runtime/update", strings.NewReader(string(data)))
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, r)
+	t.Logf("missing observation: %d %s", w.Code, w.Body)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "managed observation not found") {
+		t.Fatalf("missing observation: got %d %s, want 404 managed observation not found", w.Code, w.Body)
+	}
+}
