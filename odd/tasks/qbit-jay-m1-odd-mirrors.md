@@ -26,7 +26,7 @@ Source text (verbatim):
 ## Tasks
 
 - [x] T1 (S1, S2, S3, S5 local part) Store/MCP/HTTP: per-topic-pattern limit, explicit error above the hard limit, previews unchanged, config + env (`QBIT_JAY_*` with `ENGRAM_*` fallback), update the Phase 0 compat test that pinned truncation, docs. Route: worker. Commit: 947b795
-- [x] T2 (S4, S5 replication part) Sync chunks and Cloud push limits replicate a 120,000-character mirror; tests. Route: inline or worker after T1. Commit: PLACEHOLDER
+- [x] T2 (S4, S5 replication part) Sync chunks and Cloud push limits replicate a 120,000-character mirror; tests. Route: inline or worker after T1. Commit: 88ad7b3
 - [ ] T3 Evidence: E1 context bytes unchanged vs baseline, UPSTREAM-DELTA/CHANGELOG entry, PR. Route: inline. Commit: —
 
 ## Log
