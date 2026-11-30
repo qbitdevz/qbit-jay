@@ -5991,6 +5991,14 @@ func (s *Store) updateObservationTx(tx *sql.Tx, id int64, p UpdateObservationPar
 			return obs, nil
 		}
 	}
+	// Moving a document to a topic_key with a lower limit without new content
+	// would leave content above that limit under the new key (and the next save
+	// would truncate it). Reject it with the same explicit error instead.
+	if p.TopicKey != nil && p.Content == nil {
+		if newLimit := s.contentLimitForTopic(effectiveTopic); newLimit < s.contentLimitForTopic(topicKey) && len(content) > newLimit {
+			return nil, &ObservationTooLargeError{TopicKey: normalizeTopicKey(effectiveTopic), Bytes: len(content), LimitBytes: newLimit}
+		}
+	}
 	if p.Project != nil {
 		requestedProject, _ := NormalizeProject(*p.Project)
 		if requestedProject != project {

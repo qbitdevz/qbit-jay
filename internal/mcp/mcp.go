@@ -1913,7 +1913,13 @@ func handleUpdate(s *store.Store, _ MCPConfig) server.ToolHandlerFunc {
 			if obs.TopicKey != nil {
 				topic = *obs.TopicKey
 			}
-			metadata, _ := s.ContentTruncationForTopic(*update.Content, topic)
+			// UpdateObservationForProject above already enforced the document
+			// limit and returned its error, so a failure here is not expected;
+			// still report it instead of discarding it.
+			metadata, truncErr := s.ContentTruncationForTopic(*update.Content, topic)
+			if truncErr != nil {
+				return mcp.NewToolResultError("Failed to update memory: " + truncErr.Error()), nil
+			}
 			truncation = &metadata
 		}
 

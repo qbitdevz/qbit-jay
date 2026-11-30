@@ -235,3 +235,48 @@ func TestDocumentMirrorPreviewsKeepTheirSize(t *testing.T) {
 	}
 	t.Logf("context bytes: %d (unchanged)", len(withDoc))
 }
+
+// L6: moving a document to a topic_key with a lower limit, without new content,
+// is rejected with the same explicit error when the content exceeds that limit.
+func TestUpdateTopicKeyFromDocumentToPlainRejectedWhenContentTooLarge(t *testing.T) {
+	s := newDocStore(t)
+	content := validMirror(120_000)
+	id, err := addDoc(s, docTopic, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := "architecture/plain"
+	_, err = s.UpdateObservation(id, UpdateObservationParams{TopicKey: &plain})
+	var tooLarge *ObservationTooLargeError
+	if !errors.As(err, &tooLarge) || !errors.Is(err, ErrObservationTooLarge) {
+		t.Fatalf("err = %v, want ObservationTooLargeError", err)
+	}
+	if tooLarge.Bytes != len(content) || tooLarge.LimitBytes != 50_000 {
+		t.Fatalf("error = %+v, want %d bytes against limit 50000", tooLarge, len(content))
+	}
+	after, _ := s.GetObservation(id)
+	if after.Content != content || after.TopicKey == nil || *after.TopicKey != docTopic || after.RevisionCount != 1 {
+		t.Fatalf("rejected update changed the row: topic=%v rev=%d", after.TopicKey, after.RevisionCount)
+	}
+}
+
+func TestUpdateTopicKeyFromDocumentToPlainAllowedWhenContentFits(t *testing.T) {
+	s := newDocStore(t)
+	id, err := addDoc(s, docTopic, validMirror(40_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := "architecture/plain"
+	if _, err := s.UpdateObservation(id, UpdateObservationParams{TopicKey: &plain}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	// Document to document and plain to document stay allowed with large content.
+	big, err := addDoc(s, docTopic+"2", validMirror(120_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "odd/other/tasks"
+	if _, err := s.UpdateObservation(big, UpdateObservationParams{TopicKey: &other}); err != nil {
+		t.Fatalf("document to document: %v", err)
+	}
+}

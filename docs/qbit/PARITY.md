@@ -22,7 +22,7 @@ Base: upstream Engram `11521f4`. Evidence comes from the green CI suites on `mai
 
 ## Known gaps carried into Phase 1
 
-- G3 / H2: fixed in Phase 1 M1 for ODD mirrors (`odd/*/tasks`, up to 1,000,000 bytes, explicit error above). Replication through sync and Cloud (M1 T2) is still open.
+- G3 / H2: fixed in Phase 1 M1 for ODD mirrors (`odd/*/tasks`, up to 1,000,000 bytes, explicit error above). Replication through Git Sync chunks and Cloud push and pull is covered by regression tests (M1 T2); the PostgreSQL leg runs in CI.
 - E2: Spanish queries against English memories get 0 % recall (`docs/qbit/BASELINE.md`).
 - Real-machine checks: the user's WSL with gentle-ai and `eco-update`, Claude Code, Codex and OpenCode end to end, a real terminal for the TUI.
 - Follow-ups recorded in `odd/tasks/qbit-jay-fase-0-rest.md` (telemetry degradation warnings, setup manifest atomicity, restore leaving the Pi plugin directory).

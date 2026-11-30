@@ -239,15 +239,16 @@ Both Sync push routes can record the enabled managed principal that submitted a 
 - [ ] `internal/cloud/autosync/*_test.go`, `internal/cloud/remote/*_test.go`, `internal/cloud/cloudserver/*_test.go`, or `internal/cloud/cloudstore/*_test.go` cover the affected boundary.
 - [ ] Cloud docs (`docs/engram-cloud/*`, `DOCS.md#cloud-cli-opt-in`, `DOCS.md#cloud-autosync`) stay aligned.
 
+## Large ODD mirrors
+
+Document observations (`QBIT_JAY_DOCUMENT_TOPIC_PATTERNS`, default `odd/*/tasks`) hold up to `QBIT_JAY_DOCUMENT_MAX_LENGTH` bytes (default 1,000,000) and replicate byte-identically on every path:
+
+- **Git Sync chunks and cloud export chunks** (`internal/sync`): no size cap on a single observation. Cloud export chunks are bounded to 4 MiB; a lone mutation above that ships in its own chunk.
+- **Cloud autosync push**: each request carries at most 100 entries (the server cap) and about 4 MiB of payload (`autosync.Config.PushBatchMaxBytes`, default `DefaultPushBatchMaxBytes`), in order, acknowledged per request. A single mutation above the budget ships alone, so several large mirrors never share one body above the server limit.
+- **Cloud server**: the default 8 MiB body limit (`QBIT_JAY_CLOUD_MAX_PUSH_BYTES`) holds a full-size mirror as a mutation (about 1.1 MB) or as a chunk (about 3.5 MB for newline-heavy text, about 6 MB for quote-only text). Text made mostly of control characters expands six to seven times when JSON-escaped and needs a larger limit; a push above the limit gets an explicit HTTP 413.
+- **Pull**: no size cap besides the 100-mutation page.
+
 ---
 
 [← Previous: Interfaces](interfaces.md) | [Next: Dashboard →](dashboard.md)
 
-## Large ODD mirrors
-
-Document observations (`QBIT_JAY_DOCUMENT_TOPIC_PATTERNS`, default `odd/*/tasks`) can hold up to `QBIT_JAY_DOCUMENT_MAX_LENGTH` bytes (default 1,000,000). They replicate byte-identically through every path:
-
-- Git Sync chunks (`internal/sync`) and cloud export chunks: no size cap on a single observation; a lone oversized mutation ships in its own chunk.
-- Cloud autosync push: pending mutations are sent in requests of at most 100 entries **and** about 4 MiB of payload (`autosync.Config.PushBatchMaxBytes`, default `DefaultPushBatchMaxBytes`), in order. A single mutation above that budget ships alone. Before this limit, ten pending 1 MB mirrors went in one body above the server's 8 MiB limit and the same page failed with HTTP 413 on every retry.
-- Cloud server: the default 8 MiB body limit (`QBIT_JAY_CLOUD_MAX_PUSH_BYTES`) holds a full-size mirror as a mutation (about 1.1 MB) or as a chunk (about 3.5 MB newline-heavy, about 6 MB quote-only). A document made mostly of control characters expands six to seven times when JSON-escaped and needs a larger `QBIT_JAY_CLOUD_MAX_PUSH_BYTES`; the server answers an explicit 413.
-- Pull has no size cap besides the 100-mutation page.

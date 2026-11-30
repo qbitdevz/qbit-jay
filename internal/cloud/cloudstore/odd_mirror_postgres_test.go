@@ -50,10 +50,13 @@ func TestODDMirrorSurvivesPostgresMutationsAndChunks(t *testing.T) {
 		"sessions":     []map[string]any{{"id": "s-1", "directory": "/tmp/s-1"}},
 		"observations": []map[string]any{observation},
 	})
-	if err := cs.WriteChunk(ctx, project, "oddmirr1", "tester", "", chunkPayload); err != nil {
+	// WriteChunk requires chunk id == chunkIDFromPayload(payload), the same
+	// helper the cloud server uses (chunkcodec.ChunkID of the payload bytes).
+	chunkID := chunkIDFromPayload(chunkPayload)
+	if err := cs.WriteChunk(ctx, project, chunkID, "tester", "", chunkPayload); err != nil {
 		t.Fatalf("write mirror chunk: %v", err)
 	}
-	stored, err := cs.ReadChunk(ctx, project, "oddmirr1")
+	stored, err := cs.ReadChunk(ctx, project, chunkID)
 	if err != nil {
 		t.Fatalf("read mirror chunk: %v", err)
 	}

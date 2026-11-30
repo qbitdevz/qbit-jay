@@ -117,8 +117,14 @@ func (s *Store) UpdateManagedRuntimeObservation(ctx context.Context, scope Manag
 			topic := ""
 			if update.Changes.TopicKey != nil {
 				topic = *update.Changes.TopicKey
-			} else if current, getErr := s.getObservationTx(tx, update.ID); getErr == nil && current.TopicKey != nil {
-				topic = *current.TopicKey
+			} else {
+				current, getErr := s.getObservationTx(tx, update.ID)
+				if getErr != nil {
+					return getErr
+				}
+				if current.TopicKey != nil {
+					topic = *current.TopicKey
+				}
 			}
 			metadata, err := s.ContentTruncationForTopic(*update.Changes.Content, topic)
 			if err != nil {

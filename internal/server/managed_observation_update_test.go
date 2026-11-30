@@ -80,3 +80,50 @@ func TestManagedObservationUpdateOwnerAndExactHost(t *testing.T) {
 	}
 	call(owned, token, valid, http.StatusInternalServerError)
 }
+
+// A managed-runtime edit of a document observation above the hard limit is an
+// explicit 413 and leaves the stored mirror untouched; at the limit it is stored
+// byte-identical, and an update without a topic_key uses the stored topic_key.
+func TestManagedObservationUpdateDocumentLimit(t *testing.T) {
+	st := newServerTestStore(t)
+	const token = "managed-edit-doc"
+	srv := New(st, 0)
+	srv.SetSessionOwnedToken(token)
+	scope := store.ManagedRuntimeScope{Root: "root", Project: "project", Directory: t.TempDir(), Mode: store.SessionOwnershipProjectOwned}
+	host := store.ManagedRuntimeHost{PID: 12, Start: "fixture-start", Domain: "fixture-domain"}
+	id, _, err := st.AttachManagedRuntime(scope, host, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope.EffectiveID = id
+	observation, err := st.AddObservation(store.AddObservationParams{SessionID: id, Project: scope.Project, Title: "ODD", Content: "original", TopicKey: "odd/project/tasks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(op, content string) *httptest.ResponseRecorder {
+		t.Helper()
+		data, _ := json.Marshal(map[string]any{
+			"scope": scope, "host": host, "operation_id": op,
+			"update": map[string]any{"id": observation, "expected_project": scope.Project, "changes": map[string]string{"content": content}},
+		})
+		r := httptest.NewRequest(http.MethodPost, "/internal/managed-runtime/update", strings.NewReader(string(data)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		return w
+	}
+	huge := strings.Repeat("a", 1_000_001)
+	if w := call("too-big", huge); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "document observation too large") {
+		t.Fatalf("oversized managed update: %d %s", w.Code, w.Body)
+	}
+	if got, _ := st.GetObservation(observation); got.Content != "original" || got.RevisionCount != 1 {
+		t.Fatalf("rejected managed update changed the row: %+v", got)
+	}
+	mirror := strings.Repeat("- [x] task\n", 120_000/11) + "end"
+	if w := call("fits", mirror); w.Code != http.StatusOK {
+		t.Fatalf("managed update of a 120k mirror: %d %s", w.Code, w.Body)
+	}
+	if got, _ := st.GetObservation(observation); got.Content != mirror {
+		t.Fatalf("managed update stored %d bytes, want %d", len(got.Content), len(mirror))
+	}
+}
