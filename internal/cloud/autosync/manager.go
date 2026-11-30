@@ -203,11 +203,22 @@ type Config struct {
 	DebounceDuration       time.Duration // debounce window for dirty notifications
 	PollInterval           time.Duration // periodic freshness check while idle
 	PushBatchSize          int           // max mutations per push request
+	PushBatchMaxBytes      int           // soft byte budget of mutation payloads per push request (a single larger mutation ships alone)
 	PullBatchSize          int           // max mutations per pull request
 	MaxConsecutiveFailures int           // stop retrying after this many consecutive failures
 	BaseBackoff            time.Duration // base duration for exponential backoff
 	MaxBackoff             time.Duration // ceiling for backoff duration
 }
+
+// DefaultPushBatchMaxBytes is the soft byte budget of one mutation push request:
+// half of the cloud server's default 8 MiB body limit, which leaves room for the
+// JSON envelope and per-entry overhead. Document mirrors (up to 1,000,000 bytes)
+// therefore ship a few per request instead of all pending ones in one body.
+const DefaultPushBatchMaxBytes = 4 << 20
+
+// perEntryPushOverhead approximates the JSON envelope cost of one entry
+// (project, entity, entity_key, op and punctuation) on top of its payload.
+const perEntryPushOverhead = 512
 
 // DefaultConfig returns sensible production defaults.
 func DefaultConfig() Config {
@@ -218,6 +229,7 @@ func DefaultConfig() Config {
 		DebounceDuration:       500 * time.Millisecond,
 		PollInterval:           30 * time.Second,
 		PushBatchSize:          100,
+		PushBatchMaxBytes:      DefaultPushBatchMaxBytes,
 		PullBatchSize:          100,
 		MaxConsecutiveFailures: 10,
 		BaseBackoff:            1 * time.Second,
@@ -276,6 +288,9 @@ func New(localStore LocalStore, transport CloudTransport, cfg Config) *Manager {
 	}
 	if cfg.PullBatchSize <= 0 {
 		cfg.PullBatchSize = 100
+	}
+	if cfg.PushBatchMaxBytes <= 0 {
+		cfg.PushBatchMaxBytes = DefaultPushBatchMaxBytes
 	}
 	if cfg.MaxConsecutiveFailures <= 0 {
 		cfg.MaxConsecutiveFailures = 10
@@ -784,26 +799,62 @@ func (m *Manager) pushPage(ctx context.Context, pending []store.SyncMutation) []
 		if len(entries) == 0 {
 			continue
 		}
-		result, err := m.transport.PushMutations(entries)
-		if err != nil {
-			failures = append(failures, &projectTransportFailure{project: project, err: err})
-			continue
-		}
-		if result == nil {
-			failures = append(failures, fmt.Errorf("transport push project %q: missing accepted seqs for %d mutations", project, len(entries)))
-			continue
-		}
-		if len(result.AcceptedSeqs) != len(entries) {
-			failures = append(failures, fmt.Errorf("transport push project %q: cloud accepted %d of %d mutations; refusing to ack local seqs", project, len(result.AcceptedSeqs), len(entries)))
-			continue
-		}
-		if err := m.store.AckSyncMutationSeqs(m.cfg.TargetKey, seqs); err != nil {
-			failures = append(failures, fmt.Errorf("ack project %q: %w", project, err))
-			return failures
+		// One request per byte-bounded sub-batch, in order. A failed sub-batch stops
+		// this project so later mutations never overtake it; unacked seqs stay pending.
+		for _, sub := range splitPushByBytes(entries, seqs, m.cfg.PushBatchMaxBytes) {
+			result, err := m.transport.PushMutations(sub.entries)
+			if err != nil {
+				failures = append(failures, &projectTransportFailure{project: project, err: err})
+				break
+			}
+			if result == nil {
+				failures = append(failures, fmt.Errorf("transport push project %q: missing accepted seqs for %d mutations", project, len(sub.entries)))
+				break
+			}
+			if len(result.AcceptedSeqs) != len(sub.entries) {
+				failures = append(failures, fmt.Errorf("transport push project %q: cloud accepted %d of %d mutations; refusing to ack local seqs", project, len(result.AcceptedSeqs), len(sub.entries)))
+				break
+			}
+			if err := m.store.AckSyncMutationSeqs(m.cfg.TargetKey, sub.seqs); err != nil {
+				failures = append(failures, fmt.Errorf("ack project %q: %w", project, err))
+				return failures
+			}
 		}
 	}
 
 	return failures
+}
+
+type pushSubBatch struct {
+	entries []MutationEntry
+	seqs    []int64
+}
+
+// splitPushByBytes groups entries (kept 1:1 with seqs, order preserved) so the
+// payload bytes of each group stay within maxBytes. A single entry above the
+// budget ships alone: it is never dropped, truncated or reordered, and the
+// server's body limit remains the authority on whether it is accepted.
+func splitPushByBytes(entries []MutationEntry, seqs []int64, maxBytes int) []pushSubBatch {
+	if len(entries) == 0 {
+		return nil
+	}
+	if maxBytes <= 0 {
+		return []pushSubBatch{{entries: entries, seqs: seqs}}
+	}
+	var out []pushSubBatch
+	var cur pushSubBatch
+	curBytes := 0
+	for i, e := range entries {
+		cost := len(e.Payload) + perEntryPushOverhead
+		if len(cur.entries) > 0 && curBytes+cost > maxBytes {
+			out = append(out, cur)
+			cur, curBytes = pushSubBatch{}, 0
+		}
+		cur.entries = append(cur.entries, e)
+		cur.seqs = append(cur.seqs, seqs[i])
+		curBytes += cost
+	}
+	return append(out, cur)
 }
 
 func (m *Manager) preflightPrompt(mut store.SyncMutation, syncID, session, inbox, project string) error {
