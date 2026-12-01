@@ -1658,14 +1658,14 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		rep := ctxrank.BuildReport(configured, opts, report, git, len(context))
 		explained = &rep
 	}
-	writeContextResponse(w, context, report, wantReasons, explained)
+	writeContextResponse(w, context, report, wantReasons, wantReasons && !wantReport, explained)
 }
 
 // writeContextResponse answers with the context text and, only when the
 // caller asked for `reasons=true` and the ranker attached reasons, the
 // structured `items`. Default responses keep upstream's {"context": "..."}
 // shape, so strict clients are unaffected.
-func writeContextResponse(w http.ResponseWriter, text string, report store.ContextReport, wantReasons bool, explained *ctxrank.Report) {
+func writeContextResponse(w http.ResponseWriter, text string, report store.ContextReport, wantReasons, reportWithheld bool, explained *ctxrank.Report) {
 	body := map[string]any{"context": text}
 	if wantReasons && len(report.Items) > 0 {
 		body["items"] = report.Items
@@ -1675,6 +1675,12 @@ func writeContextResponse(w http.ResponseWriter, text string, report store.Conte
 	// were computed at all (an empty `items` is ambiguous without it).
 	if wantReasons && explained != nil {
 		body["report"] = explained
+	}
+	// A caller that asked for reasons=true without the configured bearer token
+	// gets the plain context plus an explicit marker, so "not authorized" is
+	// distinguishable from "no report to give".
+	if wantReasons && explained == nil && reportWithheld {
+		body["report_withheld"] = true
 	}
 	jsonResponse(w, http.StatusOK, body)
 }
@@ -1702,7 +1708,7 @@ func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	writeContextResponse(w, context, report, wantReasons, nil)
+	writeContextResponse(w, context, report, wantReasons, false, nil)
 }
 
 // handleListProjects serves the HTTP view of mem_list_projects (engram#675),

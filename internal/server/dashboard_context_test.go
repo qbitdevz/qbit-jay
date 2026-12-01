@@ -404,14 +404,21 @@ func TestContextReasonsReportNeedsTheTokenButPlainContextStaysOpen(t *testing.T)
 		t.Fatalf("the default read stays open and upstream-shaped: %v", plain)
 	}
 	q := "/context?project=alpha&reasons=true&cwd=" + url.QueryEscape(t.TempDir())
-	if _, has := decode(dashGet(t, srv, q, "", ""))["report"]; has {
-		t.Fatal("report must not be served without the token")
+	for _, token := range []string{"", "wrong"} {
+		body := decode(dashGet(t, srv, q, "", token))
+		if _, has := body["report"]; has {
+			t.Fatalf("report must not be served with token %q", token)
+		}
+		if body["report_withheld"] != true {
+			t.Fatalf("a withheld report must be signalled with token %q: %v", token, body)
+		}
 	}
-	if _, has := decode(dashGet(t, srv, q, "", "wrong"))["report"]; has {
-		t.Fatal("report must not be served with a wrong token")
-	}
-	if _, has := decode(dashGet(t, srv, q, "", "secret"))["report"]; !has {
+	withToken := decode(dashGet(t, srv, q, "", "secret"))
+	if _, has := withToken["report"]; !has {
 		t.Fatal("report must be served with the token")
+	}
+	if _, has := withToken["report_withheld"]; has {
+		t.Fatal("report_withheld must be absent when the report is served")
 	}
 	// No token configured: unchanged, open.
 	t.Setenv("QBIT_JAY_HTTP_TOKEN", "")
