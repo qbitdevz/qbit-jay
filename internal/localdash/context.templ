@@ -1,0 +1,236 @@
+package localdash
+
+import "strconv"
+
+// ContextPage is the session context view: what qbit-jay hands the agent when
+// a session starts in a project, in injection order, and why each memory is
+// there (design/context-view/01-ordered-ledger.html).
+templ ContextPage(v ContextView) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="dark light"/>
+			<title>Session context — qbit-jay</title>
+			@templ.Raw("<style>" + contextCSS + "</style>")
+		</head>
+		<body>
+			<div class="shell">
+				<header class="top pad">
+					<a class="brand" href="/dashboard/context">
+						@brandMark()
+						<span><b>qbit-jay</b><small>by qbitdev</small></span>
+					</a>
+					<span class="meta">local · read-only</span>
+				</header>
+				<main class="pad">
+					<div>
+						<h1>Session context</h1>
+						<p class="lede">What qbit-jay will hand the agent when a session starts in this project, in injection order, and why each memory is there.</p>
+					</div>
+					@contextForm(v)
+					switch v.State {
+						case StateOK:
+							@contextNotices(v)
+							@contextSummary(v)
+							@contextList(v)
+						case StateEmpty:
+							@contextNotices(v)
+							@contextEmpty(v)
+						case StateError:
+							@contextError(v)
+						default:
+							@contextIdle(v)
+					}
+				</main>
+				<footer class="foot">qbit-jay · local dashboard</footer>
+			</div>
+		</body>
+	</html>
+}
+
+templ brandMark() {
+	<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 42 13.5v21L24 45 6 34.5v-21Z" fill="var(--qj-panel)" stroke="var(--qj-cyan)" stroke-width="2.2"></path><path d="M15 27c0-6 4-11 10-11 4 0 7 2 8 5-3-1-5 0-6 2-1 3-4 5-8 4Z" fill="#2F6FDB"></path><ellipse cx="29" cy="30.5" rx="4" ry="5" fill="#D9923A"></ellipse><path d="M25.2 27.8c.6-2 6.4-2 7.6 0Z" fill="#8A5427"></path></svg>
+}
+
+templ acornMark() {
+	<svg viewBox="0 0 72 72" aria-hidden="true"><ellipse cx="36" cy="43" rx="17" ry="20" fill="#D9923A"></ellipse><path d="M17 33c1-11 13-14 19-14s18 3 19 14Z" fill="#8A5427"></path><path d="M36 19V10" stroke="#5B3A1E" stroke-width="4" stroke-linecap="round"></path></svg>
+}
+
+templ contextForm(v ContextView) {
+	<form class="ctl" method="get" action="/dashboard/context" aria-label="Context preview inputs">
+		<label>
+			Project
+			<select name="project">
+				if v.Input.Project == "" && v.Project == "" {
+					<option value="" selected>Choose a project</option>
+				}
+				for _, p := range v.Projects {
+					<option value={ p } selected?={ p == v.Project || p == v.Input.Project }>{ p }</option>
+				}
+			</select>
+		</label>
+		<label>
+			Working directory
+			<input class="mono" type="text" name="cwd" value={ v.Input.Cwd } placeholder="/path/to/repo (optional)" autocomplete="off" spellcheck="false"/>
+		</label>
+		<label>
+			Query (optional)
+			<input type="text" name="query" value={ v.Input.Query } maxlength="500" autocomplete="off"/>
+		</label>
+		<label>
+			Ranker
+			<select name="ranker">
+				<option value="relevance" selected?={ v.Ranker == "relevance" }>{ v.RankerOptionLabel("relevance") }</option>
+				<option value="recency" selected?={ v.Ranker == "recency" }>{ v.RankerOptionLabel("recency") }</option>
+			</select>
+		</label>
+		<button class="primary" type="submit">Preview context</button>
+	</form>
+}
+
+templ contextNotices(v ContextView) {
+	if v.Report.Fallback {
+		<div class="alert warn" role="status" data-notice="fallback">
+			<p>
+				<strong>Git signals unavailable.</strong>
+				{ " " }{ v.Report.FallbackReason }, so the branch and modified-file signals are missing. The folder, the ODD mirrors and the query still apply; every other memory is the most recent one, labelled <em>reciente</em>.
+			</p>
+		</div>
+	} else if v.Report.Git.State == "not_repo" {
+		<div class="alert info" role="status" data-notice="not-repo">
+			<p><strong>Not a git repository.</strong> { v.Report.Git.Detail }, so there are no branch or file signals.</p>
+		</div>
+	} else if v.Ranker == "relevance" && v.Input.Cwd == "" {
+		<div class="alert info" role="status" data-notice="no-cwd">
+			<p><strong>No working directory.</strong> Git signals were not read; only the ODD mirrors and the query can pull memories in.</p>
+		</div>
+	}
+}
+
+templ contextSummary(v ContextView) {
+	<section class="card" aria-label="Summary" style="display:grid;gap:1rem">
+		<div class="sum">
+			<div>
+				<div class="stat">{ strconv.Itoa(v.Report.ItemCount) }</div>
+				<div class="statlabel">
+					if v.Report.ItemCount == 1 {
+						memory injected
+					} else {
+						memories injected
+					}
+				</div>
+			</div>
+			<div>
+				if v.HasBudget() {
+					<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
+						<span class="stat">{ Number(v.Report.BytesUsed) } <span class="statlabel" style="font:400 .9rem var(--jay-font-body)">of { Number(v.Report.BudgetBytes) } bytes</span></span>
+						<span class="statlabel mono">{ strconv.Itoa(v.Percent()) }%</span>
+					</div>
+					<div class="meter" role="meter" aria-label="Bytes injected" aria-valuemin="0" aria-valuemax={ strconv.Itoa(v.Report.BudgetBytes) } aria-valuenow={ strconv.Itoa(v.Report.BytesUsed) } style="margin-top:8px">
+						<i style={ templ.SafeCSS("width:" + strconv.Itoa(v.Percent()) + "%") }></i>
+					</div>
+					<p class="hint">The budget is what the most recent memories alone would take, plus the room freed by sessions with nothing in them. Ranking never goes over it.</p>
+				} else {
+					<div>
+						<span class="stat">{ Number(v.Report.BytesUsed) } <span class="statlabel" style="font:400 .9rem var(--jay-font-body)">bytes</span></span>
+					</div>
+					<p class="hint">Recency has no budget of its own: it takes the most recent memories that fit, so there is nothing to measure the bytes against.</p>
+				}
+			</div>
+		</div>
+		<div class="chips">
+			<span class="statlabel">Signals</span>
+			if !v.AnySignal() {
+				<span class="reason recent">none active</span>
+			}
+			for _, c := range v.Chips() {
+				<span class={ "reason", templ.KV("signal", c.Signal), templ.KV("recent", !c.Signal) }>{ c.Label } &middot; { strconv.Itoa(c.Count) }</span>
+			}
+		</div>
+		<div class="sumfoot">
+			<dl>
+				<div>
+					<dt>Ranker</dt>
+					<dd class="mono">{ v.Ranker }</dd>
+					if v.Preview() {
+						<dd><span class="reason preview">preview · configured: { v.Configured }</span></dd>
+					} else {
+						<dd class="muted">configured</dd>
+					}
+				</div>
+				if v.Report.Signals.Branch != "" {
+					<div>
+						<dt>Branch</dt>
+						<dd class="mono">{ v.Report.Signals.Branch }</dd>
+					</div>
+				}
+				if v.Report.Signals.ModifiedFiles > 0 {
+					<div>
+						<dt>Modified files</dt>
+						<dd class="mono" title={ v.ShownFiles() }>{ strconv.Itoa(v.Report.Signals.ModifiedFiles) } · { v.ShownFiles() }</dd>
+					</div>
+				}
+				if v.Report.Signals.Subfolder != "" {
+					<div>
+						<dt>Folder</dt>
+						<dd class="mono">{ v.Report.Signals.Subfolder }</dd>
+					</div>
+				}
+				if v.Report.Signals.Query != "" {
+					<div>
+						<dt>Query</dt>
+						<dd>{ v.Report.Signals.Query }</dd>
+					</div>
+				}
+			</dl>
+			if v.Ranker == "recency" {
+				<span>Recency reads no signals: these are the most recent memories. <a href={ templ.SafeURL(v.Href("relevance")) }>Preview relevance</a> to see what the ranker would change.</span>
+			} else if v.Preview() {
+				<span>This is a preview: the server is configured for <strong>{ v.Configured }</strong>, so agents still receive that selection. <a href={ templ.SafeURL(v.Href(v.Configured)) }>Back to { v.Configured }</a></span>
+			}
+		</div>
+	</section>
+}
+
+templ contextList(v ContextView) {
+	<section class="card" aria-labelledby="l1" style="padding:0">
+		<h2 id="l1" style="margin:0;padding:1rem 1.4rem .6rem;font:600 1rem var(--jay-font-display)">Injection order</h2>
+		<ol class="list">
+			for i, it := range v.Items {
+				<li class="row">
+					<span class="num">{ Pos(i) }</span>
+					<span class="what">
+						<span class="title">{ it.Title }</span>
+						<span class="meta">{ Meta(it) }</span>
+					</span>
+					<span class={ "reason", templ.KV("signal", it.Reason != "reciente"), templ.KV("recent", it.Reason == "reciente") }>{ it.Reason }</span>
+				</li>
+			}
+		</ol>
+	</section>
+}
+
+templ contextEmpty(v ContextView) {
+	<section class="card empty" aria-labelledby="e1">
+		@acornMark()
+		<h2 id="e1">Nothing to inject yet</h2>
+		<p>qbit-jay has no recent memories for <strong>{ v.Project }</strong> yet, so the agent will start this session without them. Memories saved with <code>mem_save</code> appear here, in the order the agent receives them.</p>
+	</section>
+}
+
+templ contextError(v ContextView) {
+	<section class="alert danger" role="alert">
+		<p><strong>{ v.ErrorTitle }</strong> <span class="mono">{ v.ErrorDetail }</span></p>
+		<a class="btn" href={ templ.SafeURL(v.Href(v.Input.Ranker)) }>Try again</a>
+	</section>
+}
+
+templ contextIdle(v ContextView) {
+	<section class="card empty" aria-labelledby="i1">
+		@acornMark()
+		<h2 id="i1">Choose a project to preview</h2>
+		<p>Pick a project, or give a working directory so qbit-jay can detect it, then press <strong>Preview context</strong>. Nothing is changed: the page only reads.</p>
+	</section>
+}

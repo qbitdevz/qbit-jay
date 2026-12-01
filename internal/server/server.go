@@ -27,6 +27,7 @@ import (
 
 	"github.com/qbitdevz/qbit-jay/internal/diagnostic"
 	projectpkg "github.com/qbitdevz/qbit-jay/internal/project"
+	"github.com/qbitdevz/qbit-jay/internal/qbit/ctxrank"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/env"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/product"
 	"github.com/qbitdevz/qbit-jay/internal/store"
@@ -230,6 +231,23 @@ func requireAuth(h http.HandlerFunc) http.HandlerFunc {
 
 		h(w, r)
 	}
+}
+
+// bearerAuthorized reports whether r may use a token-guarded part of an
+// otherwise open route: true when no token is configured, when the server owns
+// the session (Handler already checked its bearer), or when the request
+// carries the configured bearer token. Same comparison as requireAuth.
+func bearerAuthorized(r *http.Request) bool {
+	if r.Context().Value(ownedAuthKey{}) == true {
+		return true
+	}
+	token := env.Get("HTTP_TOKEN")
+	if token == "" {
+		return true
+	}
+	header := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	return strings.HasPrefix(header, prefix) && hmac.Equal([]byte(header[len(prefix):]), []byte(token))
 }
 
 // writeOwnershipError reports an ownership failure the client can act on, and
@@ -535,6 +553,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /internal/managed-runtime/close", s.handleManagedRuntime)
 	s.mux.HandleFunc("GET /compatibility", requireAuth(s.handleCompatibility))
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+	// Local read-only pages (M3 T4). Same access policy as GET /context.
+	s.mux.HandleFunc("GET "+dashboardContextPath, requireAuth(s.requireLoopbackHost(s.handleDashboardContext)))
 	// Pi runtime declarations and these route bindings share one Go authority.
 	s.registerRuntimeRoutes()
 
@@ -1610,6 +1630,22 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		Compact:      queryBool(r, "compact", false),
 		OlderHistory: queryBool(r, "older_history", false),
 	}
+	// M3: rank recent observations by relevance only when
+	// QBIT_JAY_CONTEXT_RANKER=relevance (the default is upstream's recency). `cwd` (also used for project detection)
+	// is where git signals are read; `query` is an optional free-text hint.
+	// The default path asks the store for no report at all: only reasons=true
+	// does, so the common request does no extra work and stays byte-identical.
+	// The report (signals, modified file names, git state) is served only to a
+	// caller that holds the bearer token when one is configured; the plain
+	// read keeps its open policy.
+	var report store.ContextReport
+	wantReasons := queryBool(r, "reasons", false)
+	wantReport := wantReasons && bearerAuthorized(r)
+	if wantReasons {
+		opts.Report = &report
+	}
+	configured := ctxrank.RankerName()
+	git := ctxrank.ApplyRanker(&opts, configured, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
 
 	context, err := contextHistoryFormatter(r.Context(), s.store, resolved.Project, scope, opts)
 	if err != nil {
@@ -1617,7 +1653,36 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jsonResponse(w, http.StatusOK, map[string]string{"context": context})
+	var explained *ctxrank.Report
+	if wantReport {
+		rep := ctxrank.BuildReport(configured, opts, report, git, len(context))
+		explained = &rep
+	}
+	writeContextResponse(w, context, report, wantReasons, wantReasons && !wantReport, explained)
+}
+
+// writeContextResponse answers with the context text and, only when the
+// caller asked for `reasons=true` and the ranker attached reasons, the
+// structured `items`. Default responses keep upstream's {"context": "..."}
+// shape, so strict clients are unaffected.
+func writeContextResponse(w http.ResponseWriter, text string, report store.ContextReport, wantReasons, reportWithheld bool, explained *ctxrank.Report) {
+	body := map[string]any{"context": text}
+	if wantReasons && len(report.Items) > 0 {
+		body["items"] = report.Items
+	}
+	// `report` (additive, reasons=true only): bytes against the budget, the
+	// fallback flag and reason, the signals in effect, and whether reasons
+	// were computed at all (an empty `items` is ambiguous without it).
+	if wantReasons && explained != nil {
+		body["report"] = explained
+	}
+	// A caller that asked for reasons=true without the configured bearer token
+	// gets the plain context plus an explicit marker, so "not authorized" is
+	// distinguishable from "no report to give".
+	if wantReasons && explained == nil && reportWithheld {
+		body["report_withheld"] = true
+	}
+	jsonResponse(w, http.StatusOK, body)
 }
 
 func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request) {
@@ -1627,7 +1692,13 @@ func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	context, err := s.store.FormatCompactionContext(r.Context(), sessionID)
+	// M3: same ranker as /context, restricted to the session's own memories.
+	// Optional `cwd` (git signals) and `query` are additive.
+	var report store.ContextReport
+	opts := store.ContextOptions{Report: &report}
+	ctxrank.Apply(&opts, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
+	wantReasons := queryBool(r, "reasons", false)
+	context, err := s.store.FormatCompactionContextWithOptions(r.Context(), sessionID, opts)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			jsonError(w, http.StatusNotFound, "session not found")
@@ -1637,7 +1708,7 @@ func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	jsonResponse(w, http.StatusOK, map[string]string{"context": context})
+	writeContextResponse(w, context, report, wantReasons, false, nil)
 }
 
 // handleListProjects serves the HTTP view of mem_list_projects (engram#675),

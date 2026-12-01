@@ -32,6 +32,7 @@ import (
 	"github.com/qbitdevz/qbit-jay/internal/diagnostic"
 	"github.com/qbitdevz/qbit-jay/internal/hostbind"
 	projectpkg "github.com/qbitdevz/qbit-jay/internal/project"
+	"github.com/qbitdevz/qbit-jay/internal/qbit/ctxrank"
 	"github.com/qbitdevz/qbit-jay/internal/store"
 	"github.com/qbitdevz/qbit-jay/internal/timeutil"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -840,6 +841,9 @@ Examples:
 				),
 				mcp.WithBoolean("compact",
 					mcp.Description("Drop the inline content preview from observation bullets to save tokens."),
+				),
+				mcp.WithString("query",
+					mcp.Description("Optional free-text hint of what you are working on. Memories matching it replace the least relevant recent ones within the same byte budget. Omit for the default context."),
 				),
 				// JW7: the old limit param was removed because handleContext never
 				// read it; max_bytes and compact ARE read and forwarded to
@@ -2255,6 +2259,7 @@ func handleContext(s *store.Store, cfg MCPConfig, activity *SessionActivity) ser
 		scope, _ := req.GetArguments()["scope"].(string)
 		compact, _ := req.GetArguments()["compact"].(bool)
 		olderHistory, _ := req.GetArguments()["older_history"].(bool)
+		query, _ := req.GetArguments()["query"].(string)
 
 		// Resolve project: validate override or auto-detect (REQ-310, REQ-311)
 		detRes, err := resolveReadProjectWithProcessOverride(s, projectOverride, cfg.DefaultProject)
@@ -2299,12 +2304,18 @@ func handleContext(s *store.Store, cfg MCPConfig, activity *SessionActivity) ser
 		if contextBudget < 1 {
 			contextBudget = 1
 		}
-		contextResult, err := contextHistoryFormatter(s, contextProject, scope, store.ContextOptions{
+		// M3: rank the recent observations by relevance (git branch/files,
+		// working subfolder, active ODD mirrors, optional query) only when
+		// QBIT_JAY_CONTEXT_RANKER=relevance; the default is upstream's recency. Git is read from the server cwd.
+		ctxOpts := store.ContextOptions{
 			MaxBytes:     contextBudget,
 			Pinned:       memContextMaxPinned,
 			Compact:      compact,
 			OlderHistory: olderHistory,
-		})
+		}
+		cwd, _ := os.Getwd()
+		ctxrank.Apply(&ctxOpts, cwd, query)
+		contextResult, err := contextHistoryFormatter(s, contextProject, scope, ctxOpts)
 		if err != nil {
 			return mcp.NewToolResultError("Failed to get context: " + err.Error()), nil
 		}
@@ -2318,6 +2329,9 @@ func handleContext(s *store.Store, cfg MCPConfig, activity *SessionActivity) ser
 
 		result := clampMemContextResult(contextResult+suffix, maxBytes)
 
+		// The tool result is what the agent reads, so the ranker's reasons
+		// are deliberately not added to it (they would cost tokens); the
+		// structured reasons live in HTTP GET /context?reasons=true.
 		return respondWithProject(detRes, result, nil), nil
 	}
 }

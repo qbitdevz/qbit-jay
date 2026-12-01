@@ -489,6 +489,9 @@ func TestMCPToolContractV1(t *testing.T) {
 	if err := removeApprovedOlderHistoryDelta(live); err != nil {
 		t.Fatal(err)
 	}
+	if err := removeApprovedContextQueryDelta(live); err != nil {
+		t.Fatal(err)
+	}
 	if err := removeApprovedOrgDelta(live); err != nil {
 		t.Fatal(err)
 	}

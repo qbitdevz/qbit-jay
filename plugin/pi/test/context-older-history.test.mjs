@@ -65,6 +65,15 @@ test("mem_context exposes optional boolean older_history and forwards explicit v
       assert.deepEqual(result.details.data, { context: "Go context unchanged" });
       assert.equal(result.content[0].text, result.details.data.context);
     }
+    // `query` is an optional string, forwarded only when given.
+    const query = tool.parameters.args[0].query;
+    assert.ok(query, "query must be model-visible");
+    assert.equal(query.kind, "Optional");
+    assert.equal(query.args[0].kind, "String");
+    requests.length = 0;
+    await execute({ project: "context-beta", query: "website v2" });
+    await execute({ project: "context-beta" });
+    assert.deepEqual(requests.map(r => r.path), ["/context?project=context-beta&query=website+v2", "/context?project=context-beta"]);
   });
 });
 

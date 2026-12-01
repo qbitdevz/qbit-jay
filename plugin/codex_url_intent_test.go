@@ -231,7 +231,8 @@ func (f codexIntentFixture) run(t *testing.T, mode, script, intent string) strin
 		t.Fatal("write private payload")
 	}
 	encoded := strings.ReplaceAll(url.QueryEscape(f.root), "+", "%20")
-	cmd.Env = append(cmd.Env, "INTENT_RAW_CWD="+f.root, "INTENT_PROJECT_URL=http://127.0.0.1:19437/project/current?cwd="+encoded)
+	cmd.Env = append(cmd.Env, "INTENT_RAW_CWD="+f.root, "INTENT_PROJECT_URL=http://127.0.0.1:19437/project/current?cwd="+encoded,
+		"INTENT_CONTEXT_URL=http://127.0.0.1:19437/context?project=intent-project&cwd="+encoded)
 	cmd.Stdin = strings.NewReader(string(input))
 	var out, diagnostic strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &diagnostic
@@ -308,7 +309,7 @@ reject() { printf "curl\n" >> "$INTENT_REJECTED"; exit 97; }
 case "$2" in
  "http://127.0.0.1:19437/health") [ "$4" = 1 ] || reject; route=/health; body='\''{"instance_id":"fixture-instance"}'\'' ;;
  "$INTENT_PROJECT_URL") [ "$4" = 2 ] || reject; route=/project/current; body='\''{"project":"intent-project","project_source":"config"}'\'' ;;
- "http://127.0.0.1:19437/context?project=intent-project") [ "$4" = 3 ] || reject; route=/context; body='\''{"context":""}'\'' ;;
+ "$INTENT_CONTEXT_URL") [ "$4" = 3 ] || reject; route=/context; body='\''{"context":""}'\'' ;;
  *) reject ;;
 esac
 printf "curl %s\n" "$route" >> "$INTENT_CALLS"

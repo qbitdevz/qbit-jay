@@ -529,6 +529,7 @@ for (const endedCount of [1, 2]) {
     }
     await runtime.compact({ sessionID: "runtime" }, { context: [] })
     assert.equal(new URL(runtime.requests.find((r) => r.path === "/context/compaction").url).searchParams.get("session_id"), effective)
+    assert.equal(new URL(runtime.requests.find((r) => r.path === "/context/compaction").url).searchParams.get("cwd"), "/work/engram")
     await runtime.dispose()
     assert.deepEqual(runtime.requests.filter((r) => r.path.endsWith("/end")).map((r) => r.path), [`/sessions/${encodeURIComponent(effective)}/end`])
   })

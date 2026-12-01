@@ -1,0 +1,21 @@
+## Memory from Previous Sessions
+
+### Recent Sessions
+- **alpha** (2026-01-01 08:00:00) [31 observations]
+- **alpha** (2026-01-04 08:00:00) [0 observations]
+- **alpha** (2026-01-03 08:00:00) [0 observations]
+
+### Recent User Prompts
+- 2026-02-01 09:02:00: third prompt
+- 2026-02-01 09:01:00: second prompt
+
+### Pinned
+- [decision] **pinned-rule**: always do the pinned thing
+
+### Recent Observations
+- [decision] **obs-30**: body of observation 30 with some padding text
+- [decision] **obs-29**: body of observation 29 with some padding text
+- [decision] **obs-28**: body of observation 28 with some padding text
+- [decision] **obs-27**: body of observation 27 with some padding text
+- [decision] **obs-26**: body of observation 26 with some padding text
+

@@ -217,6 +217,364 @@ The differences between fork and upstream are within the run-to-run
 variation already documented; they show no regression, and they do not prove
 the absence of a 5 % one (see Run-to-run variation).
 
+## M3: context by relevance (S8), after the latency and query fixes
+
+Second measurement, 2026-12-01, same evaluator (`TestEvalM3`), same corpus,
+same signal worlds and same ground truth as the first one (next section, kept
+unchanged as "before"). Code under test: `ba65ead` plus the slimmer mirror
+statement of the commit that adds this section. Same Windows machine; each
+latency table compares rows of one run, and the 10,000 run was slower overall
+than the first one (recency p95 83.5 ms against 71.7 ms), so only the
+percentages are comparable between runs.
+
+**Result: S8 is still not met.** Bytes hold. The latency gate now holds for the
+path without signals (+3.0 % and +4.1 %) and still fails when signals are
+present (+24 % to +67 %). The hit-rate gate holds at 1,000 memories and fails at
+10,000 (+6.8 points without `query`, +4.6 with it), where the first measurement
+passed it by 0.1 point.
+
+### Where the time went (10,000 memories, ms per `mem_context`, before the fix)
+
+Temporary per-stage timers in the store, removed afterwards, 120 calls per row,
+projects rotated, signals injected.
+
+| Stage | recency | relevance, no signals | git signals | git signals + query |
+| --- | --- | --- | --- | --- |
+| Recent Sessions (`recentSessions`) | 13.8 | 14.0 | 16.0 | 14.6 |
+| Pinned | 10.2 | 10.4 | 11.4 | 10.5 |
+| Recent window | 21.9 | 21.5 | 23.8 | 22.6 |
+| Prompts | 2.0 | 2.0 | 2.3 | 2.2 |
+| ODD mirror lookup | - | 10.8 | 12.3 | 11.7 |
+| Topic-key `LIKE` scan | - | - | 13.9 | 21.6 |
+| Full-text candidate searches | - | - | 75.0 | 170.9 |
+| Scoring and selection | - | 0.1 | 0.5 | 0.8 |
+| Total per call | 48.0 | 58.9 | 155.3 | 255.2 |
+
+The extra cost was entirely candidate gathering. The ODD lookup scanned every
+project row (`LIKE` is case-insensitive, so SQLite could not use the topic-key
+index); the `LIKE` scan read every row of the project; the full-text searches
+used the trigram index in `any` mode and ranked every match. There is no
+rescan of the Recent Sessions data (it is read once and reused to free bytes);
+the Sessions, Pinned, Recent window and Prompts queries are upstream's, cost
+the same in both paths, and are about 48 ms by themselves at this size.
+
+Measured on the way (same machine): a bounded lookup costs about 3 ms fixed
+plus 8 microseconds per row examined (4.1 ms at a 100-row window, 7.6 ms at 300,
+18 ms at 2,000); full-text terms cost about 3 ms each cold and grow with the
+number of matches.
+
+### What changed
+
+- No signals, no extra queries: the active ODD mirrors are read in the same
+  statement as the recent window (topic-key range on `idx_obs_topic`), so the
+  fallback runs exactly recency's queries (a test counts them). The compaction
+  context with no signals skips its candidate pool too.
+- Candidates for the signals: one statement over the title and topic key of the
+  newest 500 memories of the project, groups (`query`, git signals) capped
+  apart, at most 6 terms per group, longest first. The full-text searches and
+  the `LIKE` scan are gone. The branch's own mirror (`odd/<slug>/tasks`) is
+  found by exact key whatever its age.
+- `query` evidence: no promotion on a single body-only token; title and topic
+  key outweigh the body; query-only evidence may replace at most a quarter of
+  the window (was half). Each rule has a unit test.
+- ODD clock seam: `RelevanceContextRanker{Now: ...}`; the evaluator passes the
+  replayed session start.
+
+### Before and after
+
+Hit rate and points over recency, realistic world, 16,384 bytes (4,096 in
+brackets); "before" is the first measurement.
+
+| Size | Strategy | Before | After |
+| --- | --- | --- | --- |
+| 1,000 | git signals | 92.8 % **+18.1** (83.1 %) | 92.8 % **+18.1** (83.1 %) |
+| 1,000 | git signals + query | 88.0 % **+13.3** (80.7 %) | 89.2 % **+14.5** (80.7 %) |
+| 1,000 | query only | 71.1 % -3.6 (47.0 %) | 75.9 % +1.2 (49.4 %) |
+| 10,000 | git signals | 71.5 % **+10.1** (54.9 %) | 68.2 % **+6.8** (55.5 %) |
+| 10,000 | git signals + query | 69.4 % **+8.0** (47.7 %) | 66.0 % **+4.6** (47.0 %) |
+| 10,000 | query only | 54.9 % -6.5 (33.6 %) | 57.1 % -4.3 (36.9 %) |
+| 10,000 | ideal world, git signals | 85.4 % +24.0 | 81.0 % +19.6 |
+| 10,000 | ideal world, git signals + query | 81.5 % +20.1 | 77.4 % +16.0 |
+
+Recency and the signals-removed fallback are unchanged in every cell (74.7 % and
+61.4 % at 16,384; 0 contexts differ in the observations section). One signal at
+a time, 16,384 bytes, realistic (before in brackets): 10,000 branch +3.0 (+3.2),
+files +0.0 (+0.0), folder +5.2 (+7.1); 1,000 branch +8.4, files +0.0, folder
++18.1 (same).
+
+Latency of `FormatContextWithOptions`, 16,384 bytes, p95 and p95 against
+recency in the same run (before in brackets):
+
+| Size | Strategy | p50 ms | p95 ms | p95 vs recency | Round p95 ms |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | recency | 19.27 | 26.45 | - | 26.3 / 27.1 / 25.8 |
+| 1,000 | relevance, signals removed | 20.58 | 27.24 | **+3.0 %** (+9.5 %) | 27.6 / 28.1 / 26.2 |
+| 1,000 | relevance, git signals | 26.20 | 36.65 | +38.6 % (+165.2 %) | 37.2 / 36.8 / 35.7 |
+| 1,000 | relevance, git signals + query | 29.66 | 44.17 | +67.0 % (+346.3 %) | 44.6 / 44.5 / 42.6 |
+| 10,000 | recency | 62.03 | 83.48 | - | 78.2 / 85.3 / 85.8 |
+| 10,000 | relevance, signals removed | 63.70 | 86.89 | **+4.1 %** (+24.2 %) | 81.6 / 89.1 / 87.2 |
+| 10,000 | relevance, git signals | 75.66 | 103.87 | +24.4 % (+199.8 %) | 94.3 / 106.4 / 105.0 |
+| 10,000 | relevance, git signals + query | 87.72 | 119.03 | +42.6 % (+382.9 %) | 108.0 / 121.4 / 121.2 |
+
+The signals-removed rows are inside the +5 % gate, but the margin is thin: at
+10,000 one round is +4.4 %, +4.6 %, +1.6 %, and the run-to-run spread of the
+recency p95 is about 10 %. Three rounds of 200 calls do not prove an absence of
+a 5 % regression.
+
+Injected bytes: mean at or below recency in every row; 0 of 83 and 0 of 842
+sessions larger than recency at 16,384 and unbounded; at 4,096, 6 of 842
+sessions slightly larger (inside the cap), as before.
+
+Git signal cost, cold cache, temporary repository of 300 files, 30 calls: p50
+24.8 to 27.6 ms; at the shipping 50 ms limit 29 and 30 of 30 calls got signals
+(26 of 30 in the first measurement).
+
+### Why the gates still fail, and options
+
+- **Latency with signals.** The remaining cost is one statement that reads up
+  to 500 rows (about 12 ms at 10,000 memories and 6 ms at 1,000, p50 over the
+  signals-removed row) plus the scoring. It is bounded by the window, not by the store, but it is not within
+  5 %: a 5 % budget on a 62 ms call is 3 ms, which is the fixed cost of one
+  extra statement on this driver. Options: accept an absolute budget for the
+  path with signals (for example +15 ms at p95) and keep +5 % for the path
+  without; or give the lookup its own small index (a covering index on project,
+  title and topic key measured about 15 % faster here, not adopted: it is a
+  schema change); or cache per signal set (no help for one call per session).
+- **Hit rate at 10,000.** The bound that buys the latency also limits recall: a
+  project of 3,000 memories has most of them outside its newest 500, and only
+  title and topic-key matches are fetched. At 1,000 memories (projects under 500
+  rows) nothing is lost. The window is a latency knob: a larger one trades
+  milliseconds for recall at about 8 microseconds per row. Hit rate at other
+  window sizes was not measured; the first measurement (full-text over all ages,
+  no bound) reached +10.1 at 10,000 at +200 % latency.
+- **`query`.** The rules removed single-word body matches and halved the damage
+  (-6.5 to -4.3 at 10,000, -3.6 to +1.2 at 1,000) but a query alone still lowers
+  the hit rate at the default budget at 10,000, and it still changes 840 of 842
+  contexts. In this world half of the first prompts name a memory unrelated to
+  what the session revises; a title match on such a prompt is real evidence of
+  the wrong thing. Suggested, not applied: do not let a query alone replace
+  recent memories (require another signal to agree with it), or only when two of
+  its tokens match a title. The `query` is the only signal with this property,
+  and it is the only one an agent supplies on purpose, so the right default is
+  an open question for the user.
+- **ODD mirrors.** The clock seam works and is unit-tested (13 and 15 day cases
+  around the window, an exact-key mirror outside it). The evaluator now replays
+  the corpus dates, but the generator's mirrors are `odd/tasks/<slug>-<n>`, not
+  `odd/<feature>/tasks`, so the corpus still gives the signal nothing to find;
+  changing that would change the world (and the E2 fixture fingerprint).
+
+### Reproduce
+
+`BenchmarkContextRank` (10,000 memories; `-cpuprofile` for a profile) times the
+four strategies; `TestEvalM3` is as in the first measurement (about 3.5 minutes
+at 1,000 memories and 35 minutes at 10,000).
+
+## M3: context by relevance (S8), first measurement (before the fixes)
+
+Acceptance of spec M3 (S8): at least +10 points of E1 hit rate over recency,
+injected bytes at most recency's, `mem_context` p95 at most recency's + 5 %.
+Measured by `TestEvalM3` (`internal/qbit/eval`, `-tags eval`), 2026-12-01, on
+the code of M3 T1-T3 (`104dfbf`, `0843eab`) plus the evaluator of T5 (`92c1f6b`).
+The previous section is the second measurement, after the fixes.
+
+**Result: S8 is not met.** The hit-rate and byte gates hold on the synthetic
+corpus (with the assumptions below); the latency gate fails by a wide margin.
+
+- Machine: native Windows 11 (not the WSL of the sections above), Go
+  `go1.27.4 windows/amd64`, git `2.56.1.windows.1`, `GOTOOLCHAIN=local`. CPU
+  not re-read. Latencies are not comparable with the WSL tables; only the rows
+  of this section are comparable with each other (interleaved in one run).
+- Corpus: the E1 one (seed `20261128`, 1,000 and 10,000 memories, 83 and 842
+  audited sessions). Same audit, same needed memories, same hit-rate
+  definition (share of sessions whose context contains at least one needed
+  memory). The recency rows reproduce the WSL numbers above to the digit
+  (44.6 / 74.7 % and 30.4 / 61.4 %), so the corpus and the audit are unchanged.
+- The context is the real `FormatContextWithOptions` (what `mem_context`
+  calls) on the database replayed to its state at each session start. The
+  signals are injected through `ContextOptions.Signals`, the ranker's own input,
+  built with `ctxrank.SignalsFromStatus` (the derivation live git output also
+  goes through). Git is not involved in the hit-rate and latency runs.
+
+### How the signals are derived (assumptions of the synthetic world)
+
+A session works on one feature: the component of the first memory it revises.
+From it, `SignalsFor` builds what a person on that feature would have: branch
+`feat/<component-slug>` (in the session's language), modified files
+`src/<slug>/handler.ts`, `handler.test.ts`, `package.json`, working folder
+`src/<slug>`, and, separately, the `query` = the session's first prompt (the
+generator's own prompt text, half of which is about an unrelated memory). The
+ids, keys and titles of the needed memories never appear; a test checks it.
+
+Each of branch, files and folder is independently absent or stale (naming a
+random other component). Two worlds, parameters of the world like the corpus'
+`recencyBias`, not measurements of real behaviour:
+
+| World | Signal present | Stale when present | Sessions with branch / files / folder (10,000) |
+| --- | --- | --- | --- |
+| realistic (headline) | 70 % | 25 % | 67.0 % / 70.4 % / 68.1 % |
+| ideal (upper bound) | 100 % | 0 % | 100 % / 100 % / 100 % |
+
+This measures the ranker's mechanism given signals of that quality. It does
+not measure how often real working state looks like this.
+
+### E1 with signals: hit rate
+
+Hit rate (and delta vs recency, in points) at the 16,384-byte default budget
+and at 4,096. The unbounded budget equals 16,384 in every row.
+
+| Size | Strategy | Hit 4,096 | Hit 16,384 | vs recency | Recall 16,384 | Mean bytes 16,384 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | recency | 44.6 % | 74.7 % | - | 65.7 % | 6,956 |
+| 1,000 | relevance, signals removed | 44.6 % | 74.7 % | +0.0 | 65.7 % | 6,956 |
+| 1,000 | relevance, realistic, query only | 47.0 % | 71.1 % | -3.6 | 60.2 % | 6,890 |
+| 1,000 | relevance, realistic, git signals | 83.1 % | 92.8 % | **+18.1** | 83.1 % | 6,873 |
+| 1,000 | relevance, realistic, git signals + query | 80.7 % | 88.0 % | **+13.3** | 76.5 % | 6,884 |
+| 1,000 | relevance, ideal, git signals | 97.6 % | 100.0 % | +25.3 | 88.6 % | 6,870 |
+| 1,000 | relevance, ideal, git signals + query | 94.0 % | 97.6 % | +22.9 | 84.3 % | 6,882 |
+| 10,000 | recency | 30.4 % | 61.4 % | - | 49.3 % | 7,040 |
+| 10,000 | relevance, signals removed | 30.4 % | 61.4 % | +0.0 | 49.3 % | 7,040 |
+| 10,000 | relevance, realistic, query only | 33.6 % | 54.9 % | -6.5 | 43.1 % | 6,952 |
+| 10,000 | relevance, realistic, git signals | 54.9 % | 71.5 % | **+10.1** | 57.4 % | 6,948 |
+| 10,000 | relevance, realistic, git signals + query | 47.7 % | 69.4 % | **+8.0** | 54.9 % | 6,952 |
+| 10,000 | relevance, ideal, git signals | 76.2 % | 85.4 % | +24.0 | 68.8 % | 6,942 |
+| 10,000 | relevance, ideal, git signals + query | 64.8 % | 81.5 % | +20.1 | 65.0 % | 6,952 |
+
+One signal at a time, 16,384 bytes (vs recency, points):
+
+| Size | World | Branch only | Files only | Folder only |
+| --- | --- | --- | --- | --- |
+| 1,000 | realistic | +8.4 | +0.0 | +18.1 |
+| 1,000 | ideal | +19.3 | +0.0 | +25.3 |
+| 10,000 | realistic | +3.2 | +0.0 | +7.1 |
+| 10,000 | ideal | +16.7 | +0.0 | +25.5 |
+
+Fallback: with the signals removed the ranker selects the same observations as
+recency in every audited session (0 of 83 and 0 of 842 differ in the "Recent
+Observations" section) and has the same hit rate and recall; the only
+difference is the omitted empty sessions (H13), which never makes the context
+larger.
+
+Reading it:
+
+- With git signals and no `query`, the +10 gate holds in the realistic world:
+  +18.1 (83 sessions) and +10.1 (842 sessions) at 16,384 bytes. The 10,000
+  margin is 0.1 points, inside the sampling noise of 842 sessions (roughly
+  +-3 points); do not read it as a pass with room to spare.
+- With the `query` added the 10,000 corpus falls to +8.0, under the gate, and
+  the `query` alone is worse than recency at the default budget (-3.6, -6.5).
+  It is better only at the 4,096 budget (+2.4, +3.2).
+- Files alone do nothing here (0 contexts change). The ranker credits a
+  modified file only when its path or file name appears in a memory, and the
+  synthetic memories never mention paths (real ones do, in their "Where"
+  line). This corpus cannot evaluate the file signal.
+- The ideal world is an upper bound, not a forecast.
+
+### Injected bytes
+
+Mean bytes are at or below recency in every row and budget (table above). Per
+session, 0 of 83 and 0 of 842 contexts are larger than recency's at 16,384 and
+unbounded. At 4,096, 6 of 842 sessions (10,000 corpus, the strategies that use
+git signals or a query) receive a slightly larger context than recency, still
+within the 4,096 cap: recency's last bullet did not fit and the ranker found
+smaller ones.
+
+### Latency of `mem_context` (store level, 16,384 bytes)
+
+`FormatContextWithOptions` on the flat corpus, three rounds of 200 calls per
+strategy, strategies interleaved call by call and rotated, 20 warm-up calls
+per round dropped. Signals are injected, so this is the ranker's own cost
+without git. "Round p95" shows the spread between rounds.
+
+| Size | Strategy | p50 ms | p95 ms | p95 vs recency | Round p95 ms |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | recency | 21.03 | 27.27 | - | 27.5 / 27.8 / 26.6 |
+| 1,000 | relevance, signals removed | 23.61 | 29.85 | +9.5 % | 30.4 / 29.1 / 29.7 |
+| 1,000 | relevance, git signals | 50.81 | 72.32 | +165.2 % | 70.8 / 73.1 / 69.0 |
+| 1,000 | relevance, git signals + query | 91.01 | 121.68 | +346.3 % | 117.3 / 129.6 / 113.5 |
+| 10,000 | recency | 52.57 | 71.67 | - | 70.1 / 74.6 / 70.8 |
+| 10,000 | relevance, signals removed | 65.52 | 88.98 | +24.2 % | 87.3 / 91.7 / 88.7 |
+| 10,000 | relevance, git signals | 148.50 | 214.87 | +199.8 % | 213.7 / 221.6 / 211.0 |
+| 10,000 | relevance, git signals + query | 266.40 | 346.13 | +382.9 % | 343.5 / 348.5 / 344.2 |
+
+The +5 % gate fails in every row, including the fallback without signals
+(every round is above recency's). The mean context size in this run is 5.4 KB
+for all strategies, so the cost is candidate gathering, not rendering.
+
+### Cost of the git signal (this machine)
+
+`ctxrank.Collect` with a cold cache against a temporary repository (300
+tracked files, 5 modified, 1 untracked, branch `feat/website-v2`), 30 calls per
+setting, once per size run:
+
+| Run | Timeout | Calls with signals | p50 ms | p95 ms |
+| --- | --- | --- | --- | --- |
+| 1,000 | 50 ms (shipping default) | 26 of 30 | 27.6 | 51.5 |
+| 1,000 | 2,000 ms | 30 of 30 | 24.6 | 64.5 |
+| 10,000 | 50 ms (shipping default) | 29 of 30 | 25.2 | 29.2 |
+| 10,000 | 2,000 ms | 30 of 30 | 24.5 | 26.5 |
+
+A call inside the 5-second cache costs under a microsecond. So a cold
+`mem_context` pays about 25 ms of git on top of the ranker's own cost, at most
+once per 5 s and directory, and the 50 ms limit fails sometimes (4 of 30 in the
+first run) even on a small repository. The earlier note that `git status` takes
+about 100 ms on this machine (M3 log L7) refers to a larger repository (the
+working tree of this project); it was not re-measured here, and there the 50 ms
+limit always falls back to recency.
+
+### What limits the score, and suggested changes
+
+Not applied: the scoring was not tuned to this evaluator.
+
+1. **Latency (the gate that fails).** The candidate gathering is SQL work on
+   every call: the active-mirror query, `LIKE` scans over topic keys, and up to
+   two full-text searches (query, git terms). The fallback already pays
+   +9.5 % / +24.2 % although nothing is searched, which points at work that
+   runs without signals (the ODD-mirror query and the Recent Sessions scan);
+   that attribution was read from the code, not profiled. Suggested: run no
+   candidate query when there are no signals and no active mirrors; fold the
+   candidate sources into one query; cache the result per project and signal set
+   for a few seconds like the git signals; profile before choosing.
+2. **`query`.** A natural-language prompt carries generic words ("continue",
+   "sigamos"). A content-only match is worth 0.75 per token, and any memory with
+   a signal score outranks a recent one, up to half of the window. So the
+   `query` replaces recent memories that were needed with ones that merely share
+   a common word (it changed 840 of 842 contexts). Suggested: do not promote on
+   content-only matches of a single token; require a title or topic-key match
+   or at least two distinct tokens; add inverse-frequency weighting; cap the
+   replacements when the evidence is query-only.
+3. **Folder and branch are strong because the corpus names the component in
+   every title.** Real titles may not; the real gain is unmeasured.
+4. **Files.** Needs memories that mention paths. Suggested: add a "Where" line
+   to a fixture variant of the corpus, or evaluate on a real database copy.
+
+### Not measured in this section
+
+- ODD-mirror signal: not exercised. The ranker's mirror query matches topic
+  keys `odd/*/tasks` updated within 14 days of the wall clock; the synthetic
+  mirrors use `odd/tasks/<slug>-<n>` and are dated January to July 2026. Fixing
+  it needs a clock seam in `internal/store` and a generator change that would
+  invalidate the E2 fixture fingerprint; both outside this task's surfaces.
+- Real database with signals: E1 on `QBIT_JAY_EVAL_DB` has no branch or file
+  history, so signals cannot be replayed on it. Not run.
+- Session-start hooks do not send `cwd` or `query` yet (M3 log L8), so at
+  session start the git signals above would be absent until the plugins send
+  `cwd`; the gain applies to calls that provide it.
+- Latency through MCP (`scripts/qbit/e3latency`) and with git included end to
+  end; one machine, one run per size; Linux/WSL not repeated; 100,000 memories.
+
+### Reproduce
+
+```sh
+QBIT_JAY_EVAL_M3=1 QBIT_JAY_EVAL_SIZES=1000,10000 QBIT_JAY_EVAL_M3_JSON=m3.json \
+  GOTOOLCHAIN=local go test -tags eval -count=1 -run TestEvalM3 -timeout 240m -v ./internal/qbit/eval/
+```
+
+About 5 minutes at 1,000 memories and 55 minutes at 10,000 on this machine
+(the replay writes through the store). Without `QBIT_JAY_EVAL_M3=1` the test is
+skipped. `TestRankStrategiesOnASmallCorpus` and
+`TestSignalsForIsDeterministicAndDoesNotLeakTheAnswer` run by default under
+`-tags eval` and check the fallback, the byte bound and the absence of leakage.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |

@@ -944,6 +944,9 @@ func TestCodexLocalCompactionReusesConfirmedProject(t *testing.T) {
 					if r.URL.Query().Get("project") != project {
 						t.Errorf("wrong presentation project: %q", r.URL.Query().Get("project"))
 					}
+					if r.URL.Query().Get("cwd") != cwd {
+						t.Errorf("wrong presentation cwd: %q", r.URL.Query().Get("cwd"))
+					}
 					_, _ = io.WriteString(w, `{"context":"retained-local-context"}`)
 				default:
 					t.Errorf("unexpected route %s %s", r.Method, r.URL.Path)

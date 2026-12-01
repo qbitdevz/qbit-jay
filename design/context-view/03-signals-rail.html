@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Session context 03: signals rail and cards</title>
+<style>
+:root{
+  color-scheme:dark;
+  --qj-bg:#04070D;--qj-panel:#0B121B;--qj-line:#16222F;--qj-ink:#E8F2FF;--qj-muted:#8DA2B8;
+  --qj-blue:#2D7FFF;--qj-cyan:#35E0FF;--qj-green:#3DFF8B;--qj-sky:#5B9BFF;
+  --qj-accent-text:#35E0FF;--qj-on-accent:#04070D;--qj-success:#3DFF8B;--qj-warn:#D9923A;--qj-error:#FF6B7A;
+  --qj-gradient:linear-gradient(135deg,#2D7FFF 0%,#35E0FF 50%,#3DFF8B 100%);
+  --qj-glow-soft:0 0 24px rgba(53,224,255,.33);
+  --qj-radius-field:12px;--qj-radius-card:20px;--qj-radius-pill:999px;
+  --qj-space-1:4px;--qj-space-2:8px;--qj-space-3:12px;--qj-space-4:16px;--qj-space-5:24px;--qj-space-6:32px;--qj-space-7:48px;
+  --app-raised:color-mix(in srgb,var(--qj-panel),var(--qj-blue) 7%);
+  --app-surface:color-mix(in srgb,var(--qj-panel) 78%,transparent);
+  --app-shell-bg:color-mix(in srgb,var(--qj-bg) 94%,var(--qj-panel));
+  --app-border:color-mix(in srgb,var(--qj-ink) 14%,transparent);
+  --app-border-soft:color-mix(in srgb,var(--qj-ink) 8%,transparent);
+  --app-tint-accent:color-mix(in srgb,var(--qj-accent-text) 12%,transparent);
+  --app-edge-accent:color-mix(in srgb,var(--qj-accent-text) 50%,transparent);
+  --app-tint-warn:color-mix(in srgb,var(--qj-warn) 12%,transparent);
+  --app-edge-warn:color-mix(in srgb,var(--qj-warn) 45%,transparent);
+  --app-tint-error:color-mix(in srgb,var(--qj-error) 10%,transparent);
+  --app-edge-error:color-mix(in srgb,var(--qj-error) 50%,transparent);
+  --jay-font-display:system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --jay-font-body:system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --jay-font-mono:ui-monospace,"Cascadia Code",Consolas,monospace;
+}
+@media (prefers-color-scheme:light){:root{
+  color-scheme:light;
+  --qj-bg:#F4F8FC;--qj-panel:#FFFFFF;--qj-line:#D6E0EA;--qj-ink:#0B1521;--qj-muted:#4F6275;
+  --qj-blue:#1F6FEB;--qj-cyan:#0FA6C7;--qj-green:#17B36A;--qj-sky:#1F6FEB;
+  --qj-accent-text:#1A5FCF;--qj-on-accent:#FFFFFF;--qj-success:#0B7A45;--qj-warn:#8A5427;--qj-error:#B3261E;
+  --qj-gradient:#1F6FEB;--qj-glow-soft:none;
+}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--qj-bg);color:var(--qj-ink);font:400 16px/1.5 var(--jay-font-body);-webkit-text-size-adjust:100%}
+:focus-visible{outline:3px solid var(--qj-accent-text);outline-offset:3px;border-radius:6px}
+.statebar{display:flex;flex-wrap:wrap;gap:var(--qj-space-2);align-items:center;padding:10px clamp(1rem,2vw,1.5rem);border-bottom:1px dashed var(--app-border);font:500 12px/1.2 var(--jay-font-mono);color:var(--qj-muted)}
+.statebar button{font:500 12px/1 var(--jay-font-mono);background:transparent;color:var(--qj-ink);border:1px solid var(--app-border);border-radius:var(--qj-radius-pill);padding:9px 12px;cursor:pointer}
+.statebar button[aria-pressed="true"]{border-color:var(--app-edge-accent);background:var(--app-tint-accent);color:var(--qj-accent-text)}
+.shell{max-width:1240px;margin:16px auto;border:1px solid var(--app-border);border-radius:var(--qj-radius-field);background:var(--app-shell-bg);overflow:hidden}
+.pad{padding-left:clamp(1rem,2vw,1.5rem);padding-right:clamp(1rem,2vw,1.5rem)}
+header.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-top:1.1rem;padding-bottom:.9rem}
+.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--qj-ink)}
+.brand svg{width:36px;height:36px;filter:drop-shadow(0 0 6px rgba(53,224,255,.45))}
+@media (prefers-color-scheme:light){.brand svg{filter:none}}
+.brand b{font:600 1.25rem/1 var(--jay-font-display);letter-spacing:-.02em}
+.brand small{display:block;font:400 .72rem/1.2 var(--jay-font-body);color:var(--qj-muted);letter-spacing:.06em}
+nav.tabs{display:flex;gap:4px;border-top:1px solid var(--app-border);border-bottom:1px solid var(--app-border);overflow-x:auto}
+nav.tabs a{padding:.7rem 1rem;color:var(--qj-muted);text-decoration:none;font-size:.9rem;white-space:nowrap;border-bottom:2px solid transparent}
+nav.tabs a[aria-current="page"]{color:var(--qj-accent-text);border-bottom-color:var(--qj-accent-text)}
+main{padding-top:1.5rem;padding-bottom:2rem;display:grid;gap:1.25rem;min-height:60vh;align-content:start}
+footer.foot{padding:.75rem clamp(1rem,2vw,1.5rem);border-top:1px solid var(--app-border);background:var(--qj-panel);font-size:.72rem;letter-spacing:.06em;color:var(--qj-muted)}
+h1{margin:0;font:600 clamp(1.4rem,3vw,1.75rem)/1.2 var(--jay-font-display);letter-spacing:-.02em}
+.lede{margin:.25rem 0 0;color:var(--qj-muted);font-size:.95rem;max-width:68ch}
+.muted{color:var(--qj-muted)}
+.mono{font-family:var(--jay-font-mono)}
+form.ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.2fr) auto;gap:var(--qj-space-3);align-items:end}
+form.ctl label{display:grid;gap:6px;font-size:.78rem;color:var(--qj-muted)}
+form.ctl input,form.ctl select{font:400 .9rem/1.2 var(--jay-font-body);color:var(--qj-ink);background:var(--qj-panel);border:1px solid color-mix(in srgb,var(--qj-muted) 80%,var(--qj-bg));border-radius:var(--qj-radius-field);padding:.65rem .8rem;min-height:44px;width:100%}
+form.ctl input.mono{font-family:var(--jay-font-mono);font-size:.82rem}
+button.primary{font:600 .9rem/1 var(--jay-font-body);border:1px solid transparent;border-radius:var(--qj-radius-field);padding:.65rem 1.3rem;min-height:44px;background:var(--qj-gradient);color:var(--qj-on-accent);cursor:pointer}
+button.primary:hover{box-shadow:var(--qj-glow-soft)}
+button.sec{font:600 .85rem/1 var(--jay-font-body);border:1px solid var(--app-border);border-radius:var(--qj-radius-field);padding:.55rem 1rem;min-height:44px;background:transparent;color:var(--qj-ink);cursor:pointer}
+button.sec:hover{border-color:var(--qj-accent-text)}
+.card{border:1px solid var(--app-border);border-radius:var(--qj-radius-card);background:var(--app-surface);padding:clamp(1rem,2vw,1.4rem)}
+.reason{display:inline-flex;align-items:center;padding:.2rem .7rem;border-radius:var(--qj-radius-pill);font:500 .74rem/1.5 var(--jay-font-body);white-space:nowrap;border:1px solid var(--app-border)}
+.reason.signal{border-color:var(--app-edge-accent);background:var(--app-tint-accent);color:var(--qj-accent-text)}
+.reason.recent{background:var(--qj-panel);color:var(--qj-muted)}
+.meta{font:400 .74rem/1.4 var(--jay-font-mono);color:var(--qj-muted);overflow-wrap:anywhere}
+.title{font:500 .98rem/1.35 var(--jay-font-body);color:var(--qj-ink)}
+.num{font:500 .8rem/1 var(--jay-font-mono);color:var(--qj-muted);font-variant-numeric:tabular-nums}
+.meter{height:8px;border-radius:var(--qj-radius-pill);background:var(--app-border-soft);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--qj-accent-text);border-radius:inherit}
+.stat{font:600 1.5rem/1.1 var(--jay-font-display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.statlabel{font-size:.78rem;color:var(--qj-muted)}
+ol.list,ul.list{list-style:none;margin:0;padding:0}
+.alert{display:flex;gap:var(--qj-space-3);align-items:center;justify-content:space-between;flex-wrap:wrap;padding:.8rem 1.1rem;border-radius:var(--qj-radius-field);font-size:.9rem;line-height:1.5}
+.alert p{margin:0;flex:1 1 280px}
+.alert.warn{background:var(--app-tint-warn);border:1px solid var(--app-edge-warn);color:var(--qj-warn)}
+.alert.danger{background:var(--app-tint-error);border:1px solid var(--app-edge-error);color:var(--qj-error)}
+.alert strong{font-weight:600}
+.empty{display:grid;justify-items:center;text-align:center;gap:.6rem;padding:clamp(2rem,6vw,3.5rem) 1rem}
+.empty svg{width:72px;height:72px}
+.empty h2{margin:0;font:600 1.15rem/1.3 var(--jay-font-display)}
+.empty p{margin:0;color:var(--qj-muted);max-width:52ch;font-size:.92rem}
+code{font:500 .82rem/1.3 var(--jay-font-mono);background:var(--app-raised);border-radius:6px;padding:.1rem .4rem}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:760px){
+  form.ctl{grid-template-columns:1fr}
+  form.ctl button{width:100%}
+}
+.split{display:grid;grid-template-columns:290px minmax(0,1fr);gap:var(--qj-space-5);align-items:start}
+.rail{position:sticky;top:12px}
+.rh{margin:0 0 .5rem;font:600 .75rem/1 var(--jay-font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--qj-muted)}
+.sig{display:grid;gap:.7rem}
+.sig li{display:grid;grid-template-columns:10px 1fr;gap:10px;font-size:.88rem}
+.sig .dot{width:8px;height:8px;margin-top:.5rem;border-radius:50%;background:var(--qj-accent-text)}
+.sig li.off{color:var(--qj-muted)}
+.sig li.recent .dot{background:var(--qj-muted)}
+.sig li.off .dot{background:transparent;border:1.5px solid var(--qj-muted)}
+.stackhead{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:.8rem}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--qj-space-3)}
+.mc{display:grid;gap:6px;align-content:start;padding:1rem 1.1rem;border:1px solid var(--app-border);border-radius:var(--qj-radius-card);background:var(--app-surface)}
+.mch{display:flex;justify-content:space-between;align-items:center}
+.agent{margin:0 0 .8rem;padding:1rem 1.1rem;border:1px solid var(--app-border);border-radius:var(--qj-radius-field);background:var(--qj-panel);color:var(--qj-ink);font:400 .8rem/1.6 var(--jay-font-mono);overflow-x:auto;white-space:pre}
+@media (max-width:1000px){.split{grid-template-columns:1fr}.rail{position:static}.cards{grid-template-columns:1fr}}</style></head>
+<body>
+<div class="statebar" role="group" aria-label="Artboard state (design only)"><span>state:</span>
+<button type="button" data-s="populated" aria-pressed="true">With memories</button>
+<button type="button" data-s="empty" aria-pressed="false">Empty</button>
+<button type="button" data-s="git" aria-pressed="false">Git failed, recency fallback</button>
+<button type="button" data-s="server" aria-pressed="false">Server error</button></div>
+<div class="shell">
+<header class="top pad"><a class="brand" href="#"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 42 13.5v21L24 45 6 34.5v-21Z" fill="var(--qj-panel)" stroke="var(--qj-cyan)" stroke-width="2.2"/><path d="M15 27c0-6 4-11 10-11 4 0 7 2 8 5-3-1-5 0-6 2-1 3-4 5-8 4Z" fill="#2F6FDB"/><ellipse cx="29" cy="30.5" rx="4" ry="5" fill="#D9923A"/><path d="M25.2 27.8c.6-2 6.4-2 7.6 0Z" fill="#8A5427"/></svg><span><b>qbit-jay</b><small>by qbitdev</small></span></a></header>
+<nav class="tabs pad" aria-label="Sections"><a href="#">Overview</a><a href="#">Browser</a><a href="#">Projects</a><a href="#" aria-current="page">Context</a></nav>
+<main class="pad">
+<div>
+<h1>Session context</h1>
+<p class="lede">What qbit-jay will hand the agent when a session starts in this project, in injection order, and why each memory is there.</p>
+</div>
+<form class="ctl" onsubmit="return false" aria-label="Context preview inputs">
+<label>Project<select><option>qbit-jay</option><option>billing-api</option></select></label>
+<label>Working directory<input class="mono" value="D:/Proyectos/Propios/qbit-jay/internal/store"></label>
+<label>Query (optional)<input value="context ranker"></label>
+<button class="primary" type="submit">Preview context</button>
+</form>
+<div class="split" data-panel="populated"><aside class="rail card" aria-label="Signals and budget">
+<h2 class="rh">Budget</h2>
+<div class="stat">6,812 <span class="statlabel" style="font:400 .85rem var(--jay-font-body)">/ 8,000 B</span></div>
+<div class="meter" role="meter" aria-label="Bytes injected" aria-valuemin="0" aria-valuemax="8000" aria-valuenow="6812" style="margin:8px 0 4px"><i style="width:85%"></i></div>
+<p class="statlabel" style="margin:0">10 memories, never above the baseline budget</p>
+<h2 class="rh" style="margin-top:1.25rem">Signals</h2>
+<ul class="list sig"><li class=""><span class="dot" aria-hidden="true"></span><span><strong>rama</strong><span class="meta" style="display:block">feat/m3-context-ranking &middot; 2 matched</span></span></li><li class=""><span class="dot" aria-hidden="true"></span><span><strong>archivo modificado</strong><span class="meta" style="display:block">4 modified files &middot; 2 matched</span></span></li><li class=""><span class="dot" aria-hidden="true"></span><span><strong>subcarpeta</strong><span class="meta" style="display:block">internal/store &middot; 1 matched</span></span></li><li class=""><span class="dot" aria-hidden="true"></span><span><strong>espejo ODD</strong><span class="meta" style="display:block">1 active mirror &middot; 1 matched</span></span></li><li class=""><span class="dot" aria-hidden="true"></span><span><strong>consulta</strong><span class="meta" style="display:block">&ldquo;context ranker&rdquo; &middot; 1 matched</span></span></li>
+<li class="recent"><span class="dot" aria-hidden="true"></span><span><strong>reciente</strong><span class="meta" style="display:block">3 fill the rest</span></span></li></ul></aside><div class="stack"><div class="stackhead"><h2 style="margin:0;font:600 1rem var(--jay-font-display)">Injection order</h2><button class="sec" type="button" aria-expanded="false" onclick="var p=this.closest('.stack').querySelector('.agent');p.hidden=!p.hidden;this.setAttribute('aria-expanded',String(!p.hidden))">Show agent text</button></div>
+<pre class="agent" hidden tabindex="0" aria-label="Context text sent to the agent">## Memory from Previous Sessions
+### Recent Observations
+- [architecture] ContextRanker interface at the recent-observations pick
+- [decision] Relevant memories replace recent ones, never added on top
+- [bugfix] git status call hangs on network drives
+- ... 7 more</pre>
+<ol class="list cards"><li class="mc"><div class="mch"><span class="reason signal">rama</span><span class="num">#1</span></div><span class="title">ContextRanker interface at the recent-observations pick</span><span class="meta">architecture &middot; #412 &middot; obs-2f9c41</span></li><li class="mc"><div class="mch"><span class="reason signal">rama</span><span class="num">#2</span></div><span class="title">Relevant memories replace recent ones, never added on top</span><span class="meta">decision &middot; #409 &middot; obs-8d03aa</span></li><li class="mc"><div class="mch"><span class="reason signal">archivo modificado</span><span class="num">#3</span></div><span class="title">git status call hangs on network drives</span><span class="meta">bugfix &middot; #398 &middot; obs-51be20</span></li><li class="mc"><div class="mch"><span class="reason signal">archivo modificado</span><span class="num">#4</span></div><span class="title">Cache git signals per working directory for 2 s</span><span class="meta">pattern &middot; #395 &middot; obs-c7710e</span></li><li class="mc"><div class="mch"><span class="reason signal">subcarpeta</span><span class="num">#5</span></div><span class="title">internal/store tests run slower in the Windows temp dir</span><span class="meta">discovery &middot; #388 &middot; obs-3a96d4</span></li><li class="mc"><div class="mch"><span class="reason signal">espejo ODD</span><span class="num">#6</span></div><span class="title">ODD mirror names map to branch tokens</span><span class="meta">decision &middot; #381 &middot; obs-0be8f2</span></li><li class="mc"><div class="mch"><span class="reason signal">consulta</span><span class="num">#7</span></div><span class="title">GET /context accepts reasons=true and returns items</span><span class="meta">architecture &middot; #377 &middot; obs-9e42c8</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#8</span></div><span class="title">Recent Sessions skips sessions without memories</span><span class="meta">decision &middot; #371 &middot; obs-d51f07</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#9</span></div><span class="title">Compaction context ignored the session scope</span><span class="meta">bugfix &middot; #366 &middot; obs-6a2b93</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#10</span></div><span class="title">Dashboard tables use the mono font after the first column</span><span class="meta">discovery &middot; #360 &middot; obs-f08c15</span></li></ol></div></div>
+<div class="alert warn" role="status" data-panel="git"><p><strong>Git signals unavailable.</strong> <span class="mono">git status</span> timed out after 50 ms, so qbit-jay fell back to recency: the most recent memories, each labelled <em>reciente</em>.</p></div><div class="split" data-panel="git"><aside class="rail card" aria-label="Signals and budget">
+<h2 class="rh">Budget</h2>
+<div class="stat">6,812 <span class="statlabel" style="font:400 .85rem var(--jay-font-body)">/ 8,000 B</span></div>
+<div class="meter" role="meter" aria-label="Bytes injected" aria-valuemin="0" aria-valuemax="8000" aria-valuenow="6812" style="margin:8px 0 4px"><i style="width:85%"></i></div>
+<p class="statlabel" style="margin:0">10 memories, never above the baseline budget</p>
+<h2 class="rh" style="margin-top:1.25rem">Signals</h2>
+<ul class="list sig"><li class="off"><span class="dot" aria-hidden="true"></span><span><strong>rama</strong><span class="meta" style="display:block">unavailable</span></span></li><li class="off"><span class="dot" aria-hidden="true"></span><span><strong>archivo modificado</strong><span class="meta" style="display:block">unavailable</span></span></li><li class="off"><span class="dot" aria-hidden="true"></span><span><strong>subcarpeta</strong><span class="meta" style="display:block">unavailable</span></span></li><li class="off"><span class="dot" aria-hidden="true"></span><span><strong>espejo ODD</strong><span class="meta" style="display:block">unavailable</span></span></li><li class="off"><span class="dot" aria-hidden="true"></span><span><strong>consulta</strong><span class="meta" style="display:block">unavailable</span></span></li>
+<li class="recent"><span class="dot" aria-hidden="true"></span><span><strong>reciente</strong><span class="meta" style="display:block">all 10 memories</span></span></li></ul></aside><div class="stack"><div class="stackhead"><h2 style="margin:0;font:600 1rem var(--jay-font-display)">Injection order</h2><button class="sec" type="button" aria-expanded="false" onclick="var p=this.closest('.stack').querySelector('.agent');p.hidden=!p.hidden;this.setAttribute('aria-expanded',String(!p.hidden))">Show agent text</button></div>
+<pre class="agent" hidden tabindex="0" aria-label="Context text sent to the agent">## Memory from Previous Sessions
+### Recent Observations
+- [architecture] ContextRanker interface at the recent-observations pick
+- [decision] Relevant memories replace recent ones, never added on top
+- [bugfix] git status call hangs on network drives
+- ... 7 more</pre>
+<ol class="list cards"><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#1</span></div><span class="title">ContextRanker interface at the recent-observations pick</span><span class="meta">architecture &middot; #412 &middot; obs-2f9c41</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#2</span></div><span class="title">Relevant memories replace recent ones, never added on top</span><span class="meta">decision &middot; #409 &middot; obs-8d03aa</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#3</span></div><span class="title">git status call hangs on network drives</span><span class="meta">bugfix &middot; #398 &middot; obs-51be20</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#4</span></div><span class="title">Cache git signals per working directory for 2 s</span><span class="meta">pattern &middot; #395 &middot; obs-c7710e</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#5</span></div><span class="title">internal/store tests run slower in the Windows temp dir</span><span class="meta">discovery &middot; #388 &middot; obs-3a96d4</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#6</span></div><span class="title">ODD mirror names map to branch tokens</span><span class="meta">decision &middot; #381 &middot; obs-0be8f2</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#7</span></div><span class="title">GET /context accepts reasons=true and returns items</span><span class="meta">architecture &middot; #377 &middot; obs-9e42c8</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#8</span></div><span class="title">Recent Sessions skips sessions without memories</span><span class="meta">decision &middot; #371 &middot; obs-d51f07</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#9</span></div><span class="title">Compaction context ignored the session scope</span><span class="meta">bugfix &middot; #366 &middot; obs-6a2b93</span></li><li class="mc"><div class="mch"><span class="reason recent">reciente</span><span class="num">#10</span></div><span class="title">Dashboard tables use the mono font after the first column</span><span class="meta">discovery &middot; #360 &middot; obs-f08c15</span></li></ol></div></div>
+<section class="card empty" data-panel="empty" aria-labelledby="e1"><svg viewBox="0 0 72 72" aria-hidden="true"><ellipse cx="36" cy="43" rx="17" ry="20" fill="#D9923A"/><path d="M17 33c1-11 13-14 19-14s18 3 19 14Z" fill="#8A5427"/><path d="M36 19V10" stroke="#5B3A1E" stroke-width="4" stroke-linecap="round"/></svg><h2 id="e1">Nothing to inject yet</h2><p>qbit-jay has no memories for <strong>qbit-jay</strong> yet, so the agent will start this session with an empty context. Memories saved with <code>mem_save</code> appear here, in the order the agent receives them.</p></section><section class="alert danger" role="alert" data-panel="server"><p><strong>Could not load the context.</strong> <span class="mono">GET /context</span> answered 503, store unavailable. No memories can be previewed until it responds.</p><button class="sec" type="button">Try again</button></section>
+</main>
+<footer class="foot">qbit-jay &middot; dashboard</footer>
+</div>
+<script>
+(function(){
+  var btns=[].slice.call(document.querySelectorAll('.statebar button'));
+  var panels=[].slice.call(document.querySelectorAll('[data-panel]'));
+  function show(s){
+    btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.s===s));});
+    panels.forEach(function(p){p.hidden=p.dataset.panel.split(' ').indexOf(s)<0;});
+  }
+  btns.forEach(function(b){b.addEventListener('click',function(){show(b.dataset.s);history.replaceState(null,'','#'+b.dataset.s);});});
+  var h=location.hash.slice(1);show(['empty','git','server'].indexOf(h)>=0?h:'populated');
+})();
+</script>
+</body></html>
