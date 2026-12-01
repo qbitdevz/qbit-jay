@@ -2323,6 +2323,7 @@ const MEMORY_TOOL_SCHEMAS: Record<string, ReturnType<typeof Type.Object>> = {
     max_bytes: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum context output size in bytes; must be a positive integer; enforced by Engram core" })),
     compact: optionalBoolean("Use Engram core's compact context formatting"),
     older_history: optionalBoolean("Include a bounded Older History overview with counts and sampled titles outside the recent window"),
+    query: optionalString("Optional free-text hint of what you are working on. Memories matching it replace the least relevant recent ones within the same byte budget. Omit for the default context."),
   }),
   mem_stats: Type.Object({
     project: optionalString("Project to echo in UI chrome"),
@@ -2586,6 +2587,7 @@ async function callMemoryTool(toolName: string, params: Record<string, unknown>,
         max_bytes: params.max_bytes,
         compact: params.compact,
         older_history: params.older_history,
+        query: params.query,
       })}`);
     case "mem_stats":
       return fetch(`/stats${queryString({ all_projects: true })}`);
