@@ -142,22 +142,36 @@ func Collect(dir string) store.ContextSignals {
 }
 
 func collect(dir string) store.ContextSignals {
-	var sig store.ContextSignals
 	root := findRepoRoot(dir)
 	if root == "" {
-		return sig
+		return store.ContextSignals{}
 	}
-	if rel, err := filepath.Rel(root, dir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-		sig.Subfolder = store.ContextTokens(filepath.ToSlash(rel))
+	rel := ""
+	if r, err := filepath.Rel(root, dir); err == nil {
+		rel = r
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), effectiveGitTimeout())
 	defer cancel()
 	out, err := runGit(ctx, dir, "status", "--porcelain=v1", "-b", "--untracked-files=all")
 	if err != nil || ctx.Err() != nil {
-		return sig
+		return SignalsFromStatus(rel, "", nil)
 	}
 	branch, files := parseStatus(out)
+	return SignalsFromStatus(rel, branch, files)
+}
+
+// SignalsFromStatus turns what git reported into ranker signals: rel is the
+// working directory relative to the repository root ("" or "." for the root),
+// branch the current branch name ("" when detached or unknown) and files the
+// repo-relative modified paths. collect uses it for live git output; the
+// context evaluator (build tag eval) feeds it replayed values, so both go
+// through the same derivation.
+func SignalsFromStatus(rel, branch string, files []string) store.ContextSignals {
+	var sig store.ContextSignals
+	if rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+		sig.Subfolder = store.ContextTokens(filepath.ToSlash(rel))
+	}
 	sig.BranchTokens, sig.BranchSlug = branchSignals(branch)
 	sig.ModifiedFiles = files
 	return sig

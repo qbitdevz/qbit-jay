@@ -252,3 +252,21 @@ func TestGitTimeoutFromEnv(t *testing.T) {
 		t.Fatalf("ENGRAM_ fallback not honored: %v", got)
 	}
 }
+
+func TestSignalsFromStatus(t *testing.T) {
+	got := SignalsFromStatus("src/payment-webhook", "feat/payment-webhook", []string{"src/payment-webhook/handler.ts"})
+	want := store.ContextSignals{
+		BranchTokens:  []string{"payment", "webhook"},
+		BranchSlug:    "payment-webhook",
+		Subfolder:     []string{"payment", "webhook"},
+		ModifiedFiles: []string{"src/payment-webhook/handler.ts"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for _, rel := range []string{"", ".", "../x"} {
+		if g := SignalsFromStatus(rel, "main", nil); g.Active() {
+			t.Fatalf("rel %q on a generic branch must give no signal, got %+v", rel, g)
+		}
+	}
+}
