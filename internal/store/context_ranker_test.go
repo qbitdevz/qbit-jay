@@ -106,17 +106,14 @@ func TestRelevanceRankerReasons(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := rankFixture(t)
-			created, updated := "2025-01-01 10:00:00", "2025-01-01 10:00:00"
 			if tc.mirror {
-				updated = "" // filled with now below
-			}
-			if tc.mirror {
+				// A fresh mirror: updated_at is now, inside the ODD window.
 				if _, err := s.db.Exec(`INSERT INTO observations(session_id,type,title,content,project,scope,topic_key,created_at,updated_at)
 					VALUES('rk-main','decision',?,?,'alpha','project',?,'2025-01-01 10:00:00',datetime('now'))`, tc.title, tc.body, tc.topic); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				addOldObs(t, s, tc.title, tc.body, tc.topic, created, updated)
+				addOldObs(t, s, tc.title, tc.body, tc.topic, "2025-01-01 10:00:00", "2025-01-01 10:00:00")
 			}
 			var rep ContextReport
 			out, err := s.FormatContextWithOptions("alpha", "project", relevanceOpts(tc.signal, &rep))
@@ -222,8 +219,8 @@ func TestRelevanceRankerFreedSessionBytesGoToMemories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) > len(up) && len(up) > 0 && len(got) > opts.MaxBytes {
-		t.Fatalf("over budget: %d", len(got))
+	if len(got) > opts.MaxBytes {
+		t.Fatalf("over budget: %d > %d", len(got), opts.MaxBytes)
 	}
 	if len(obsBullets(got)) <= len(obsBullets(up)) {
 		t.Fatalf("freed session bytes should fit more memories: relevance %d, recency %d\n%s", len(obsBullets(got)), len(obsBullets(up)), got)
