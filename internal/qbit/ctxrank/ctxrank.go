@@ -79,12 +79,6 @@ func effectiveGitTimeout() time.Duration {
 	return gitTimeout
 }
 
-func clearCache() {
-	cacheMu.Lock()
-	cache = map[string]cacheEntry{}
-	cacheMu.Unlock()
-}
-
 // storeEntry caches an entry, keeping the cache within maxCacheEntries by
 // dropping expired entries first and then the single oldest one, so a busy
 // server never loses its whole working set at once. cacheMu must be held.
@@ -154,13 +148,6 @@ func truncateUTF8(s string, n int) string {
 		n--
 	}
 	return s[:n]
-}
-
-// Collect returns the git/folder signals for dir. It never fails: unknown
-// directories, a missing git, a timeout or any error give an empty result.
-func Collect(dir string) store.ContextSignals {
-	sig, _ := CollectStatus(dir)
-	return sig
 }
 
 // Git states reported by CollectStatus.

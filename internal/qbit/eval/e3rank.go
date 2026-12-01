@@ -175,7 +175,7 @@ func RunGitCost(root string, files, calls int, timeoutsMS []int) ([]GitCost, err
 		for range calls {
 			ctxrank.ClearCache()
 			t := time.Now()
-			sig := ctxrank.Collect(repo)
+			sig, _ := ctxrank.CollectStatus(repo)
 			d := time.Since(t)
 			all = append(all, d)
 			if len(sig.ModifiedFiles) > 0 && len(sig.BranchTokens) > 0 {
@@ -183,7 +183,7 @@ func RunGitCost(root string, files, calls int, timeoutsMS []int) ([]GitCost, err
 				ok = append(ok, d)
 			}
 			t = time.Now()
-			_ = ctxrank.Collect(repo)
+			_, _ = ctxrank.CollectStatus(repo)
 			cached = append(cached, time.Since(t))
 		}
 		gc.P50ms, gc.P95ms = percentile(all, 0.5), percentile(all, 0.95)

@@ -430,3 +430,16 @@ func TestCapQueryKeepsMultibyteTextValid(t *testing.T) {
 		t.Fatalf("short strings pass through, got %q", got)
 	}
 }
+
+// Collect and clearCache are test helpers: production code calls
+// CollectStatus, and only the eval build needs to clear the cache.
+func Collect(dir string) store.ContextSignals {
+	sig, _ := CollectStatus(dir)
+	return sig
+}
+
+func clearCache() {
+	cacheMu.Lock()
+	cache = map[string]cacheEntry{}
+	cacheMu.Unlock()
+}

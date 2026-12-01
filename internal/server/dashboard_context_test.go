@@ -373,7 +373,7 @@ func TestDashboardContextHostUsesTheBoundPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	srv.listener = ln
 	port := ln.Addr().(*net.TCPAddr).Port
 	if got := dashGet(t, srv, "/dashboard/context?project=alpha", fmt.Sprintf("127.0.0.1:%d", port), "").Code; got != 200 {
