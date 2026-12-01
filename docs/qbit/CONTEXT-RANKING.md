@@ -18,19 +18,40 @@ not ranked.
 ## Relevance ranker (default)
 
 Candidates: the recent window upstream would render, plus bounded matches
-(30 per source) for the signals: topic keys containing a branch or query token,
-active ODD mirrors (`odd/*/tasks` updated in the last 14 days), and full-text
-matches for the query and for the git tokens. Each candidate scores
-`recency + signals`:
+(30 per source) for the signals:
+
+- active ODD mirrors (`odd/*/tasks` updated in the last 14 days, judged on the
+  ranker's clock, `RelevanceContextRanker.Now`, which tests and the evaluator set
+  to replay a past moment) and the mirror the branch names
+  (`feat/website-v2` is `odd/website-v2/tasks`) whatever its age. They are read in
+  the same statement as the recent window, through the topic-key index, so
+  they cost no extra query;
+- memories whose **title or topic key** contains a query token, and (separately,
+  so one cannot crowd out the other) one of the branch, folder or file-name tokens
+  or the branch slug. At most 6 terms per group, longest first (a long word is
+  rarer and more specific); only the newest 500 memories of the project are
+  examined, in one statement, so the cost does not grow with the store. Body-only
+  matches are not looked for: a word in the title or topic key says what a memory
+  is about, one in its body is incidental and costs a scan to find.
+
+With no git signal, no folder, no files and no query, the ranker runs exactly the
+queries recency runs. Each candidate scores `recency + signals`:
 
 | Signal | Reason | Score |
 | --- | --- | --- |
-| `query` tokens and phrase (title, topic key, body) | `consulta` | up to 6 |
+| `query` tokens (topic key 2, title 1.5, body 0.75 each, x1.5) and the whole phrase (+2) | `consulta` | up to 6; see evidence rules |
 | modified file path (full) / file name in text | `archivo modificado` | 4 / 2.5 |
 | branch tokens and slug (`feat/website-v2` ↔ `odd/website-v2/tasks`) | `rama` | up to 5 |
 | active ODD mirror | `espejo ODD` | 1.5 |
 | working subfolder tokens | `subcarpeta` | up to 2 |
 | none (recency only) | `reciente` | recency is `1 / (1 + position / window)` |
+
+Evidence rules for the `query` (free text carries words that appear everywhere):
+a token counts only when it is in the title or topic key, or the whole query
+appears verbatim, or at least two distinct query tokens are in the body; a single
+body-only token scores nothing. Title and topic-key hits weigh more than body
+hits. When the query is the only signal (no branch, folder or file agrees with
+it) it may replace at most a quarter of the window instead of half.
 
 Selection keeps the best scores under the **byte total of the recency window**
 (plus bytes freed by omitting empty sessions) and the same item count (plus as
