@@ -24,6 +24,9 @@ Breaking changes are always marked with a `type:breaking-change` label and docum
 ### qbit-jay Phase 1
 
 - **feat(store):** ODD mirrors (`topic_key` matching `odd/*/tasks`, configurable with `QBIT_JAY_DOCUMENT_TOPIC_PATTERNS`) are stored up to 1,000,000 bytes (`QBIT_JAY_DOCUMENT_MAX_LENGTH`) without truncation; above it `mem_save`/`mem_update` fail with an explicit error and nothing is saved. Other memories keep the 50,000-byte truncation.
+- **feat(context):** opt-in relevance ranking for session context (`QBIT_JAY_CONTEXT_RANKER=relevance`) using the git branch, modified files, working subfolder, active ODD mirrors and an optional `query`, inside the same byte budget; the default stays upstream's recency. Measured in `docs/qbit/BASELINE.md` (M3).
+- **feat(dashboard):** `qbit-jay serve` shows `/dashboard/context`: what will be injected, in order, with the reason for each memory.
+- **feat(plugins):** session-start and compaction hooks pass their working directory as `cwd`.
 - **fix(cloud):** autosync splits push pages by bytes so pages of large mirrors no longer hit the server's 8 MiB limit forever.
 
 ### Fixed
