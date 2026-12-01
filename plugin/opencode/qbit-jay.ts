@@ -1148,7 +1148,7 @@ export const Engram: Plugin = async (ctx) => {
       // injection rather than falling back to project-wide manual context.
       if (sessionId && await ensureSession(sessionId, true)) {
         const data = await engramFetch(
-          `/context/compaction?session_id=${encodeURIComponent(effectiveSessions.get(sessionId)!.id)}`
+          `/context/compaction?session_id=${encodeURIComponent(effectiveSessions.get(sessionId)!.id)}${ctx.directory ? `&cwd=${encodeURIComponent(ctx.directory)}` : ""}`
         )
         if (data?.context) {
           output.context.push(data.context)

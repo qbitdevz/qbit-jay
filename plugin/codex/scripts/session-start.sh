@@ -160,7 +160,9 @@ fi
 CONTEXT=""
 if [ -n "$PROJECT" ]; then
   ENCODED_PROJECT=$(printf '%s' "$PROJECT" | jq -sRr @uri)
-  CONTEXT=$(curl -sf "${ENGRAM_URL}/context?project=${ENCODED_PROJECT}" --max-time 3 2>/dev/null | jq -r '.context // empty')
+  CWD_PARAM=""
+  if [ -n "$CWD" ]; then CWD_PARAM="&cwd=$(printf '%s' "$CWD" | jq -sRr @uri)"; fi
+  CONTEXT=$(curl -sf "${ENGRAM_URL}/context?project=${ENCODED_PROJECT}${CWD_PARAM}" --max-time 3 2>/dev/null | jq -r '.context // empty')
 fi
 
 # Inject Memory Protocol + context — stdout is returned to Codex as additionalContext

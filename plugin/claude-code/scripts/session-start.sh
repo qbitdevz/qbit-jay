@@ -143,7 +143,9 @@ fi
 CONTEXT=""
 if [ -n "$PROJECT" ]; then
   ENCODED_PROJECT=$(printf '%s' "$PROJECT" | jq -sRr @uri)
-  CONTEXT=$(engram_curl -sf "${ENGRAM_URL}/context?project=${ENCODED_PROJECT}&compact=1&pinned=20&max_bytes=16384" --max-time 3 | jq -r '.context // empty' 2>/dev/null)
+  CWD_PARAM=""
+  if [ -n "$CWD" ]; then CWD_PARAM="&cwd=$(printf '%s' "$CWD" | jq -sRr @uri)"; fi
+  CONTEXT=$(engram_curl -sf "${ENGRAM_URL}/context?project=${ENCODED_PROJECT}${CWD_PARAM}&compact=1&pinned=20&max_bytes=16384" --max-time 3 | jq -r '.context // empty' 2>/dev/null)
 fi
 
 # Resolve protocol verbosity mode for this slug. All slim/full branching
