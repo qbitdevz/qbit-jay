@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/qbitdevz/qbit-jay/internal/localdash"
@@ -16,11 +18,68 @@ import (
 // dashboardContextPath is the local session-context page (M3 T4, S5 web).
 const dashboardContextPath = "/dashboard/context"
 
+// requireLoopbackHost rejects requests whose Host header is not a loopback
+// host name or address on the server's own port. A page that shows signals,
+// file names and memory titles must not answer a DNS-rebinding page that
+// reaches 127.0.0.1 under an attacker's host name.
+func (s *Server) requireLoopbackHost(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.loopbackHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// loopbackHost accepts localhost, 127.0.0.0/8 and ::1, with the server's port
+// (the bound port once listening, else the configured one; unknown means any).
+func (s *Server) loopbackHost(hostport string) bool {
+	host, portStr := hostport, ""
+	if h, p, err := net.SplitHostPort(hostport); err == nil {
+		host, portStr = h, p
+	} else if strings.HasPrefix(hostport, "[") && strings.HasSuffix(hostport, "]") {
+		host = hostport[1 : len(hostport)-1]
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	want := s.port
+	s.closeMu.Lock()
+	if tcp, ok := s.listenerAddr().(*net.TCPAddr); ok {
+		want = tcp.Port
+	}
+	s.closeMu.Unlock()
+	if want == 0 {
+		return true
+	}
+	got := 80
+	if portStr != "" {
+		p, err := strconv.Atoi(portStr)
+		if err != nil {
+			return false
+		}
+		got = p
+	}
+	return got == want
+}
+
+func (s *Server) listenerAddr() net.Addr {
+	if s.listener == nil {
+		return nil
+	}
+	return s.listener.Addr()
+}
+
 // handleDashboardContext renders what a session start would inject for a
 // project and why. It is read-only and built from the same store and ranker
-// code as GET /context, so it follows that route's access policy: the local
-// server is loopback-only and reads are open (a configured HTTP token guards
-// only writes, exports and other sensitive routes), and a session-owned server
+// code as GET /context, but it is stricter: it needs the bearer token when
+// QBIT_JAY_HTTP_TOKEN is set (it shows signals, file names and git state) and
+// only answers loopback Host headers (DNS rebinding). A session-owned server
 // still requires its bearer token in Handler. The page runs no JavaScript and
 // loads nothing from the network.
 func (s *Server) handleDashboardContext(w http.ResponseWriter, r *http.Request) {

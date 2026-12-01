@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,7 +21,9 @@ import (
 func pageGet(t *testing.T, srv *Server, target string) (int, string, http.Header) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+	req := httptest.NewRequest("GET", target, nil)
+	req.Host = "127.0.0.1" // the page only answers loopback host names
+	srv.Handler().ServeHTTP(w, req)
 	return w.Code, w.Body.String(), w.Header()
 }
 
@@ -272,16 +277,17 @@ func TestDashboardContextLeavesOtherRoutesAlone(t *testing.T) {
 	}
 }
 
-func TestDashboardContextFollowsContextAccessPolicy(t *testing.T) {
+func TestDashboardContextAccessPolicy(t *testing.T) {
 	pageEnv(t, "")
 	t.Setenv("QBIT_JAY_HTTP_TOKEN", "secret")
 	srv := New(rankHTTPStore(t), 0)
-	// GET /context is open under a configured token (only writes and exports
-	// need it), so the read-only page is too.
+	// GET /context stays open under a configured token (only writes and
+	// exports need it); the page shows more (signals, file names) and does
+	// not follow it: it needs the token (see the token test).
 	ctxCode, _, _ := pageGet(t, srv, "/context?project=alpha")
 	pageCode, _, _ := pageGet(t, srv, "/dashboard/context?project=alpha")
-	if ctxCode != pageCode {
-		t.Fatalf("/context -> %d but page -> %d", ctxCode, pageCode)
+	if ctxCode != 200 || pageCode != http.StatusUnauthorized {
+		t.Fatalf("/context -> %d (want 200), page -> %d (want 401)", ctxCode, pageCode)
 	}
 	// A session-owned server requires its bearer token for every route.
 	owned := New(rankHTTPStore(t), 0)
@@ -291,9 +297,169 @@ func TestDashboardContextFollowsContextAccessPolicy(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/dashboard/context?project=alpha", nil)
+	req.Host = "127.0.0.1"
 	req.Header.Set("Authorization", "Bearer owned-token")
 	owned.Handler().ServeHTTP(w, req)
 	if w.Code != 200 {
 		t.Fatalf("session-owned page with token -> %d", w.Code)
+	}
+}
+
+// M3 review follow-ups: access policy and the cost of the default path.
+
+func dashGet(t *testing.T, srv *Server, target, host, bearer string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", target, nil)
+	if host != "" {
+		req.Host = host
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	return w
+}
+
+func TestDashboardContextRequiresTheBearerTokenWhenConfigured(t *testing.T) {
+	pageEnv(t, "")
+	t.Setenv("QBIT_JAY_HTTP_TOKEN", "secret")
+	srv := New(rankHTTPStore(t), 7437)
+	for _, c := range []struct {
+		name, bearer string
+		want         int
+	}{{"none", "", 401}, {"wrong", "nope", 401}, {"right", "secret", 200}} {
+		if got := dashGet(t, srv, "/dashboard/context?project=alpha", "127.0.0.1:7437", c.bearer).Code; got != c.want {
+			t.Fatalf("%s token -> %d, want %d", c.name, got, c.want)
+		}
+	}
+	// Unset token keeps the page open (zero-config).
+	t.Setenv("QBIT_JAY_HTTP_TOKEN", "")
+	if got := dashGet(t, srv, "/dashboard/context?project=alpha", "127.0.0.1:7437", "").Code; got != 200 {
+		t.Fatalf("no token configured -> %d, want 200", got)
+	}
+}
+
+func TestDashboardContextRejectsNonLoopbackHosts(t *testing.T) {
+	pageEnv(t, "")
+	srv := New(rankHTTPStore(t), 7437)
+	for _, host := range []string{
+		"evil.example", "evil.example:7437", "127.0.0.1.evil.example:7437", "localhost.evil.example:7437",
+		"127.0.0.1:9999", "localhost:80", "10.0.0.5:7437", "[::2]:7437", "",
+	} {
+		w := dashGet(t, srv, "/dashboard/context?project=alpha", host, "")
+		if w.Code != 403 { // an empty host stays httptest's example.com
+			t.Fatalf("Host %q -> %d, want 403", host, w.Code)
+		}
+		if strings.Contains(w.Body.String(), "Session context") {
+			t.Fatalf("Host %q got the page", host)
+		}
+	}
+	for _, host := range []string{"127.0.0.1:7437", "localhost:7437", "LOCALHOST:7437", "[::1]:7437", "127.0.0.2:7437"} {
+		if got := dashGet(t, srv, "/dashboard/context?project=alpha", host, "").Code; got != 200 {
+			t.Fatalf("Host %q -> %d, want 200", host, got)
+		}
+	}
+	// The host check is for the page only; /context keeps its policy.
+	if got := dashGet(t, srv, "/context?project=alpha", "evil.example", "").Code; got != 200 {
+		t.Fatalf("/context with a foreign Host -> %d, want it unchanged (200)", got)
+	}
+}
+
+func TestDashboardContextHostUsesTheBoundPort(t *testing.T) {
+	pageEnv(t, "")
+	srv := New(rankHTTPStore(t), 0)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	srv.listener = ln
+	port := ln.Addr().(*net.TCPAddr).Port
+	if got := dashGet(t, srv, "/dashboard/context?project=alpha", fmt.Sprintf("127.0.0.1:%d", port), "").Code; got != 200 {
+		t.Fatalf("bound port -> %d", got)
+	}
+	if got := dashGet(t, srv, "/dashboard/context?project=alpha", fmt.Sprintf("127.0.0.1:%d", port+1), "").Code; got != 403 {
+		t.Fatalf("other port -> %d, want 403", got)
+	}
+}
+
+func TestContextReasonsReportNeedsTheTokenButPlainContextStaysOpen(t *testing.T) {
+	pageEnv(t, "relevance")
+	t.Setenv("QBIT_JAY_HTTP_TOKEN", "secret")
+	srv := New(rankHTTPStore(t), 0)
+	decode := func(w *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		if w.Code != 200 {
+			t.Fatalf("status %d: %s", w.Code, w.Body.String())
+		}
+		var m map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	plain := decode(dashGet(t, srv, "/context?project=alpha", "", ""))
+	if len(plain) != 1 || plain["context"] == "" {
+		t.Fatalf("the default read stays open and upstream-shaped: %v", plain)
+	}
+	q := "/context?project=alpha&reasons=true&cwd=" + url.QueryEscape(t.TempDir())
+	if _, has := decode(dashGet(t, srv, q, "", ""))["report"]; has {
+		t.Fatal("report must not be served without the token")
+	}
+	if _, has := decode(dashGet(t, srv, q, "", "wrong"))["report"]; has {
+		t.Fatal("report must not be served with a wrong token")
+	}
+	if _, has := decode(dashGet(t, srv, q, "", "secret"))["report"]; !has {
+		t.Fatal("report must be served with the token")
+	}
+	// No token configured: unchanged, open.
+	t.Setenv("QBIT_JAY_HTTP_TOKEN", "")
+	if _, has := decode(dashGet(t, srv, q, "", ""))["report"]; !has {
+		t.Fatal("zero-config keeps the report open")
+	}
+}
+
+func TestContextDefaultPathComputesNoReport(t *testing.T) {
+	for _, ranker := range []string{"", "relevance"} {
+		pageEnv(t, ranker)
+		s := rankHTTPStore(t)
+		srv := New(s, 0)
+		prev := contextHistoryFormatter
+		var seen []store.ContextOptions
+		contextHistoryFormatter = func(ctx context.Context, st *store.Store, project, scope string, opts store.ContextOptions) (string, error) {
+			seen = append(seen, opts)
+			return prev(ctx, st, project, scope, opts)
+		}
+		w := dashGet(t, srv, "/context?project=alpha", "", "")
+		contextHistoryFormatter = prev
+		if len(seen) != 1 || seen[0].Report != nil {
+			t.Fatalf("ranker %q: the default path must not ask the store for a report", ranker)
+		}
+		// Byte-identical to the same store call without any report.
+		want, err := s.FormatContextWithOptions("alpha", "", store.ContextOptions{
+			MaxBytes: seen[0].MaxBytes, Ranker: seen[0].Ranker, Signals: seen[0].Signals,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]string
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body) != 1 || body["context"] != want {
+			t.Fatalf("ranker %q: default body differs from the plain store call (%v)", ranker, err)
+		}
+	}
+	// reasons=true still asks for it.
+	pageEnv(t, "relevance")
+	srv := New(rankHTTPStore(t), 0)
+	prev := contextHistoryFormatter
+	defer func() { contextHistoryFormatter = prev }()
+	asked := false
+	contextHistoryFormatter = func(ctx context.Context, st *store.Store, project, scope string, opts store.ContextOptions) (string, error) {
+		asked = opts.Report != nil
+		return prev(ctx, st, project, scope, opts)
+	}
+	dashGet(t, srv, "/context?project=alpha&reasons=true", "", "")
+	if !asked {
+		t.Fatal("reasons=true must ask for the report")
 	}
 }

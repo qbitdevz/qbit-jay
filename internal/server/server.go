@@ -233,6 +233,23 @@ func requireAuth(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// bearerAuthorized reports whether r may use a token-guarded part of an
+// otherwise open route: true when no token is configured, when the server owns
+// the session (Handler already checked its bearer), or when the request
+// carries the configured bearer token. Same comparison as requireAuth.
+func bearerAuthorized(r *http.Request) bool {
+	if r.Context().Value(ownedAuthKey{}) == true {
+		return true
+	}
+	token := env.Get("HTTP_TOKEN")
+	if token == "" {
+		return true
+	}
+	header := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	return strings.HasPrefix(header, prefix) && hmac.Equal([]byte(header[len(prefix):]), []byte(token))
+}
+
 // writeOwnershipError reports an ownership failure the client can act on, and
 // names the concrete repair. The repair is a CLI path that reaches the store
 // directly, so it stays available in a zero-config install where the HTTP
@@ -537,7 +554,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /compatibility", requireAuth(s.handleCompatibility))
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	// Local read-only pages (M3 T4). Same access policy as GET /context.
-	s.mux.HandleFunc("GET "+dashboardContextPath, s.handleDashboardContext)
+	s.mux.HandleFunc("GET "+dashboardContextPath, requireAuth(s.requireLoopbackHost(s.handleDashboardContext)))
 	// Pi runtime declarations and these route bindings share one Go authority.
 	s.registerRuntimeRoutes()
 
@@ -1616,9 +1633,17 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 	// M3: rank recent observations by relevance only when
 	// QBIT_JAY_CONTEXT_RANKER=relevance (the default is upstream's recency). `cwd` (also used for project detection)
 	// is where git signals are read; `query` is an optional free-text hint.
+	// The default path asks the store for no report at all: only reasons=true
+	// does, so the common request does no extra work and stays byte-identical.
+	// The report (signals, modified file names, git state) is served only to a
+	// caller that holds the bearer token when one is configured; the plain
+	// read keeps its open policy.
 	var report store.ContextReport
-	opts.Report = &report
 	wantReasons := queryBool(r, "reasons", false)
+	wantReport := wantReasons && bearerAuthorized(r)
+	if wantReasons {
+		opts.Report = &report
+	}
 	configured := ctxrank.RankerName()
 	git := ctxrank.ApplyRanker(&opts, configured, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
 
@@ -1629,7 +1654,7 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var explained *ctxrank.Report
-	if wantReasons {
+	if wantReport {
 		rep := ctxrank.BuildReport(configured, opts, report, git, len(context))
 		explained = &rep
 	}
