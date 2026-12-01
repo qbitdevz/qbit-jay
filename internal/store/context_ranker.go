@@ -81,7 +81,18 @@ type ContextReport struct {
 	// window would use, plus bytes freed by omitted empty sessions. A ranker that
 	// does not report one is judged against its own selection.
 	BudgetBytes int `json:"budget_bytes"`
+	// BudgetSource says where BudgetBytes comes from: BudgetSourceRanker when
+	// the ranker reported it, BudgetSourceUsed when none did (recency) and the
+	// budget is just the bytes used, so a meter against it would always read
+	// 100 % and mean nothing.
+	BudgetSource string `json:"budget_source"`
 }
+
+// Values of ContextReport.BudgetSource.
+const (
+	BudgetSourceRanker = "ranker"
+	BudgetSourceUsed   = "used"
+)
 
 // RankOutcome lets a ranker report facts about its selection that the list
 // itself does not carry.
@@ -189,6 +200,11 @@ func (s *Store) baselineObservations(ctx context.Context, req ContextRankRequest
 }
 
 const (
+	// mirrorActiveWindow is how recently an ODD mirror (odd/*/tasks) must have
+	// been updated to count as active. It is the single definition: the SQL
+	// cutoff in recentAndMirrorObservations is computed from it and passed as a
+	// parameter, and the scorer compares against it, so the two cannot drift.
+	// DOCS.md and docs/qbit/CONTEXT-RANKING.md say "14 days"; change them with it.
 	mirrorActiveWindow    = 14 * 24 * time.Hour
 	relevanceCandidateCap = 30
 	// maxCandidateTerms bounds the lookup terms of one candidate query.
@@ -295,6 +311,11 @@ func (r RelevanceContextRanker) Select(ctx context.Context, s *Store, req Contex
 	if req.SessionID == "" {
 		base, mirrors, err = s.recentAndMirrorObservations(ctx, req, now)
 	} else {
+		// Compaction context (one session's own memories): upstream's
+		// selection. compact is passed false because baselineObservations
+		// ignores it for a session (compactionObservations has no compact
+		// form) and the compaction text always renders the 300-character
+		// previews. There is no ODD-mirror lookup on this path.
 		base, err = s.baselineObservations(ctx, req, false)
 	}
 	if err != nil {

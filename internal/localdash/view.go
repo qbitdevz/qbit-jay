@@ -95,9 +95,16 @@ func (v ContextView) AnySignal() bool {
 	return false
 }
 
+// HasBudget reports whether the page may compare the bytes used with a budget:
+// only a ranker that held its selection to one reports it (recency does not,
+// and its "budget" would just echo the bytes used, a meter stuck at 100 %).
+func (v ContextView) HasBudget() bool {
+	return v.Report.BudgetSource == store.BudgetSourceRanker && v.Report.BudgetBytes > 0
+}
+
 // Percent is the share of the budget used, 0 to 100.
 func (v ContextView) Percent() int {
-	if v.Report.BudgetBytes <= 0 {
+	if !v.HasBudget() {
 		return 0
 	}
 	p := v.Report.BytesUsed * 100 / v.Report.BudgetBytes
@@ -165,24 +172,18 @@ func (v ContextView) Href(ranker string) string {
 	return "/dashboard/context?" + q.Encode()
 }
 
-// OtherRanker is the ranker the "preview" link switches to.
-func (v ContextView) OtherRanker() string {
-	if v.Ranker == "relevance" {
-		return "recency"
-	}
-	return "relevance"
-}
-
-// RankerOptionLabel names a form option for the ranker select.
+// RankerOptionLabel names a form option for the ranker select: the empty
+// value follows the configuration, the configured ranker says so, anything
+// else is a preview.
 func (v ContextView) RankerOptionLabel(value string) string {
-	switch value {
-	case "":
+	if value == "" {
 		return "Configured (" + v.Configured + ")"
-	case v.Configured:
-		return strings.ToUpper(value[:1]) + value[1:] + " (configured)"
-	default:
-		return strings.ToUpper(value[:1]) + value[1:] + " (preview)"
 	}
+	label := strings.ToUpper(value[:1]) + value[1:]
+	if value == v.Configured {
+		return label + " (configured)"
+	}
+	return label + " (preview)"
 }
 
 // ShownFiles are the modified-file names echoed on the page.

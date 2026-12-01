@@ -27,7 +27,7 @@ func TestHelpers(t *testing.T) {
 
 func TestChipsPercentAndPreview(t *testing.T) {
 	v := ContextView{Ranker: "relevance", Configured: "recency", Report: ctxrank.Report{
-		BytesUsed: 850, BudgetBytes: 1000,
+		BytesUsed: 850, BudgetBytes: 1000, BudgetSource: store.BudgetSourceRanker,
 		ReasonCounts: map[string]int{store.ReasonRecent: 3, store.ReasonQuery: 1, store.ReasonBranch: 2},
 	}}
 	chips := v.Chips()
@@ -44,6 +44,19 @@ func TestChipsPercentAndPreview(t *testing.T) {
 	v.Report.BudgetBytes = 0
 	if v.Percent() != 0 {
 		t.Fatal("no budget, no percentage")
+	}
+	// Without a ranker-reported budget there is nothing to measure against.
+	v.Report.BudgetBytes, v.Report.BudgetSource = 1000, "used"
+	if v.HasBudget() {
+		t.Fatal("a budget that is only the bytes used is not a budget")
+	}
+	v.Report.BudgetSource = "ranker"
+	if !v.HasBudget() {
+		t.Fatal("a ranker-reported budget is shown")
+	}
+	v.Report.BudgetBytes = 0
+	if v.HasBudget() {
+		t.Fatal("a zero budget is not shown")
 	}
 	if (ContextView{Ranker: "recency", Configured: "recency"}).Preview() {
 		t.Fatal("the configured ranker is not a preview")
@@ -64,7 +77,15 @@ func TestHrefAndRankerLabels(t *testing.T) {
 	if v.RankerOptionLabel("recency") != "Recency (configured)" || v.RankerOptionLabel("relevance") != "Relevance (preview)" {
 		t.Fatal("option labels")
 	}
-	if v.OtherRanker() != "relevance" {
-		t.Fatal("other ranker")
+	// The label does not depend on which option is asked first, nor on an
+	// empty configured name.
+	if got := (ContextView{Configured: "relevance"}).RankerOptionLabel("recency"); got != "Recency (preview)" {
+		t.Fatalf("label = %q", got)
+	}
+	if got := (ContextView{}).RankerOptionLabel("recency"); got != "Recency (preview)" {
+		t.Fatalf("label with no configured ranker = %q", got)
+	}
+	if got := v.RankerOptionLabel(""); got != "Configured (recency)" {
+		t.Fatalf("label = %q", got)
 	}
 }

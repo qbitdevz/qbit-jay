@@ -74,16 +74,32 @@ agent text.
 
 `qbit-jay serve` renders `/dashboard/context` (templ, `internal/localdash`; design:
 `design/context-view/01-ordered-ledger.html`): the memories in injection order with
-their reason, bytes used against the budget, the signals in effect with their values and
+their reason, the bytes used (against the budget when the ranker has one; the recency
+ranker reports none, so the page shows the bytes without a meter), the signals in effect with their values and
 the fallback notice when git failed. The JSON equivalent is the `report` object of
 `GET /context?reasons=true` (field list in DOCS.md). Both are built by
 `ctxrank.BuildReport`, so they cannot disagree. The page uses the configured ranker;
 `?ranker=relevance` previews the opt-in ranker and says so on the page.
 
+Access: the page and the `report` object show signals, modified file names and
+git state, so they are stricter than the plain `GET /context` read. When
+`QBIT_JAY_HTTP_TOKEN` is set the page needs `Authorization: Bearer <token>`, and
+`GET /context?reasons=true` leaves the `report` out unless the request carries the
+token (the context text and `items` are served as before, and the default
+`GET /context` stays open). The page also answers only loopback `Host` headers
+(`localhost`, `127.0.0.0/8`, `::1`) on the server's own port, so a DNS-rebinding
+page cannot read it. The report is computed only for `reasons=true`; the default
+request passes no report to the store and is byte-identical to upstream's.
+`budget_source` in the report is `ranker` when the ranker held its selection to
+`budget_bytes`, and `used` when none did (recency): `budget_bytes` then just equals
+`bytes_used` and is not a limit.
+
 ## Signals and git
 
 `internal/qbit/ctxrank` reads one `git status --porcelain=v1 -b` per directory
-(cached 5 s, failures included) with a 50 ms timeout (`QBIT_JAY_CONTEXT_GIT_TIMEOUT_MS`; `git status` takes about 100 ms on the Windows development machine, so raise it there); `core.fsmonitor` is
+(cached 5 s, failures included; concurrent requests for one directory share a
+single `git status`; the cache holds 64 directories and evicts the expired or
+oldest entry) with a 50 ms timeout (`QBIT_JAY_CONTEXT_GIT_TIMEOUT_MS`; `git status` takes about 100 ms on the Windows development machine, so raise it there); `core.fsmonitor` is
 disabled and optional locks are off. The working subfolder comes from walking up
 to `.git` (no process). Missing git, non-repository, timeout or error leave no
 git signals, i.e. plain recency. Hooks that want git signals must send

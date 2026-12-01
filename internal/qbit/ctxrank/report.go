@@ -31,6 +31,10 @@ type Report struct {
 	BytesUsed    int `json:"bytes_used"`
 	BudgetBytes  int `json:"budget_bytes"`
 	ContextBytes int `json:"context_bytes"`
+	// BudgetSource is "ranker" when the ranker held its selection to
+	// BudgetBytes, or "used" when no ranker reported a budget (recency): then
+	// BudgetBytes just equals BytesUsed and is not a limit to compare against.
+	BudgetSource string `json:"budget_source"`
 	// Fallback is true when git could not provide signals although the
 	// relevance ranker asked for them; FallbackReason says why.
 	Fallback       bool      `json:"fallback"`
@@ -64,6 +68,7 @@ func BuildReport(configured string, opts store.ContextOptions, rep store.Context
 		ItemCount:        len(rep.Items),
 		BytesUsed:        rep.ObservationBytes,
 		BudgetBytes:      rep.BudgetBytes,
+		BudgetSource:     rep.BudgetSource,
 		ContextBytes:     contextBytes,
 		Fallback:         git.Failed(),
 		Git:              git,

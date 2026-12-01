@@ -463,3 +463,27 @@ func TestContextDefaultPathComputesNoReport(t *testing.T) {
 		t.Fatal("reasons=true must ask for the report")
 	}
 }
+
+func TestDashboardContextShowsNoMeterWithoutARankerBudget(t *testing.T) {
+	pageEnv(t, "")
+	srv := New(rankHTTPStore(t), 0)
+	_, body, _ := pageGet(t, srv, "/dashboard/context?project=alpha")
+	if strings.Contains(body, `role="meter"`) || regexp.MustCompile(`>\d+%<`).MatchString(body) || !strings.Contains(body, "Recency has no budget") {
+		t.Fatalf("recency reports no budget, so the page must not draw a full meter:\n%s", body)
+	}
+	_, body, _ = pageGet(t, srv, "/dashboard/context?project=alpha&ranker=relevance")
+	if !strings.Contains(body, `role="meter"`) || strings.Contains(body, "Recency has no budget") {
+		t.Fatal("the relevance ranker reports its budget, so the meter stays")
+	}
+	// The JSON report carries the marker.
+	pageEnv(t, "")
+	rep := rankGet(t, srv.store, "/context?project=alpha&reasons=true")["report"].(map[string]any)
+	if rep["budget_source"] != "used" {
+		t.Fatalf("budget_source = %v", rep["budget_source"])
+	}
+	pageEnv(t, "relevance")
+	rep = rankGet(t, srv.store, "/context?project=alpha&reasons=true")["report"].(map[string]any)
+	if rep["budget_source"] != "ranker" {
+		t.Fatalf("budget_source = %v", rep["budget_source"])
+	}
+}

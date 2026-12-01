@@ -287,11 +287,11 @@ func shortError(err error) string {
 // through the same derivation.
 func SignalsFromStatus(rel, branch string, files []string) store.ContextSignals {
 	var sig store.ContextSignals
-	if rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
-		sig.Subfolder = store.ContextTokens(filepath.ToSlash(rel))
-	}
+	// A subfolder only counts inside the repository: not the root itself, not
+	// a path that climbs out of it.
 	if rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
 		sig.SubfolderPath = filepath.ToSlash(rel)
+		sig.Subfolder = store.ContextTokens(sig.SubfolderPath)
 	}
 	sig.Branch = branch
 	sig.BranchTokens, sig.BranchSlug = branchSignals(branch)

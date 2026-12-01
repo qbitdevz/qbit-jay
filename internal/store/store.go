@@ -7178,8 +7178,10 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 		used := presentBulletBytes(bulletStarts, bulletEnds, contextKeepOffset(b.String(), opts.MaxBytes))
 		opts.Report.ObservationBytes = used
 		opts.Report.BudgetBytes = used
+		opts.Report.BudgetSource = BudgetSourceUsed
 		if outcome.BudgetBytes > 0 {
 			opts.Report.BudgetBytes = outcome.BudgetBytes
+			opts.Report.BudgetSource = BudgetSourceRanker
 		}
 	}
 

@@ -352,6 +352,9 @@ func TestContextReportCarriesRankerBytesAndBudget(t *testing.T) {
 	if up.Ranker != "recency" || up.Computed || len(up.Items) != 0 || up.ObservationBytes <= 0 || up.BudgetBytes != up.ObservationBytes {
 		t.Fatalf("upstream path: %+v", up)
 	}
+	if up.BudgetSource != BudgetSourceUsed {
+		t.Fatalf("recency has no budget of its own, so the report must say the budget is only what was used: %+v", up)
+	}
 
 	var lab ContextReport
 	text, err := s.FormatContextWithOptions("alpha", "project", ContextOptions{Ranker: RecencyContextRanker{Label: true}, Report: &lab})
@@ -361,6 +364,9 @@ func TestContextReportCarriesRankerBytesAndBudget(t *testing.T) {
 	same, _ := s.FormatContextWithOptions("alpha", "project", ContextOptions{})
 	if text != same {
 		t.Fatal("a labelled recency ranker must render upstream's text")
+	}
+	if lab.BudgetSource != BudgetSourceUsed {
+		t.Fatalf("labelled recency reports no budget either: %+v", lab)
 	}
 	if lab.Ranker != "recency" || !lab.Computed || len(lab.Items) == 0 || lab.ObservationBytes != up.ObservationBytes {
 		t.Fatalf("labelled recency: %+v", lab)
@@ -377,6 +383,9 @@ func TestContextReportCarriesRankerBytesAndBudget(t *testing.T) {
 	}
 	if rel.Ranker != "relevance" || !rel.Computed || rel.ObservationBytes <= 0 || rel.ObservationBytes > rel.BudgetBytes {
 		t.Fatalf("relevance must stay inside its budget: %+v", rel)
+	}
+	if rel.BudgetSource != BudgetSourceRanker {
+		t.Fatalf("a ranker that reports its budget is marked as such: %+v", rel)
 	}
 
 	// A byte cap that cuts the list counts only the bullets that survive.

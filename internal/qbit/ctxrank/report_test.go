@@ -97,11 +97,14 @@ func TestApplyRankerAndBuildReport(t *testing.T) {
 	clearCache()
 	opts = store.ContextOptions{}
 	git = ApplyRanker(&opts, "relevance", sub, "  stripe ")
-	rep := store.ContextReport{Ranker: "relevance", Computed: true, ObservationBytes: 40, BudgetBytes: 50,
+	rep := store.ContextReport{Ranker: "relevance", Computed: true, ObservationBytes: 40, BudgetBytes: 50, BudgetSource: store.BudgetSourceRanker,
 		Items: []store.ContextItem{{Reason: store.ReasonBranch}, {Reason: store.ReasonBranch}, {Reason: store.ReasonRecent}}}
 	r := BuildReport("recency", opts, rep, git, 99)
 	if r.Ranker != "relevance" || r.ConfiguredRanker != "recency" || !r.Computed || r.ItemCount != 3 || r.BytesUsed != 40 || r.BudgetBytes != 50 || r.ContextBytes != 99 {
 		t.Fatalf("report: %+v", r)
+	}
+	if r.BudgetSource != store.BudgetSourceRanker {
+		t.Fatalf("budget source must pass through: %+v", r)
 	}
 	if r.Fallback || r.ReasonCounts[store.ReasonBranch] != 2 || r.ReasonCounts[store.ReasonRecent] != 1 {
 		t.Fatalf("counts/fallback: %+v", r)

@@ -123,14 +123,21 @@ templ contextSummary(v ContextView) {
 				</div>
 			</div>
 			<div>
-				<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
-					<span class="stat">{ Number(v.Report.BytesUsed) } <span class="statlabel" style="font:400 .9rem var(--jay-font-body)">of { Number(v.Report.BudgetBytes) } bytes</span></span>
-					<span class="statlabel mono">{ strconv.Itoa(v.Percent()) }%</span>
-				</div>
-				<div class="meter" role="meter" aria-label="Bytes injected" aria-valuemin="0" aria-valuemax={ strconv.Itoa(v.Report.BudgetBytes) } aria-valuenow={ strconv.Itoa(v.Report.BytesUsed) } style="margin-top:8px">
-					<i style={ templ.SafeCSS("width:" + strconv.Itoa(v.Percent()) + "%") }></i>
-				</div>
-				<p class="hint">The budget is what the most recent memories alone would take, plus the room freed by sessions with nothing in them. Ranking never goes over it.</p>
+				if v.HasBudget() {
+					<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
+						<span class="stat">{ Number(v.Report.BytesUsed) } <span class="statlabel" style="font:400 .9rem var(--jay-font-body)">of { Number(v.Report.BudgetBytes) } bytes</span></span>
+						<span class="statlabel mono">{ strconv.Itoa(v.Percent()) }%</span>
+					</div>
+					<div class="meter" role="meter" aria-label="Bytes injected" aria-valuemin="0" aria-valuemax={ strconv.Itoa(v.Report.BudgetBytes) } aria-valuenow={ strconv.Itoa(v.Report.BytesUsed) } style="margin-top:8px">
+						<i style={ templ.SafeCSS("width:" + strconv.Itoa(v.Percent()) + "%") }></i>
+					</div>
+					<p class="hint">The budget is what the most recent memories alone would take, plus the room freed by sessions with nothing in them. Ranking never goes over it.</p>
+				} else {
+					<div>
+						<span class="stat">{ Number(v.Report.BytesUsed) } <span class="statlabel" style="font:400 .9rem var(--jay-font-body)">bytes</span></span>
+					</div>
+					<p class="hint">Recency has no budget of its own: it takes the most recent memories that fit, so there is nothing to measure the bytes against.</p>
+				}
 			</div>
 		</div>
 		<div class="chips">
