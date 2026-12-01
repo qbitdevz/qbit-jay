@@ -7033,6 +7033,7 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 		err          error
 		ranked       []RankedObservation
 		freedBytes   int
+		outcome      RankOutcome
 	)
 
 	if opts.Sessions >= 0 {
@@ -7089,7 +7090,7 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 		} else {
 			ranked, err = opts.Ranker.Select(ctx, s, ContextRankRequest{
 				Project: project, Scope: scope, Limit: limit, Compact: opts.Compact,
-				Signals: opts.Signals, FreedBytes: freedBytes,
+				Signals: opts.Signals, FreedBytes: freedBytes, Outcome: &outcome,
 			})
 			if err != nil {
 				return "", err
@@ -7116,7 +7117,7 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 	}
 
 	var b strings.Builder
-	var bulletEnds []int
+	var bulletEnds, bulletStarts []int
 	b.WriteString("## Memory from Previous Sessions\n\n")
 
 	if len(sessions) > 0 {
@@ -7158,14 +7159,28 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 			if opts.MaxBytes > 0 && b.Len() > opts.MaxBytes {
 				break
 			}
+			bulletStarts = append(bulletStarts, b.Len())
 			writeObservationBullet(&b, obs, opts.Compact)
 			bulletEnds = append(bulletEnds, b.Len())
 		}
 		b.WriteString("\n")
 	}
 
-	if opts.Report != nil && ranked != nil && !opts.OlderHistory {
-		opts.Report.Items = rankedReportItems(ranked, bulletEnds, b.String(), opts.MaxBytes)
+	if opts.Report != nil && !opts.OlderHistory {
+		if ranked != nil {
+			opts.Report.Items = rankedReportItems(ranked, bulletEnds, b.String(), opts.MaxBytes)
+		}
+		opts.Report.Ranker = "recency"
+		if opts.Ranker != nil {
+			opts.Report.Ranker = opts.Ranker.Name()
+		}
+		opts.Report.Computed = opts.Ranker != nil
+		used := presentBulletBytes(bulletStarts, bulletEnds, contextKeepOffset(b.String(), opts.MaxBytes))
+		opts.Report.ObservationBytes = used
+		opts.Report.BudgetBytes = used
+		if outcome.BudgetBytes > 0 {
+			opts.Report.BudgetBytes = outcome.BudgetBytes
+		}
 	}
 
 	if opts.OlderHistory {
@@ -7292,6 +7307,13 @@ func (s *Store) FormatCompactionContextWithOptions(ctx context.Context, sessionI
 	if opts.Report != nil && ranked != nil {
 		// No byte cap here: every selected observation is rendered.
 		opts.Report.Items = rankedReportItems(ranked, make([]int, len(ranked)), "", 0)
+	}
+	if opts.Report != nil {
+		opts.Report.Ranker = "recency"
+		if opts.Ranker != nil {
+			opts.Report.Ranker = opts.Ranker.Name()
+		}
+		opts.Report.Computed = opts.Ranker != nil
 	}
 
 	return b.String(), nil

@@ -36,10 +36,9 @@ func dropEmptySessions(sessions []SessionSummary) ([]SessionSummary, int) {
 	return kept, freed
 }
 
-// rankedReportItems lists the ranked observations that are present in the
-// final text. bulletEnds[i] is the offset in text where bullet i ends; text is
-// the pre-truncation context and maxBytes the budget applied to it (0 = none).
-func rankedReportItems(ranked []RankedObservation, bulletEnds []int, text string, maxBytes int) []ContextItem {
+// contextKeepOffset is how much of the pre-truncation text survives the byte
+// budget (0 = none).
+func contextKeepOffset(text string, maxBytes int) int {
 	keep := len(text)
 	if maxBytes > 0 && len(text) > maxBytes {
 		if maxBytes < len(contextTruncationMarker) {
@@ -48,6 +47,25 @@ func rankedReportItems(ranked []RankedObservation, bulletEnds []int, text string
 			keep = len(truncateUTF8Prefix(text, maxBytes-len(contextTruncationMarker)))
 		}
 	}
+	return keep
+}
+
+// presentBulletBytes sums the observation bullets that end within keep.
+func presentBulletBytes(starts, ends []int, keep int) int {
+	total := 0
+	for i := range ends {
+		if i < len(starts) && ends[i] <= keep {
+			total += ends[i] - starts[i]
+		}
+	}
+	return total
+}
+
+// rankedReportItems lists the ranked observations that are present in the
+// final text. bulletEnds[i] is the offset in text where bullet i ends; text is
+// the pre-truncation context and maxBytes the budget applied to it (0 = none).
+func rankedReportItems(ranked []RankedObservation, bulletEnds []int, text string, maxBytes int) []ContextItem {
+	keep := contextKeepOffset(text, maxBytes)
 	var items []ContextItem
 	hasReason := false
 	for i, r := range ranked {

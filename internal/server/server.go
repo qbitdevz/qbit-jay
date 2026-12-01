@@ -536,6 +536,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /internal/managed-runtime/close", s.handleManagedRuntime)
 	s.mux.HandleFunc("GET /compatibility", requireAuth(s.handleCompatibility))
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+	// Local read-only pages (M3 T4). Same access policy as GET /context.
+	s.mux.HandleFunc("GET "+dashboardContextPath, s.handleDashboardContext)
 	// Pi runtime declarations and these route bindings share one Go authority.
 	s.registerRuntimeRoutes()
 
@@ -1617,7 +1619,8 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 	var report store.ContextReport
 	opts.Report = &report
 	wantReasons := queryBool(r, "reasons", false)
-	ctxrank.Apply(&opts, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
+	configured := ctxrank.RankerName()
+	git := ctxrank.ApplyRanker(&opts, configured, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
 
 	context, err := contextHistoryFormatter(r.Context(), s.store, resolved.Project, scope, opts)
 	if err != nil {
@@ -1625,17 +1628,28 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeContextResponse(w, context, report, wantReasons)
+	var explained *ctxrank.Report
+	if wantReasons {
+		rep := ctxrank.BuildReport(configured, opts, report, git, len(context))
+		explained = &rep
+	}
+	writeContextResponse(w, context, report, wantReasons, explained)
 }
 
 // writeContextResponse answers with the context text and, only when the
 // caller asked for `reasons=true` and the ranker attached reasons, the
 // structured `items`. Default responses keep upstream's {"context": "..."}
 // shape, so strict clients are unaffected.
-func writeContextResponse(w http.ResponseWriter, text string, report store.ContextReport, wantReasons bool) {
+func writeContextResponse(w http.ResponseWriter, text string, report store.ContextReport, wantReasons bool, explained *ctxrank.Report) {
 	body := map[string]any{"context": text}
 	if wantReasons && len(report.Items) > 0 {
 		body["items"] = report.Items
+	}
+	// `report` (additive, reasons=true only): bytes against the budget, the
+	// fallback flag and reason, the signals in effect, and whether reasons
+	// were computed at all (an empty `items` is ambiguous without it).
+	if wantReasons && explained != nil {
+		body["report"] = explained
 	}
 	jsonResponse(w, http.StatusOK, body)
 }
@@ -1663,7 +1677,7 @@ func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	writeContextResponse(w, context, report, wantReasons)
+	writeContextResponse(w, context, report, wantReasons, nil)
 }
 
 // handleListProjects serves the HTTP view of mem_list_projects (engram#675),

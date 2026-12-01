@@ -10,7 +10,9 @@ package ctxrank
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -52,6 +54,7 @@ var (
 type cacheEntry struct {
 	at      time.Time
 	signals store.ContextSignals
+	git     GitStatus
 }
 
 // effectiveGitTimeout is gitTimeout unless QBIT_JAY_CONTEXT_GIT_TIMEOUT_MS holds
@@ -83,13 +86,21 @@ func RankerName() string {
 // directory (may be empty) and query the optional free-text signal. In
 // recency mode (the default) opts is left untouched, which is upstream's exact behavior.
 func Apply(opts *store.ContextOptions, dir, query string) {
-	if RankerName() == "recency" {
-		return
+	ApplyRanker(opts, RankerName(), dir, query)
+}
+
+// ApplyRanker is Apply for an explicit ranker name ("relevance" or anything
+// else for recency) and also reports what happened to the git signals. In
+// recency mode git is not read and the status is GitOff.
+func ApplyRanker(opts *store.ContextOptions, name, dir, query string) GitStatus {
+	if store.ContextRankerByName(name).Name() == "recency" {
+		return GitStatus{State: GitOff}
 	}
 	opts.Ranker = store.RelevanceContextRanker{}
-	sig := Collect(dir)
+	sig, git := CollectStatus(dir)
 	sig.Query = capQuery(query)
 	opts.Signals = sig
+	return git
 }
 
 func capQuery(q string) string {
@@ -116,9 +127,47 @@ func truncateUTF8(s string, n int) string {
 // Collect returns the git/folder signals for dir. It never fails: unknown
 // directories, a missing git, a timeout or any error give an empty result.
 func Collect(dir string) store.ContextSignals {
+	sig, _ := CollectStatus(dir)
+	return sig
+}
+
+// Git states reported by CollectStatus.
+const (
+	GitOff         = "off"         // git was not asked for (no directory, or the recency ranker)
+	GitOK          = "ok"          // git status was read
+	GitNotRepo     = "not_repo"    // the directory is not inside a git repository
+	GitBadDir      = "bad_dir"     // the directory does not exist or is not a directory
+	GitTimeout     = "timeout"     // git status did not answer within the limit
+	GitUnavailable = "unavailable" // the git executable was not found
+	GitError       = "error"       // git ran and failed
+)
+
+// GitStatus says what happened when the git signals were read. The ranker
+// itself still degrades silently to recency; this is for the people looking.
+type GitStatus struct {
+	State string `json:"state"`
+	// Detail is a short human sentence for the states that need one.
+	Detail string `json:"detail,omitempty"`
+	// TimeoutMS is the limit that applied (set for GitTimeout).
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+}
+
+// Failed reports whether git could not provide signals although it was asked
+// to: the ranker fell back to recency for the branch and file signals.
+func (g GitStatus) Failed() bool {
+	switch g.State {
+	case GitBadDir, GitTimeout, GitUnavailable, GitError:
+		return true
+	}
+	return false
+}
+
+// CollectStatus is Collect plus the outcome of the git read. Results,
+// failures included, are cached for cacheTTL.
+func CollectStatus(dir string) (store.ContextSignals, GitStatus) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return store.ContextSignals{}
+		return store.ContextSignals{}, GitStatus{State: GitOff}
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
@@ -126,39 +175,63 @@ func Collect(dir string) store.ContextSignals {
 	cacheMu.Lock()
 	if e, ok := cache[dir]; ok && time.Since(e.at) < cacheTTL {
 		cacheMu.Unlock()
-		return e.signals
+		return e.signals, e.git
 	}
 	cacheMu.Unlock()
 
-	sig := collect(dir)
+	sig, git := collect(dir)
 
 	cacheMu.Lock()
 	if len(cache) >= maxCacheEntries {
 		cache = map[string]cacheEntry{}
 	}
-	cache[dir] = cacheEntry{at: time.Now(), signals: sig}
+	cache[dir] = cacheEntry{at: time.Now(), signals: sig, git: git}
 	cacheMu.Unlock()
-	return sig
+	return sig, git
 }
 
-func collect(dir string) store.ContextSignals {
+func collect(dir string) (store.ContextSignals, GitStatus) {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return store.ContextSignals{}, GitStatus{State: GitBadDir, Detail: "the working directory does not exist or is not a directory"}
+	}
 	root := findRepoRoot(dir)
 	if root == "" {
-		return store.ContextSignals{}
+		return store.ContextSignals{}, GitStatus{State: GitNotRepo, Detail: "the working directory is not inside a git repository"}
 	}
 	rel := ""
 	if r, err := filepath.Rel(root, dir); err == nil {
 		rel = r
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), effectiveGitTimeout())
+	limit := effectiveGitTimeout()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out, err := runGit(ctx, dir, "status", "--porcelain=v1", "-b", "--untracked-files=all")
 	if err != nil || ctx.Err() != nil {
-		return SignalsFromStatus(rel, "", nil)
+		sig := SignalsFromStatus(rel, "", nil)
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return sig, GitStatus{State: GitTimeout, TimeoutMS: int(limit / time.Millisecond),
+				Detail: "git status did not answer within " + strconv.Itoa(int(limit/time.Millisecond)) + " ms"}
+		case errors.Is(err, exec.ErrNotFound):
+			return sig, GitStatus{State: GitUnavailable, Detail: "git is not installed or not on PATH"}
+		default:
+			return sig, GitStatus{State: GitError, Detail: "git status failed: " + shortError(err)}
+		}
 	}
 	branch, files := parseStatus(out)
-	return SignalsFromStatus(rel, branch, files)
+	return SignalsFromStatus(rel, branch, files), GitStatus{State: GitOK}
+}
+
+func shortError(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	if len(msg) > 160 {
+		msg = truncateUTF8(msg, 160) + "…"
+	}
+	return msg
 }
 
 // SignalsFromStatus turns what git reported into ranker signals: rel is the
@@ -172,6 +245,10 @@ func SignalsFromStatus(rel, branch string, files []string) store.ContextSignals 
 	if rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
 		sig.Subfolder = store.ContextTokens(filepath.ToSlash(rel))
 	}
+	if rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+		sig.SubfolderPath = filepath.ToSlash(rel)
+	}
+	sig.Branch = branch
 	sig.BranchTokens, sig.BranchSlug = branchSignals(branch)
 	sig.ModifiedFiles = files
 	return sig

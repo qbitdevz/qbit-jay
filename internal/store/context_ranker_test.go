@@ -345,3 +345,62 @@ func TestRelevanceRankerStaysInsideProjectAndSkipsPinned(t *testing.T) {
 		t.Fatalf("pinned memory must appear once (in Pinned only):\n%s", out)
 	}
 }
+
+func TestContextReportCarriesRankerBytesAndBudget(t *testing.T) {
+	s := rankFixture(t)
+	var up ContextReport
+	if _, err := s.FormatContextWithOptions("alpha", "project", ContextOptions{Report: &up}); err != nil {
+		t.Fatal(err)
+	}
+	if up.Ranker != "recency" || up.Computed || len(up.Items) != 0 || up.ObservationBytes <= 0 || up.BudgetBytes != up.ObservationBytes {
+		t.Fatalf("upstream path: %+v", up)
+	}
+
+	var lab ContextReport
+	text, err := s.FormatContextWithOptions("alpha", "project", ContextOptions{Ranker: RecencyContextRanker{Label: true}, Report: &lab})
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, _ := s.FormatContextWithOptions("alpha", "project", ContextOptions{})
+	if text != same {
+		t.Fatal("a labelled recency ranker must render upstream's text")
+	}
+	if lab.Ranker != "recency" || !lab.Computed || len(lab.Items) == 0 || lab.ObservationBytes != up.ObservationBytes {
+		t.Fatalf("labelled recency: %+v", lab)
+	}
+	for _, it := range lab.Items {
+		if it.Reason != ReasonRecent {
+			t.Fatalf("item %+v", it)
+		}
+	}
+
+	var rel ContextReport
+	if _, err := s.FormatContextWithOptions("alpha", "project", relevanceOpts(ContextSignals{Query: "alpha"}, &rel)); err != nil {
+		t.Fatal(err)
+	}
+	if rel.Ranker != "relevance" || !rel.Computed || rel.ObservationBytes <= 0 || rel.ObservationBytes > rel.BudgetBytes {
+		t.Fatalf("relevance must stay inside its budget: %+v", rel)
+	}
+
+	// A byte cap that cuts the list counts only the bullets that survive.
+	var capped ContextReport
+	if _, err := s.FormatContextWithOptions("alpha", "project", ContextOptions{Ranker: RecencyContextRanker{Label: true}, Report: &capped, MaxBytes: 300}); err != nil {
+		t.Fatal(err)
+	}
+	if capped.ObservationBytes >= lab.ObservationBytes || capped.ObservationBytes != sumBulletBytes(t, capped.Items, s) {
+		t.Fatalf("capped = %+v (uncapped %d)", capped, lab.ObservationBytes)
+	}
+}
+
+func sumBulletBytes(t *testing.T, items []ContextItem, s *Store) int {
+	t.Helper()
+	total := 0
+	for _, it := range items {
+		o, err := s.GetObservation(it.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += bulletSize(*o, false)
+	}
+	return total
+}

@@ -70,6 +70,16 @@ context is never larger than the recency context for the same data. The reason
 travels with each item (`GET /context?reasons=true`); it is not written into the
 agent text.
 
+## Seeing the reasons: `GET /dashboard/context`
+
+`qbit-jay serve` renders `/dashboard/context` (templ, `internal/localdash`; design:
+`design/context-view/01-ordered-ledger.html`): the memories in injection order with
+their reason, bytes used against the budget, the signals in effect with their values and
+the fallback notice when git failed. The JSON equivalent is the `report` object of
+`GET /context?reasons=true` (field list in DOCS.md). Both are built by
+`ctxrank.BuildReport`, so they cannot disagree. The page uses the configured ranker;
+`?ranker=relevance` previews the opt-in ranker and says so on the page.
+
 ## Signals and git
 
 `internal/qbit/ctxrank` reads one `git status --porcelain=v1 -b` per directory

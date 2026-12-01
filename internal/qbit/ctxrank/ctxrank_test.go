@@ -262,6 +262,8 @@ func TestGitTimeoutFromEnv(t *testing.T) {
 func TestSignalsFromStatus(t *testing.T) {
 	got := SignalsFromStatus("src/payment-webhook", "feat/payment-webhook", []string{"src/payment-webhook/handler.ts"})
 	want := store.ContextSignals{
+		Branch:        "feat/payment-webhook", // informational, for the report
+		SubfolderPath: "src/payment-webhook",  // informational, for the report
 		BranchTokens:  []string{"payment", "webhook"},
 		BranchSlug:    "payment-webhook",
 		Subfolder:     []string{"payment", "webhook"},

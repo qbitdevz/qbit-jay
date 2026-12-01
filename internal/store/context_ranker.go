@@ -26,6 +26,12 @@ const (
 // ContextSignals are the cheap, local hints of the moment a ranker may use.
 // Every field is optional; the zero value means "no signal".
 type ContextSignals struct {
+	// Branch is the git branch name as reported (empty when detached or
+	// unknown). It is informational: ranking uses the tokens and the slug.
+	Branch string
+	// SubfolderPath is the working directory relative to the repository root,
+	// slash separated (informational, like Branch).
+	SubfolderPath string
 	// BranchTokens are the significant tokens of the git branch name.
 	BranchTokens []string
 	// BranchSlug is the branch name without its type prefix
@@ -60,6 +66,27 @@ type ContextItem struct {
 // the ranker attached reasons (the upstream default does not).
 type ContextReport struct {
 	Items []ContextItem `json:"items,omitempty"`
+
+	// Ranker is the name of the ranker that selected the observations
+	// ("recency" when ContextOptions.Ranker is nil).
+	Ranker string `json:"ranker,omitempty"`
+	// Computed reports whether a ranker ran and attached reasons. False means
+	// reasons were not computed (upstream's default path), which an empty Items
+	// then does not tell apart from "nothing to inject".
+	Computed bool `json:"computed"`
+	// ObservationBytes is the size of the "### Recent Observations" bullets that
+	// are present in the returned text.
+	ObservationBytes int `json:"observation_bytes"`
+	// BudgetBytes is the byte budget the selection was held to: what the recency
+	// window would use, plus bytes freed by omitted empty sessions. A ranker that
+	// does not report one is judged against its own selection.
+	BudgetBytes int `json:"budget_bytes"`
+}
+
+// RankOutcome lets a ranker report facts about its selection that the list
+// itself does not carry.
+type RankOutcome struct {
+	BudgetBytes int
 }
 
 // ContextRankRequest is what a ranker needs to choose the unpinned
@@ -77,6 +104,8 @@ type ContextRankRequest struct {
 	// (empty sessions omitted); a ranker may spend them on relevant memories
 	// but never more.
 	FreedBytes int
+	// Outcome, when non-nil, receives the ranker's own facts (see RankOutcome).
+	Outcome *RankOutcome
 }
 
 // RankedObservation is a selected observation and its reason.
@@ -97,12 +126,16 @@ type ContextRanker interface {
 
 // RecencyContextRanker is upstream's behavior: the most recent unpinned
 // observations, nothing else.
-type RecencyContextRanker struct{}
+type RecencyContextRanker struct {
+	// Label tags every item "reciente" so a structured report can list them.
+	// Unset, the ranker carries no reasons, like upstream.
+	Label bool
+}
 
 func (RecencyContextRanker) Name() string            { return "recency" }
 func (RecencyContextRanker) OmitEmptySessions() bool { return false }
 
-func (RecencyContextRanker) Select(ctx context.Context, s *Store, req ContextRankRequest) ([]RankedObservation, error) {
+func (r RecencyContextRanker) Select(ctx context.Context, s *Store, req ContextRankRequest) ([]RankedObservation, error) {
 	obs, err := s.baselineObservations(ctx, req, req.Compact)
 	if err != nil {
 		return nil, err
@@ -110,6 +143,9 @@ func (RecencyContextRanker) Select(ctx context.Context, s *Store, req ContextRan
 	out := make([]RankedObservation, len(obs))
 	for i, o := range obs {
 		out[i] = RankedObservation{Observation: o}
+		if r.Label {
+			out[i].Reason = ReasonRecent
+		}
 	}
 	return out, nil
 }
@@ -322,6 +358,9 @@ func (r RelevanceContextRanker) Select(ctx context.Context, s *Store, req Contex
 		}
 	}
 	budget := baseBytes + req.FreedBytes
+	if req.Outcome != nil {
+		req.Outcome.BudgetBytes = budget
+	}
 	// Relevance may replace at most half of the recent window, so a noisy
 	// signal cannot wipe out recency.
 	nonRecentCap := limit / 2
