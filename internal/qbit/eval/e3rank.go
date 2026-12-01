@@ -54,19 +54,6 @@ func RunRankLatency(l *Loaded, c *Corpus, calls, rounds int) (RankLatency, error
 		P50: map[string]float64{}, P95: map[string]float64{}, RoundP95: map[string][]float64{}, Bytes: map[string]float64{}}
 	all := map[string][]time.Duration{}
 	bytesSum := map[string]int{}
-	opts := func(name string, ss SessionSignals) store.ContextOptions {
-		o := store.ContextOptions{MaxBytes: 16384, Pinned: 20}
-		if name != LatRecency {
-			o.Ranker = store.RelevanceContextRanker{}
-		}
-		switch name {
-		case LatSignals:
-			o.Signals = ss.Signals(partGit)
-		case LatSigQuery:
-			o.Signals = ss.Signals(partGit | partQuery)
-		}
-		return o
-	}
 	const warmup = 20
 	for round := range rounds {
 		per := map[string][]time.Duration{}
@@ -80,7 +67,7 @@ func RunRankLatency(l *Loaded, c *Corpus, calls, rounds int) (RankLatency, error
 			for k := range LatencyNames {
 				name := LatencyNames[(k+j)%len(LatencyNames)]
 				t := time.Now()
-				text, err := l.Store.FormatContextWithOptions(proj, "", opts(name, ss))
+				text, err := l.Store.FormatContextWithOptions(proj, "", latencyOptions(name, ss))
 				d := time.Since(t)
 				if err != nil {
 					return res, fmt.Errorf("context %s %s: %w", proj, name, err)
@@ -206,4 +193,19 @@ func RunGitCost(root string, files, calls int, timeoutsMS []int) ([]GitCost, err
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TimeoutMS < out[j].TimeoutMS })
 	return out, nil
+}
+
+// latencyOptions builds the options of one latency strategy.
+func latencyOptions(name string, ss SessionSignals) store.ContextOptions {
+	o := store.ContextOptions{MaxBytes: 16384, Pinned: 20}
+	if name != LatRecency {
+		o.Ranker = store.RelevanceContextRanker{}
+	}
+	switch name {
+	case LatSignals:
+		o.Signals = ss.Signals(partGit)
+	case LatSigQuery:
+		o.Signals = ss.Signals(partGit | partQuery)
+	}
+	return o
 }

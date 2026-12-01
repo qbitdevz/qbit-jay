@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/ctxrank"
 	"github.com/qbitdevz/qbit-jay/internal/store"
@@ -192,10 +193,13 @@ func rankStrategies() []rankStrategy {
 	return out
 }
 
-func (s rankStrategy) options(budget int, sigs map[string]SessionSignals) store.ContextOptions {
+// options builds the store options of a strategy at one session start. The
+// ranker's clock is the replayed instant, so the "active ODD mirror" window is
+// judged on the corpus' own dates, not on today's.
+func (s rankStrategy) options(budget int, sigs map[string]SessionSignals, now time.Time) store.ContextOptions {
 	o := store.ContextOptions{MaxBytes: budget, Pinned: 20}
 	if s.Ranker {
-		o.Ranker = store.RelevanceContextRanker{}
+		o.Ranker = store.RelevanceContextRanker{Now: func() time.Time { return now }}
 		if s.World != "" {
 			o.Signals = sigs[s.World].Signals(s.Parts)
 		}
@@ -293,7 +297,7 @@ func RunE1Rank(c *Corpus, dir string) (RankResult, error) {
 		got := map[key]ctxSummary{}
 		for _, s := range strategies {
 			for _, b := range s.Budgets {
-				text, err := l.Store.FormatContextWithOptions(p.Project, "", s.options(b, sigs))
+				text, err := l.Store.FormatContextWithOptions(p.Project, "", s.options(b, sigs, p.Start))
 				if err != nil {
 					return fmt.Errorf("%s: %w", s.Name, err)
 				}

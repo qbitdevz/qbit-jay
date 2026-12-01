@@ -116,10 +116,21 @@ func (RecencyContextRanker) Select(ctx context.Context, s *Store, req ContextRan
 // RelevanceContextRanker is the qbit-jay ranker: recent observations plus
 // memories that match the signals of the moment, ordered by a combined score
 // and cut to the same byte budget recency would have used.
-type RelevanceContextRanker struct{}
+type RelevanceContextRanker struct {
+	// Now is the clock of the "active ODD mirror" window. Nil means time.Now.
+	// Tests and the evaluator set it to replay a past moment.
+	Now func() time.Time
+}
 
 func (RelevanceContextRanker) Name() string            { return "relevance" }
 func (RelevanceContextRanker) OmitEmptySessions() bool { return true }
+
+func (r RelevanceContextRanker) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
 
 // ContextRankerByName resolves a configured ranker name. Unknown or empty
 // names select the default (relevance).
@@ -143,9 +154,15 @@ func (s *Store) baselineObservations(ctx context.Context, req ContextRankRequest
 const (
 	mirrorActiveWindow    = 14 * 24 * time.Hour
 	relevanceCandidateCap = 30
-	relevanceSessionPool  = 200
-	maxSignalTokens       = 12
-	maxContentScanBytes   = 4000
+	// maxCandidateTerms bounds the lookup terms of one candidate query.
+	maxCandidateTerms = 6
+	// candidateWindowRows is how many of the project's newest memories the
+	// signal lookups examine. Reading more costs time in proportion; older
+	// memories stay reachable through search.
+	candidateWindowRows  = 500
+	relevanceSessionPool = 200
+	maxSignalTokens      = 12
+	maxContentScanBytes  = 4000
 
 	signalHitTopic       = 2.0
 	signalHitTitle       = 1.5
@@ -160,6 +177,10 @@ const (
 	signalQueryScale     = 1.5
 	signalQueryPhrase    = 2.0
 	signalBranchSlug     = 2.0
+
+	// signalQueryMinBodyTokens is how many distinct query tokens must appear in
+	// a memory's body, with none in its title or topic key, for the query to count.
+	signalQueryMinBodyTokens = 2
 )
 
 var contextStopTokens = map[string]bool{
@@ -225,13 +246,20 @@ func bulletSize(obs Observation, compact bool) int {
 // recency + signal scores; the best are kept under the byte budget of the
 // recency selection (plus bytes the caller freed), so relevant memories take
 // the place of the least relevant recent ones and never grow the context.
-func (RelevanceContextRanker) Select(ctx context.Context, s *Store, req ContextRankRequest) ([]RankedObservation, error) {
+func (r RelevanceContextRanker) Select(ctx context.Context, s *Store, req ContextRankRequest) ([]RankedObservation, error) {
 	limit := req.Limit
 	if limit <= 0 {
 		limit = s.cfg.MaxContextResults
 	}
 	req.Limit = limit
-	base, err := s.baselineObservations(ctx, req, false)
+	now := r.now()
+	var base, mirrors []Observation
+	var err error
+	if req.SessionID == "" {
+		base, mirrors, err = s.recentAndMirrorObservations(ctx, req, now)
+	} else {
+		base, err = s.baselineObservations(ctx, req, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +268,7 @@ func (RelevanceContextRanker) Select(ctx context.Context, s *Store, req ContextR
 		baseBytes += bulletSize(o, req.Compact)
 	}
 
-	extras := s.relevanceCandidates(ctx, req)
+	extras := s.relevanceCandidates(ctx, req, mirrors)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -267,7 +295,7 @@ func (RelevanceContextRanker) Select(ctx context.Context, s *Store, req ContextR
 		}
 		return byAge[i].obs.ID > byAge[j].obs.ID
 	})
-	matcher := newSignalMatcher(req.Signals, time.Now())
+	matcher := newSignalMatcher(req.Signals, now)
 	for pos, c := range byAge {
 		c.recency = 1 / (1 + float64(pos)/float64(limit))
 		matcher.score(c)
@@ -296,6 +324,11 @@ func (RelevanceContextRanker) Select(ctx context.Context, s *Store, req ContextR
 	// Relevance may replace at most half of the recent window, so a noisy
 	// signal cannot wipe out recency.
 	nonRecentCap := limit / 2
+	if queryOnlyEvidence(req.Signals) {
+		// A free-text query is one uncorroborated source: with no branch,
+		// folder or file signal to agree with it, it may replace fewer.
+		nonRecentCap = limit / 4
+	}
 	if nonRecentCap < 1 {
 		nonRecentCap = 1
 	}
@@ -327,10 +360,93 @@ func (RelevanceContextRanker) Select(ctx context.Context, s *Store, req ContextR
 	return out, nil
 }
 
+// recentAndMirrorObservations reads, in one statement, upstream's recent window
+// (the same rows and order recentUnpinnedObservations returns) and the active
+// ODD mirrors of the project. Every statement costs a fixed amount to prepare
+// and run, and the mirror lookup is the one query the ranker always makes, so
+// it shares the recent window's statement instead of adding a round trip.
+// Mirrors are the memories under odd/*/tasks updated within mirrorActiveWindow
+// of now, plus the mirror the branch names (feat/website-v2 ->
+// odd/website-v2/tasks) whatever its age. The topic-key range lets SQLite use
+// idx_obs_topic and touch only odd/ rows; the LIKE keeps the exact shape.
+func (s *Store) recentAndMirrorObservations(ctx context.Context, req ContextRankRequest, now time.Time) (recent, mirrors []Observation, err error) {
+	project, _ := NormalizeProject(req.Project)
+	limit := req.Limit
+	if limit <= 0 {
+		limit = s.cfg.MaxContextResults
+	}
+	scoped := ""
+	var scopeArgs []any
+	if project != "" {
+		scoped += " AND LOWER(o.project) = ?"
+		scopeArgs = append(scopeArgs, project)
+	}
+	if req.Scope != "" {
+		scoped += " AND o.scope = ?"
+		scopeArgs = append(scopeArgs, normalizeScope(req.Scope))
+	}
+	cutoff := now.Add(-mirrorActiveWindow).UTC().Format("2006-01-02 15:04:05")
+	branchMirror := ""
+	if slug := strings.ToLower(strings.TrimSpace(req.Signals.BranchSlug)); slug != "" {
+		branchMirror = "odd/" + slug + "/tasks"
+	}
+	query := `
+		SELECT ` + observationSelectColumns + `, rn, src FROM (
+			SELECT ` + observationSelectColumns + `, ROW_NUMBER() OVER (ORDER BY datetime(created_at) DESC, id DESC) AS rn, 0 AS src FROM (
+				SELECT ` + observationSelectColumns + ` FROM observations o
+				WHERE o.deleted_at IS NULL AND o.pinned = 0` + scoped + `
+				ORDER BY datetime(o.created_at) DESC, o.id DESC LIMIT ?)
+			UNION ALL
+			SELECT ` + observationSelectColumns + `, ROW_NUMBER() OVER (ORDER BY datetime(updated_at) DESC, id DESC) AS rn, 1 AS src FROM (
+				SELECT ` + observationSelectColumns + ` FROM observations o INDEXED BY idx_obs_topic
+				WHERE o.deleted_at IS NULL AND o.pinned = 0` + scoped + `
+				AND o.topic_key >= 'odd/' AND o.topic_key < 'odd0' AND o.topic_key LIKE 'odd/%/tasks'
+				AND (datetime(o.updated_at) >= ? OR o.topic_key = ?)
+				ORDER BY datetime(o.updated_at) DESC, o.id DESC LIMIT ?))
+		ORDER BY src, rn`
+	args := append(append([]any{}, scopeArgs...), limit)
+	args = append(args, scopeArgs...)
+	args = append(args, cutoff, branchMirror, relevanceCandidateCap)
+
+	rows, err := s.queryContextSection(ctx, s.db, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var o Observation
+		var rn, src int
+		if err = scanObservationRow(rowsWithExtra{rows, []any{&rn, &src}}, &o); err != nil {
+			return nil, nil, err
+		}
+		if src == 0 {
+			recent = append(recent, o)
+		} else {
+			mirrors = append(mirrors, o)
+		}
+	}
+	return recent, mirrors, rows.Err()
+}
+
+// rowsWithExtra lets scanObservationRow read a row that carries extra trailing
+// columns.
+type rowsWithExtra struct {
+	rowScanner
+	extra []any
+}
+
+func (r rowsWithExtra) Scan(dest ...any) error {
+	return r.rowScanner.Scan(append(dest, r.extra...)...)
+}
+
 // relevanceCandidates gathers non-baseline memories that may match a signal.
-// Every source is bounded; a failing source only means fewer candidates (down
-// to plain recency). Cancellation is checked by the caller.
-func (s *Store) relevanceCandidates(ctx context.Context, req ContextRankRequest) []Observation {
+// Every source is bounded and every query is skipped when its signal is absent:
+// with no git or query signal nothing is looked up here; the active ODD mirrors
+// arrive with the recent window (recentAndMirrorObservations). There is no full-text search: ranking
+// every match of the trigram index cost more than the rest of the context. A
+// failing source only means fewer candidates (down to plain recency).
+// Cancellation is checked by the caller.
+func (s *Store) relevanceCandidates(ctx context.Context, req ContextRankRequest, mirrors []Observation) []Observation {
 	var out []Observation
 	add := func(obs []Observation) {
 		for _, o := range obs {
@@ -338,6 +454,9 @@ func (s *Store) relevanceCandidates(ctx context.Context, req ContextRankRequest)
 				out = append(out, o)
 			}
 		}
+	}
+	if !req.Signals.Active() && req.SessionID != "" {
+		return nil // compaction pool is the session's own rows; nothing to promote
 	}
 	if req.SessionID != "" {
 		project, _ := NormalizeProject(req.Project)
@@ -347,57 +466,99 @@ func (s *Store) relevanceCandidates(ctx context.Context, req ContextRankRequest)
 		return out
 	}
 
-	// Active ODD mirrors of the project.
-	if obs, err := s.scopedContextObservations(ctx, req,
-		`o.topic_key LIKE 'odd/%/tasks' AND datetime(o.updated_at) >= datetime('now', ?)`,
-		[]any{"-14 days"}, "datetime(o.updated_at) DESC, o.id DESC", relevanceCandidateCap); err == nil {
-		add(obs)
-	}
+	add(mirrors) // read together with the recent window, see recentAndMirrorObservations
 
-	// Topic keys that carry a branch/query token (feat/website-v2 <-> odd/website-v2/tasks).
-	tokenSrc := []string{req.Signals.BranchSlug, strings.Join(req.Signals.BranchTokens, " "), req.Signals.Query}
-	tokens := ContextTokens(strings.Join(tokenSrc, " "))
-	if slug := strings.ToLower(strings.TrimSpace(req.Signals.BranchSlug)); slug != "" {
-		tokens = append([]string{slug}, tokens...)
-	}
-	if len(tokens) > 6 {
-		tokens = tokens[:6]
-	}
-	if len(tokens) > 0 {
-		var conds []string
-		var args []any
-		for _, t := range tokens {
-			conds = append(conds, `LOWER(o.topic_key) LIKE ? ESCAPE '\'`)
-			args = append(args, "%"+escapeLIKE(t)+"%")
-		}
-		if obs, err := s.scopedContextObservations(ctx, req, "("+strings.Join(conds, " OR ")+")", args,
-			"datetime(o.updated_at) DESC, o.id DESC", relevanceCandidateCap); err == nil {
-			add(obs)
-		}
-	}
-
-	// Full-text candidates. The caller's query is searched on its own so the
-	// noisier git signals (branch, folder, file names) cannot crowd it out.
+	// Title and topic-key matches among the newest memories of the project.
+	// The caller's query is searched on its own so the noisier git signals
+	// (branch, folder, file names) cannot crowd it out. Only titles and topic
+	// keys are searched: a token there says what the memory is about, while one
+	// in its body is incidental (and costlier to find), so body-only matches are
+	// not promoted. The lookup is bounded to candidateWindowRows rows, which
+	// keeps its cost independent of how large the store grows.
 	var gitTerms []string
 	gitTerms = append(gitTerms, req.Signals.BranchTokens...)
 	gitTerms = append(gitTerms, req.Signals.Subfolder...)
 	gitTerms = append(gitTerms, fileStems(req.Signals.ModifiedFiles)...)
-	for _, src := range [][]string{{req.Signals.Query}, gitTerms} {
-		terms := ContextTokens(strings.Join(src, " "))
-		if len(terms) == 0 {
-			continue
+	var groups [][]string
+	for _, terms := range [][]string{
+		signalLookupTerms(ContextTokens(req.Signals.Query), ""),
+		signalLookupTerms(ContextTokens(strings.Join(gitTerms, " ")), req.Signals.BranchSlug),
+	} {
+		if len(terms) > 0 {
+			groups = append(groups, terms)
 		}
-		res, err := s.SearchContext(ctx, strings.Join(terms, " "), SearchOptions{
-			Project: req.Project, Scope: req.Scope, Limit: relevanceCandidateCap, MatchMode: "any",
-		})
-		if err != nil {
-			continue
-		}
-		for _, r := range res {
-			add([]Observation{r.Observation})
+	}
+	if len(groups) > 0 {
+		if obs, err := s.recentTitleMatches(ctx, req, groups, relevanceCandidateCap); err == nil {
+			add(obs)
 		}
 	}
 	return out
+}
+
+// signalLookupTerms picks at most maxCandidateTerms lookup terms from the tokens
+// and the branch slug (as a whole), longest first: a long word is rarer and
+// more specific than a short one. Ties keep their order.
+func signalLookupTerms(tokens []string, slug string) []string {
+	terms := make([]string, 0, len(tokens)+1)
+	terms = append(terms, tokens...)
+	if slug = strings.ToLower(strings.TrimSpace(slug)); len([]rune(slug)) >= 3 {
+		terms = append(terms, slug)
+	}
+	sort.SliceStable(terms, func(i, j int) bool { return len([]rune(terms[i])) > len([]rune(terms[j])) })
+	if len(terms) > maxCandidateTerms {
+		terms = terms[:maxCandidateTerms]
+	}
+	return terms
+}
+
+// recentTitleMatches returns, newest first, the unpinned memories among the
+// newest candidateWindowRows of the request's project/scope whose title or
+// topic key contains any term of a group, at most limit per group (the groups
+// are the query and the git signals, kept apart so one cannot crowd out the
+// other). One statement reads the window once for all groups. The window is cut
+// by id before the text test, so the work is bounded by the window, not by the
+// store.
+func (s *Store) recentTitleMatches(ctx context.Context, req ContextRankRequest, groups [][]string, limit int) ([]Observation, error) {
+	project, _ := NormalizeProject(req.Project)
+	window := `SELECT id, title || ' ' || ifnull(topic_key, '') AS hay FROM observations WHERE deleted_at IS NULL AND pinned = 0`
+	var args []any
+	if project != "" {
+		window += " AND LOWER(project) = ?"
+		args = append(args, project)
+	}
+	if req.Scope != "" {
+		window += " AND scope = ?"
+		args = append(args, normalizeScope(req.Scope))
+	}
+	window += " ORDER BY id DESC LIMIT ?"
+	args = append(args, candidateWindowRows)
+
+	// LIKE is case-insensitive for ASCII, so the haystack is joined once per
+	// row and each term costs a single comparison.
+	parts := make([]string, 0, len(groups))
+	for _, terms := range groups {
+		conds := make([]string, 0, len(terms))
+		for _, t := range terms {
+			conds = append(conds, "hay LIKE ? ESCAPE '\\'")
+			args = append(args, "%"+escapeLIKE(t)+"%")
+		}
+		args = append(args, limit)
+		parts = append(parts, `SELECT id FROM (SELECT id FROM w WHERE `+strings.Join(conds, " OR ")+` ORDER BY id DESC LIMIT ?)`)
+	}
+	// Only id and a short haystack are read for the window; full rows are
+	// fetched for the matches.
+	query := `WITH w AS MATERIALIZED (` + window + `)
+		SELECT ` + observationSelectColumns + ` FROM observations o WHERE o.id IN (` + strings.Join(parts, " UNION ") + `)
+		ORDER BY o.id DESC`
+	return s.queryContextObservations(ctx, s.db, query, args, false)
+}
+
+// queryOnlyEvidence reports whether the free-text query is the only active
+// signal.
+func queryOnlyEvidence(g ContextSignals) bool {
+	return strings.TrimSpace(g.Query) != "" && len(g.BranchTokens) == 0 && g.BranchSlug == "" &&
+		len(g.Subfolder) == 0 && len(g.ModifiedFiles) == 0
 }
 
 func fileStems(files []string) []string {
@@ -411,9 +572,13 @@ func fileStems(files []string) []string {
 
 // scopedContextObservations runs a bounded unpinned-observation query for the
 // request's project/scope with one extra condition.
-func (s *Store) scopedContextObservations(ctx context.Context, req ContextRankRequest, cond string, condArgs []any, order string, limit int) ([]Observation, error) {
+func (s *Store) scopedContextObservations(ctx context.Context, req ContextRankRequest, index, cond string, condArgs []any, order string, limit int) ([]Observation, error) {
 	project, _ := NormalizeProject(req.Project)
-	query := `SELECT ` + observationSelectColumns + ` FROM observations o WHERE o.deleted_at IS NULL AND o.pinned = 0 AND ` + cond
+	from := "observations o"
+	if index != "" {
+		from += " INDEXED BY " + index
+	}
+	query := `SELECT ` + observationSelectColumns + ` FROM ` + from + ` WHERE o.deleted_at IS NULL AND o.pinned = 0 AND ` + cond
 	args := append([]any{}, condArgs...)
 	if project != "" {
 		query += " AND LOWER(o.project) = ?"
@@ -477,6 +642,38 @@ func tokenHits(tokens []string, title, topic, content string) float64 {
 	return sum
 }
 
+// queryScore scores a memory against the free-text query. A natural-language
+// query is full of words that appear everywhere, so evidence has to be strong
+// enough to move a memory: a query token in the title or topic key (what the
+// memory is about), the whole query verbatim, or at least two distinct query
+// tokens in the body. A single token found only in the body scores nothing.
+// Title and topic-key hits weigh more than body hits.
+func (m *signalMatcher) queryScore(title, topic, content string) float64 {
+	sum, strong, body := 0.0, 0, 0
+	for _, t := range m.query {
+		switch {
+		case strings.Contains(topic, t):
+			sum += signalHitTopic
+			strong++
+		case strings.Contains(title, t):
+			sum += signalHitTitle
+			strong++
+		case strings.Contains(content, t):
+			sum += signalHitContent
+			body++
+		}
+	}
+	sum *= signalQueryScale
+	if m.phrase != "" && (strings.Contains(title, m.phrase) || strings.Contains(content, m.phrase)) {
+		sum += signalQueryPhrase
+		strong++
+	}
+	if strong == 0 && body < signalQueryMinBodyTokens {
+		return 0
+	}
+	return math.Min(sum, signalCapQuery)
+}
+
 func (m *signalMatcher) score(c *rankCandidate) {
 	title := strings.ToLower(c.obs.Title)
 	topic := ""
@@ -496,11 +693,7 @@ func (m *signalMatcher) score(c *rankCandidate) {
 	c.scores[sigBranch] = math.Min(branch, signalCapBranch)
 	c.scores[sigSubfolder] = math.Min(tokenHits(m.subfolder, title, topic, content)*signalSubfolderScale, signalCapSubfolder)
 
-	q := tokenHits(m.query, title, topic, content) * signalQueryScale
-	if m.phrase != "" && (strings.Contains(title, m.phrase) || strings.Contains(content, m.phrase)) {
-		q += signalQueryPhrase
-	}
-	c.scores[sigQuery] = math.Min(q, signalCapQuery)
+	c.scores[sigQuery] = m.queryScore(title, topic, content)
 
 	file := 0.0
 	hay := title + "\n" + topic + "\n" + content

@@ -191,3 +191,30 @@ func roundAll(v []float64) []float64 {
 	}
 	return out
 }
+
+// BenchmarkContextRank times the context strategies on a flat corpus (10,000
+// memories, 100,000 with QBIT_JAY_EVAL_100K=1), signals injected. Use
+// -cpuprofile with -bench 'ContextRank/.../relevance' to see where it goes.
+func BenchmarkContextRank(b *testing.B) {
+	for _, size := range benchSizes(b) {
+		e := flat(b, size)
+		byProject := map[string][]SessionSignals{}
+		for _, p := range auditedPlans(e.c) {
+			byProject[p.Project] = append(byProject[p.Project], SignalsFor(e.c, p, SignalWorlds[0]))
+		}
+		for _, name := range LatencyNames {
+			b.Run(fmt.Sprintf("n=%d/%s", size, strings.NewReplacer(", ", "-", " ", "-", "(", "", ")", "").Replace(name)), func(b *testing.B) {
+				for i := 0; i < b.N; i++ {
+					proj := projects[i%len(projects)].name
+					var ss SessionSignals
+					if pool := byProject[proj]; len(pool) > 0 {
+						ss = pool[(i/len(projects))%len(pool)]
+					}
+					if _, err := e.l.Store.FormatContextWithOptions(proj, "", latencyOptions(name, ss)); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
