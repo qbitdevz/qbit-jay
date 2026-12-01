@@ -1,6 +1,6 @@
 {
   "contract_id": "engram.agent-contract/v1",
-  "digest": "0d08b996e15fee8b4b8d29572de8310ea98cdae1f956fc40017dd190b5c37462",
+  "digest": "467e7d559a5df4cfe1f970faf8a8b9af05d2daf2f72168f426b53e99ab735991",
   "operations": {
     "mem_capture_passive": {
       "annotations": {
@@ -209,6 +209,10 @@
           },
           "project": {
             "description": "Filter by project (omit for all projects)",
+            "type": "string"
+          },
+          "query": {
+            "description": "Optional free-text hint of what you are working on. Memories matching it replace the least relevant recent ones within the same byte budget. Omit for the default context.",
             "type": "string"
           },
           "scope": {

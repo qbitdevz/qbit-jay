@@ -27,6 +27,7 @@ import (
 
 	"github.com/qbitdevz/qbit-jay/internal/diagnostic"
 	projectpkg "github.com/qbitdevz/qbit-jay/internal/project"
+	"github.com/qbitdevz/qbit-jay/internal/qbit/ctxrank"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/env"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/product"
 	"github.com/qbitdevz/qbit-jay/internal/store"
@@ -1610,6 +1611,13 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		Compact:      queryBool(r, "compact", false),
 		OlderHistory: queryBool(r, "older_history", false),
 	}
+	// M3: rank recent observations by relevance unless
+	// QBIT_JAY_CONTEXT_RANKER=recency. `cwd` (also used for project detection)
+	// is where git signals are read; `query` is an optional free-text hint.
+	var report store.ContextReport
+	opts.Report = &report
+	wantReasons := queryBool(r, "reasons", false)
+	ctxrank.Apply(&opts, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
 
 	context, err := contextHistoryFormatter(r.Context(), s.store, resolved.Project, scope, opts)
 	if err != nil {
@@ -1617,7 +1625,19 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jsonResponse(w, http.StatusOK, map[string]string{"context": context})
+	writeContextResponse(w, context, report, wantReasons)
+}
+
+// writeContextResponse answers with the context text and, only when the
+// caller asked for `reasons=true` and the ranker attached reasons, the
+// structured `items`. Default responses keep upstream's {"context": "..."}
+// shape, so strict clients are unaffected.
+func writeContextResponse(w http.ResponseWriter, text string, report store.ContextReport, wantReasons bool) {
+	body := map[string]any{"context": text}
+	if wantReasons && len(report.Items) > 0 {
+		body["items"] = report.Items
+	}
+	jsonResponse(w, http.StatusOK, body)
 }
 
 func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request) {
@@ -1627,7 +1647,13 @@ func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	context, err := s.store.FormatCompactionContext(r.Context(), sessionID)
+	// M3: same ranker as /context, restricted to the session's own memories.
+	// Optional `cwd` (git signals) and `query` are additive.
+	var report store.ContextReport
+	opts := store.ContextOptions{Report: &report}
+	ctxrank.Apply(&opts, r.URL.Query().Get("cwd"), r.URL.Query().Get("query"))
+	wantReasons := queryBool(r, "reasons", false)
+	context, err := s.store.FormatCompactionContextWithOptions(r.Context(), sessionID, opts)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			jsonError(w, http.StatusNotFound, "session not found")
@@ -1637,7 +1663,7 @@ func (s *Server) handleCompactionContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	jsonResponse(w, http.StatusOK, map[string]string{"context": context})
+	writeContextResponse(w, context, report, wantReasons)
 }
 
 // handleListProjects serves the HTTP view of mem_list_projects (engram#675),

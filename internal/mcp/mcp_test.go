@@ -2850,6 +2850,9 @@ func TestHandleUpdateRejectsNullOwnedObservation(t *testing.T) {
 }
 
 func TestHandleContextWithSessionOnlyUsesNoneProjects(t *testing.T) {
+	// Upstream behavior: a session with no memories still renders a context
+	// and its stats footer. The relevance ranker omits empty sessions (M3, H13).
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "recency")
 	s := newMCPTestStore(t)
 	if err := s.CreateSession("s-context-none", "engram", "/tmp/engram"); err != nil {
 		t.Fatalf("create session: %v", err)
