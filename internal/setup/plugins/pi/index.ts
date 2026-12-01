@@ -2437,7 +2437,7 @@ async function archiveCompactionSummary(sessionId: string, summary: string, runt
 
 async function loadCompactionRecoveryContext(sessionId: string, ctx?: SessionContext): Promise<string | undefined> {
   try {
-    return (await engramFetchResult<ContextResponse>(`/context/compaction${queryString({ session_id: sessionId })}`)).data?.context;
+    return (await engramFetchResult<ContextResponse>(`/context/compaction${queryString({ session_id: sessionId, cwd: ctx?.cwd || directory || undefined })}`)).data?.context;
   } catch (error) {
     warnEngramFailure("/context/compaction", error, ctx);
     return undefined;

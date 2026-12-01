@@ -1,0 +1,28 @@
+{
+  "title": "Session context view",
+  "brief": "Dashboard page that shows what qbit-jay will inject into the agent's context at session start for a project, in injection order, with a short reason label per memory (rama, archivo modificado, espejo ODD, consulta, subcarpeta, reciente). Simple, tidy and organized, as the user asked. See brief.md.",
+  "feature": "odd/tasks/qbit-jay-m3-context-ranking.md",
+  "artboards": [
+    {
+      "file": "01-ordered-ledger.html",
+      "title": "Ordered ledger",
+      "tradeoff": "Single column that mirrors what the agent reads: summary card, then a numbered list with the label at the end of each row. Simplest and most scannable, shows order first; the why of each signal is only a chip. Real fonts at implementation: Outfit for headings, Inter for body, JetBrains Mono for ids and counts.",
+      "width": 1440,
+      "height": 1360
+    },
+    {
+      "file": "02-grouped-by-reason.html",
+      "title": "Grouped by reason",
+      "tradeoff": "One card per reason with its explanation (branch, files, folder), memories inside. Answers why before what and makes every signal readable; breaks strict injection order into groups, so the #n position carries it. Real fonts at implementation: Outfit, Inter, JetBrains Mono.",
+      "width": 1440,
+      "height": 1770
+    },
+    {
+      "file": "03-signals-rail.html",
+      "title": "Signals rail and cards",
+      "tradeoff": "Left rail with budget and signals (active or off), card grid on the right, button to reveal the exact agent text. Richest and best for trusting the ranking; most parts to build and the grid reads row by row rather than as one list. Real fonts at implementation: Outfit, Inter, JetBrains Mono.",
+      "width": 1440,
+      "height": 1190
+    }
+  ]
+}

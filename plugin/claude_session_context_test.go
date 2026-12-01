@@ -51,6 +51,9 @@ func TestClaudeLifecycleConfirmedContext(t *testing.T) {
 						if r.URL.Query().Get("project") != "persisted-owner" {
 							t.Error("context lost independent persisted project")
 						}
+						if got := r.URL.Query().Get("cwd"); got != root {
+							t.Errorf("context cwd = %q, want %q", got, root)
+						}
 						_, _ = io.WriteString(w, `{"context":"synthetic history"}`)
 					case "/sessions/" + host:
 						if registrations.Load() != 0 {

@@ -4136,6 +4136,7 @@ test("shutdown stops passive capture after registration", async () => {
       assert.equal(archive.body.session_id, runtimeSessionId);
       assert.equal(archive.body.content, "current shape");
       assert.equal(new URL(`http://test${recovery.path}`).searchParams.get("session_id"), runtimeSessionId);
+      assert.equal(new URL(`http://test${recovery.path}`).searchParams.get("cwd"), ROOT, "compaction recovery must pass the working directory");
       assert.doesNotMatch(otherTurn.systemPrompt, /exact-session context/);
       assert.doesNotMatch(otherTurn.systemPrompt, /already saved/);
       assert.ok(nextTurn.message, "owner recovery must return a custom message, not a system-prompt notice");
