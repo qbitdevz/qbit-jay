@@ -613,29 +613,6 @@ func fileStems(files []string) []string {
 	return out
 }
 
-// scopedContextObservations runs a bounded unpinned-observation query for the
-// request's project/scope with one extra condition.
-func (s *Store) scopedContextObservations(ctx context.Context, req ContextRankRequest, index, cond string, condArgs []any, order string, limit int) ([]Observation, error) {
-	project, _ := NormalizeProject(req.Project)
-	from := "observations o"
-	if index != "" {
-		from += " INDEXED BY " + index
-	}
-	query := `SELECT ` + observationSelectColumns + ` FROM ` + from + ` WHERE o.deleted_at IS NULL AND o.pinned = 0 AND ` + cond
-	args := append([]any{}, condArgs...)
-	if project != "" {
-		query += " AND LOWER(o.project) = ?"
-		args = append(args, project)
-	}
-	if req.Scope != "" {
-		query += " AND o.scope = ?"
-		args = append(args, normalizeScope(req.Scope))
-	}
-	query += " ORDER BY " + order + " LIMIT ?"
-	args = append(args, limit)
-	return s.queryContextObservations(ctx, s.db, query, args, false)
-}
-
 type signalMatcher struct {
 	branch, subfolder, query []string
 	slug, phrase             string
