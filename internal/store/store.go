@@ -6990,6 +6990,18 @@ type ContextOptions struct {
 	// Pinned caps the "### Pinned" section.
 	Pinned int
 
+	// Ranker chooses the unpinned observations of "### Recent Observations".
+	// Nil is upstream's behavior (the most recent ones) and reproduces its
+	// output byte for byte; see ContextRanker.
+	Ranker ContextRanker
+
+	// Signals feed a relevance Ranker. Ignored when Ranker is nil.
+	Signals ContextSignals
+
+	// Report, when non-nil, receives the observations the ranker selected and
+	// their reasons, restricted to those present in the returned text.
+	Report *ContextReport
+
 	// Compact drops the inline content preview from observation-shaped
 	// bullets — both "### Pinned" and "### Recent Observations" render
 	// `- [type] **title**` instead of `- [type] **title**: <300 chars of
@@ -7019,6 +7031,8 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 		observations []Observation
 		prompts      []Prompt
 		err          error
+		ranked       []RankedObservation
+		freedBytes   int
 	)
 
 	if opts.Sessions >= 0 {
@@ -7028,6 +7042,9 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 		}
 		if sessions, err = s.recentSessions(ctx, project, limit); err != nil {
 			return "", err
+		}
+		if opts.Ranker != nil && opts.Ranker.OmitEmptySessions() {
+			sessions, freedBytes = dropEmptySessions(sessions)
 		}
 	}
 
@@ -7065,8 +7082,22 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 		if limit == 0 {
 			limit = s.cfg.MaxContextResults
 		}
-		if observations, err = s.recentUnpinnedObservations(ctx, project, scope, limit, opts.Compact); err != nil {
-			return "", err
+		if opts.Ranker == nil {
+			if observations, err = s.recentUnpinnedObservations(ctx, project, scope, limit, opts.Compact); err != nil {
+				return "", err
+			}
+		} else {
+			ranked, err = opts.Ranker.Select(ctx, s, ContextRankRequest{
+				Project: project, Scope: scope, Limit: limit, Compact: opts.Compact,
+				Signals: opts.Signals, FreedBytes: freedBytes,
+			})
+			if err != nil {
+				return "", err
+			}
+			observations = make([]Observation, len(ranked))
+			for i, r := range ranked {
+				observations[i] = r.Observation
+			}
 		}
 	}
 
@@ -7085,6 +7116,7 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 	}
 
 	var b strings.Builder
+	var bulletEnds []int
 	b.WriteString("## Memory from Previous Sessions\n\n")
 
 	if len(sessions) > 0 {
@@ -7093,12 +7125,7 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 			if opts.MaxBytes > 0 && b.Len() > opts.MaxBytes {
 				break
 			}
-			summary := ""
-			if sess.Summary != nil {
-				summary = fmt.Sprintf(": %s", truncate(*sess.Summary, 200))
-			}
-			fmt.Fprintf(&b, "- **%s** (%s)%s [%d observations]\n",
-				sess.Project, timeutil.FormatLocal(sess.StartedAt), summary, sess.ObservationCount)
+			b.WriteString(sessionBullet(sess))
 		}
 		b.WriteString("\n")
 	}
@@ -7132,8 +7159,13 @@ func (s *Store) FormatContextWithOptionsContext(ctx context.Context, project, sc
 				break
 			}
 			writeObservationBullet(&b, obs, opts.Compact)
+			bulletEnds = append(bulletEnds, b.Len())
 		}
 		b.WriteString("\n")
+	}
+
+	if opts.Report != nil && ranked != nil && !opts.OlderHistory {
+		opts.Report.Items = rankedReportItems(ranked, bulletEnds, b.String(), opts.MaxBytes)
 	}
 
 	if opts.OlderHistory {
@@ -7181,6 +7213,14 @@ func truncateUTF8Prefix(s string, maxBytes int) string {
 // one persisted session. The session's project is derived from the store and
 // is never supplied by the caller. All reads honor ctx.
 func (s *Store) FormatCompactionContext(ctx context.Context, sessionID string) (string, error) {
+	return s.FormatCompactionContextWithOptions(ctx, sessionID, ContextOptions{})
+}
+
+// FormatCompactionContextWithOptions is FormatCompactionContext with an
+// optional ranker (opts.Ranker, opts.Signals, opts.Report); the other options
+// do not apply. The candidate pool stays the session's own observations, so
+// the strict one-session boundary is unchanged.
+func (s *Store) FormatCompactionContextWithOptions(ctx context.Context, sessionID string, opts ContextOptions) (string, error) {
 	session, err := s.GetSessionContext(ctx, sessionID)
 	if err != nil {
 		return "", err
@@ -7195,9 +7235,24 @@ func (s *Store) FormatCompactionContext(ctx context.Context, sessionID string) (
 	if err != nil {
 		return "", err
 	}
-	observations, err := s.compactionObservations(ctx, session.ID, project, false, s.cfg.MaxContextResults)
-	if err != nil {
-		return "", err
+	var observations []Observation
+	var ranked []RankedObservation
+	if opts.Ranker == nil {
+		observations, err = s.compactionObservations(ctx, session.ID, project, false, s.cfg.MaxContextResults)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		ranked, err = opts.Ranker.Select(ctx, s, ContextRankRequest{
+			Project: project, SessionID: session.ID, Limit: s.cfg.MaxContextResults, Signals: opts.Signals,
+		})
+		if err != nil {
+			return "", err
+		}
+		observations = make([]Observation, len(ranked))
+		for i, r := range ranked {
+			observations[i] = r.Observation
+		}
 	}
 	prompts, err := s.compactionPrompts(ctx, session.ID, project, 10)
 	if err != nil {
@@ -7233,6 +7288,10 @@ func (s *Store) FormatCompactionContext(ctx context.Context, sessionID string) (
 			fmt.Fprintf(&b, "- [%s] **%s**: %s\n", obs.Type, obs.Title, truncate(obs.Content, 300))
 		}
 		b.WriteString("\n")
+	}
+	if opts.Report != nil && ranked != nil {
+		// No byte cap here: every selected observation is rendered.
+		opts.Report.Items = rankedReportItems(ranked, make([]int, len(ranked)), "", 0)
 	}
 
 	return b.String(), nil

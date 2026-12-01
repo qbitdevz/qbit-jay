@@ -1,0 +1,38 @@
+## Memory from Previous Sessions
+
+### Recent Sessions
+- **alpha** (2026-01-01 08:00:00) [31 observations]
+- **alpha** (2026-01-04 08:00:00) [0 observations]
+- **alpha** (2026-01-03 08:00:00) [0 observations]
+- **alpha** (2026-01-02 08:00:00): shipped the thing [0 observations]
+
+### Recent User Prompts
+- 2026-02-01 09:02:00: third prompt
+- 2026-02-01 09:01:00: second prompt
+- 2026-02-01 09:00:00: first prompt
+
+### Pinned
+- [decision] **pinned-rule**: always do the pinned thing
+
+### Recent Observations
+- [decision] **obs-30**: body of observation 30 with some padding text
+- [decision] **obs-29**: body of observation 29 with some padding text
+- [decision] **obs-28**: body of observation 28 with some padding text
+- [decision] **obs-27**: body of observation 27 with some padding text
+- [decision] **obs-26**: body of observation 26 with some padding text
+- [decision] **obs-25**: body of observation 25 with some padding text
+- [decision] **obs-24**: body of observation 24 with some padding text
+- [decision] **obs-23**: body of observation 23 with some padding text
+- [decision] **obs-22**: body of observation 22 with some padding text
+- [decision] **obs-21**: body of observation 21 with some padding text
+- [decision] **obs-20**: body of observation 20 with some padding text
+- [decision] **obs-19**: body of observation 19 with some padding text
+- [decision] **obs-18**: body of observation 18 with some padding text
+- [decision] **obs-17**: body of observation 17 with some padding text
+- [decision] **obs-16**: body of observation 16 with some padding text
+- [decision] **obs-15**: body of observation 15 with some padding text
+- [decision] **obs-14**: body of observation 14 with some padding text
+- [decision] **obs-13**: body of observation 13 with some padding text
+- [decision] **obs-12**: body of observation 12 with some padding text
+- [decision] **obs-11**: body of observation 11 with some padding text
+
