@@ -410,6 +410,8 @@ No es una mejora visible, pero sin ella no hay ninguna otra. Contenido detallado
   - Migración aditiva (columna o marca de codificación), legible por las rutas existentes, sin cambiar el formato de sync ni las respuestas de la API.
 - Aceptación: reducir el tamaño del historial al menos un 70 % en la copia de la base del usuario (meta a confirmar tras medir); leer cualquier versión devuelve el contenido idéntico; sin empeorar el p95 de `mem_save`.
 
+> **Nota (2026-12-01):** medida sobre una copia de la base del usuario, la premisa de M2 no se cumple: el historial ocupa 0,47 MB de 72 MB (0,8 %) y el mejor método llega a 64–65 %. M2 queda archivada; ver `odd/tasks/qbit-jay-m2-version-compression.md` (L3, L4). Lo que ocupa espacio es el índice FTS (43 %) y `sync_mutations` (22 %).
+
 **M3. Contexto por relevancia** (H4, H13)
 
 - Problema: `FormatContext` elige solo por recencia. Acertó en el 44 % de las sesiones evaluadas; añadiendo relevancia, en el 62 %.
