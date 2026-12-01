@@ -314,7 +314,7 @@ func TestContextRankerNameAndSelection(t *testing.T) {
 	if (RecencyContextRanker{}).Name() != "recency" || (RelevanceContextRanker{}).Name() != "relevance" {
 		t.Fatal("ranker names must be recency and relevance")
 	}
-	for in, want := range map[string]string{"": "relevance", "relevance": "relevance", "RECENCY": "recency", " recency ": "recency", "bogus": "relevance"} {
+	for in, want := range map[string]string{"": "recency", "relevance": "relevance", " RELEVANCE ": "relevance", "RECENCY": "recency", " recency ": "recency", "bogus": "recency"} {
 		if got := ContextRankerByName(in).Name(); got != want {
 			t.Fatalf("ContextRankerByName(%q) = %q, want %q", in, got, want)
 		}

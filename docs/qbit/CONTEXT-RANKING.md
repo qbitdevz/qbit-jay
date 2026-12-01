@@ -15,7 +15,16 @@ through the interface. Both are pinned by byte-for-byte goldens
 seam existed). Pinned observations, prompts and the older-history overview are
 not ranked.
 
-## Relevance ranker (default)
+## Which ranker runs
+
+The default is **recency**, upstream's behavior byte for byte (decision L13 of the
+feature document: S8 was not met, so by the spec's own rule the improvement stays
+opt-in until a measurement beats Engram). `QBIT_JAY_CONTEXT_RANKER=relevance` turns
+the relevance ranker on; any other value, or none, keeps recency. The dashboard page
+`/dashboard/context` can preview the relevance ranker without changing the setting
+(`?ranker=relevance`).
+
+## Relevance ranker (opt-in)
 
 Candidates: the recent window upstream would render, plus bounded matches
 (30 per source) for the signals:

@@ -70,7 +70,7 @@ func itemReason(body map[string]any, title string) (string, bool) {
 }
 
 func TestContextQueryParameterRanksAndReportsReasons(t *testing.T) {
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
 	s := rankHTTPStore(t)
 	const title = "Stripe webhook secret rotation"
@@ -108,7 +108,7 @@ func TestContextRecencyModeIsUpstream(t *testing.T) {
 }
 
 func TestCompactionContextUsesRankerAndQuery(t *testing.T) {
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
 	s := rankHTTPStore(t)
 	if _, err := s.DB().Exec(`UPDATE observations SET created_at='2026-01-01 00:00:00' WHERE title LIKE 'note %'`); err != nil {
@@ -129,7 +129,7 @@ func TestCompactionContextUsesRankerAndQuery(t *testing.T) {
 }
 
 func TestContextResponseShapeIsUpstreamUnlessReasonsRequested(t *testing.T) {
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
 	s := rankHTTPStore(t)
 	for _, target := range []string{"/context?project=alpha", "/context?project=alpha&reasons=false", "/context/compaction?session_id=rank"} {
@@ -143,5 +143,24 @@ func TestContextResponseShapeIsUpstreamUnlessReasonsRequested(t *testing.T) {
 	}
 	if body := rankGet(t, s, "/context?project=alpha&reasons=true"); body["items"] == nil {
 		t.Fatalf("reasons=true must add items: %v", body)
+	}
+}
+
+// The default ranker is recency (L13): with the variable unset, /context is
+// upstream's output byte for byte and carries no reasons, whatever the query.
+func TestContextDefaultIsUpstreamRecency(t *testing.T) {
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
+	s := rankHTTPStore(t)
+	got := rankGet(t, s, "/context?project=alpha&compact=1&reasons=true&query="+url.QueryEscape("stripe webhook"))
+	want, err := s.FormatContextWithOptions("alpha", "", store.ContextOptions{Compact: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["context"] != want {
+		t.Fatalf("default must equal upstream FormatContext output:\n%v\n--- want\n%s", got["context"], want)
+	}
+	if _, ok := got["items"]; ok {
+		t.Fatalf("default must not add items: %v", got)
 	}
 }

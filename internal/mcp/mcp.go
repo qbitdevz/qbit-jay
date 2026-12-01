@@ -2305,8 +2305,8 @@ func handleContext(s *store.Store, cfg MCPConfig, activity *SessionActivity) ser
 			contextBudget = 1
 		}
 		// M3: rank the recent observations by relevance (git branch/files,
-		// working subfolder, active ODD mirrors, optional query) unless
-		// QBIT_JAY_CONTEXT_RANKER=recency. Git is read from the server cwd.
+		// working subfolder, active ODD mirrors, optional query) only when
+		// QBIT_JAY_CONTEXT_RANKER=relevance; the default is upstream's recency. Git is read from the server cwd.
 		ctxOpts := store.ContextOptions{
 			MaxBytes:     contextBudget,
 			Pinned:       memContextMaxPinned,

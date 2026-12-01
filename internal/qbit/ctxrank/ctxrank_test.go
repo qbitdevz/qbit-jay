@@ -197,19 +197,19 @@ func TestCollectIsCached(t *testing.T) {
 
 func TestRankerSelectionFromEnv(t *testing.T) {
 	resetState(t)
-	if got := RankerName(); got != "relevance" {
-		t.Fatalf("default ranker = %q, want relevance", got)
-	}
-	t.Setenv("ENGRAM_CONTEXT_RANKER", "recency")
 	if got := RankerName(); got != "recency" {
+		t.Fatalf("default ranker = %q, want recency (upstream's)", got)
+	}
+	t.Setenv("ENGRAM_CONTEXT_RANKER", "relevance")
+	if got := RankerName(); got != "relevance" {
 		t.Fatalf("ENGRAM_ fallback not honored: %q", got)
 	}
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
-	if got := RankerName(); got != "relevance" {
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "recency")
+	if got := RankerName(); got != "recency" {
 		t.Fatalf("QBIT_JAY_ name must win: %q", got)
 	}
 	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "nonsense")
-	if got := RankerName(); got != "relevance" {
+	if got := RankerName(); got != "recency" {
 		t.Fatalf("unknown value must select the default: %q", got)
 	}
 }
@@ -217,6 +217,12 @@ func TestRankerSelectionFromEnv(t *testing.T) {
 func TestApply(t *testing.T) {
 	resetState(t)
 	runGit = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no git") }
+	var def store.ContextOptions
+	Apply(&def, t.TempDir(), "ignored")
+	if def.Ranker != nil || def.Signals.Active() {
+		t.Fatalf("default must be upstream's (nil ranker, no signals): %+v", def)
+	}
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	var opts store.ContextOptions
 	Apply(&opts, t.TempDir(), "  pagos stripe  ")
 	if opts.Ranker == nil || opts.Ranker.Name() != "relevance" || opts.Signals.Query != "pagos stripe" {

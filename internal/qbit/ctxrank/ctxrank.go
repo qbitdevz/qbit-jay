@@ -72,8 +72,8 @@ func clearCache() {
 	cacheMu.Unlock()
 }
 
-// RankerName returns the configured ranker name: "relevance" (default) or
-// "recency". QBIT_JAY_CONTEXT_RANKER wins over ENGRAM_CONTEXT_RANKER; any other
+// RankerName returns the configured ranker name: "recency" (default,
+// upstream's behavior) or "relevance" (opt-in). QBIT_JAY_CONTEXT_RANKER wins over ENGRAM_CONTEXT_RANKER; any other
 // value selects the default.
 func RankerName() string {
 	return store.ContextRankerByName(env.Get("CONTEXT_RANKER")).Name()
@@ -81,7 +81,7 @@ func RankerName() string {
 
 // Apply configures opts for the configured ranker. dir is the caller's working
 // directory (may be empty) and query the optional free-text signal. In
-// recency mode opts is left untouched, which is upstream's exact behavior.
+// recency mode (the default) opts is left untouched, which is upstream's exact behavior.
 func Apply(opts *store.ContextOptions, dir, query string) {
 	if RankerName() == "recency" {
 		return

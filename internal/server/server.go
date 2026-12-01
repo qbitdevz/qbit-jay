@@ -1611,8 +1611,8 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		Compact:      queryBool(r, "compact", false),
 		OlderHistory: queryBool(r, "older_history", false),
 	}
-	// M3: rank recent observations by relevance unless
-	// QBIT_JAY_CONTEXT_RANKER=recency. `cwd` (also used for project detection)
+	// M3: rank recent observations by relevance only when
+	// QBIT_JAY_CONTEXT_RANKER=relevance (the default is upstream's recency). `cwd` (also used for project detection)
 	// is where git signals are read; `query` is an optional free-text hint.
 	var report store.ContextReport
 	opts.Report = &report

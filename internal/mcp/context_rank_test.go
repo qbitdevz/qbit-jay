@@ -62,7 +62,7 @@ func TestMemContextQuerySchemaIsOptionalString(t *testing.T) {
 }
 
 func TestMemContextQueryInjectsRelevantMemory(t *testing.T) {
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
 	s := rankMCPStore(t)
 
@@ -94,7 +94,7 @@ func TestMemContextRecencyModeIgnoresQuery(t *testing.T) {
 }
 
 func TestMemContextForwardsRankerAndQuery(t *testing.T) {
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	s := newMCPTestStore(t)
 	if err := s.CreateSession("fwd", "engram", t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestMemContextForwardsRankerAndQuery(t *testing.T) {
 }
 
 func TestMemContextRelevanceOmitsEmptySessions(t *testing.T) {
-	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "relevance")
 	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
 	s := newMCPTestStore(t)
 	if err := s.CreateSession("empty-only", "engram", t.TempDir()); err != nil {
@@ -130,5 +130,16 @@ func TestMemContextRelevanceOmitsEmptySessions(t *testing.T) {
 	}
 	if got := callResultJSON(t, res)["result"]; got != "No previous session memories found." {
 		t.Fatalf("a store whose only session is empty has nothing to inject, got %q", got)
+	}
+}
+
+// The default ranker is recency (L13): with the variable unset, `query` is ignored.
+func TestMemContextDefaultIgnoresQuery(t *testing.T) {
+	t.Setenv("QBIT_JAY_CONTEXT_RANKER", "")
+	t.Setenv("ENGRAM_CONTEXT_RANKER", "")
+	s := rankMCPStore(t)
+	got := rankCall(t, s, map[string]any{"project": "engram", "compact": true, "query": "stripe webhook"})
+	if strings.Contains(got["result"].(string), "Stripe webhook") {
+		t.Fatalf("the default must keep upstream behavior:\n%v", got["result"])
 	}
 }

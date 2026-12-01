@@ -134,12 +134,12 @@ func (r RelevanceContextRanker) now() time.Time {
 }
 
 // ContextRankerByName resolves a configured ranker name. Unknown or empty
-// names select the default (relevance).
+// names select the default, recency (upstream's behavior); relevance is opt-in.
 func ContextRankerByName(name string) ContextRanker {
-	if strings.EqualFold(strings.TrimSpace(name), "recency") {
-		return RecencyContextRanker{}
+	if strings.EqualFold(strings.TrimSpace(name), "relevance") {
+		return RelevanceContextRanker{}
 	}
-	return RelevanceContextRanker{}
+	return RecencyContextRanker{}
 }
 
 // baselineObservations is upstream's selection: the most recent unpinned
