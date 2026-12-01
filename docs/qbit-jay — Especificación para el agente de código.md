@@ -385,6 +385,19 @@ El resultado debe ser **bonito**: es un requisito explícito del usuario, y se v
 
 Cuatro fases: la 0 garantiza paridad y la capacidad de medir; la 1 trae las mejoras con evidencia; la 2 y la 3 son hipótesis que deciden los datos. Cada mejora (M) indica su evidencia, su especificación y sus criterios de aceptación, además de los gates generales de la sección 2.
 
+### Objetivo: mejor que Engram, medido
+
+Decidido por el usuario el 2026-12-01: «esta memoria tiene que ser mejor que la de engram, mas precisa, mejores recuperaciones y guardado, etc. mas rapida». A partir de la Fase 1, ninguna mejora se da por cumplida solo por no empeorar: tiene que **ganarle a Engram** en su evaluador, medido contra upstream sin cambios en la misma máquina (como `docs/qbit/BASELINE.md`). Lo que no le gana queda como opción desactivada, nunca como comportamiento por defecto.
+
+| Eje | Evaluador | Meta frente a Engram |
+| --- | --- | --- |
+| Contexto | E1 | Tasa de acierto al menos +10 puntos (M3), mismos bytes o menos |
+| Recuperación | E2 | recall@5 y MRR iguales o mejores en consultas del mismo idioma; consultas en español contra memorias en inglés de 0 % a al menos 50 % de recall@5 (M4.1) |
+| Guardado | E4 (nuevo) | Sin pérdida (M1) y menos duplicados: ver M9 |
+| Velocidad | E3 | p95 de `mem_save`, `mem_search` y `mem_context` a 10.000 memorias al menos 10 % por debajo de Engram (meta a confirmar tras perfilar, M11); arranque y tamaño del binario sin empeorar |
+
+Las metas con «a confirmar» se fijan tras la primera medición y se anotan aquí antes de implementar.
+
 ### Fase 0 — Base: paridad y medición
 
 No es una mejora visible, pero sin ella no hay ninguna otra. Contenido detallado en la sección 11. Incluye el fork renombrado, la compatibilidad con gentle-ai, la telemetría local (sección 10) y la medición de la línea base.
@@ -424,6 +437,24 @@ No es una mejora visible, pero sin ella no hay ninguna otra. Contenido detallado
   - Llamadas a git con caché y un tiempo límite (propuesta: 50 ms). Si git no está o falla, se vuelve a la recencia. El mismo ranker se aplica en todas las rutas que arman contexto: mem\_context (MCP), GET /context (HTTP, el que usan los hooks de inicio de sesión) y el contexto de compactación. En el bloque "Recent Sessions" se omiten las sesiones sin memorias ni resumen (H13); el espacio liberado se usa para memorias relevantes.
 - Aceptación: en el evaluador de contexto (sección 10), al menos +10 puntos de acierto sobre la recencia; bytes inyectados ≤ línea base; p95 de `mem_context` ≤ línea base + 5 %.
 
+**M4.1. Expansión de consulta, adelantada a la Fase 1** (H5)
+
+- Motivo: E2 ya demuestra el problema sin esperar telemetría: las consultas en español contra memorias en inglés recuperan 0 % (`docs/qbit/BASELINE.md`).
+- Alcance: solo la opción 1 de M4 (expansión de consulta en la descripción de `mem_search` y, si hace falta, una expansión local barata en el servidor). Los embeddings de M4 opción 2 siguen en la Fase 2, decididos con datos.
+- Aceptación: la meta de recuperación de la tabla «Objetivo»; sin empeorar recall@5 en consultas del mismo idioma; latencia dentro del gate de E3; el coste en tokens de la descripción no crece más de un 10 %.
+
+**M9. Guardado sin duplicados** (nuevo)
+
+- Problema: los agentes guardan varias veces lo mismo con títulos distintos; cada copia ocupa contexto y diluye la búsqueda.
+- Primero el evaluador **E4 Guardado**: un corpus sintético con guardados repetidos y casi repetidos (mismo tema, distinto título) y la verdad de qué debería terminar fusionado. Métricas: duplicados que quedan, fusiones incorrectas (deben ser 0) y latencia de `mem_save`.
+- Después, la mejora: detección de casi duplicados al guardar dentro del mismo proyecto y `topic_key`, reutilizando las piezas de upstream (`duplicate_count`, `mem_judge`, relaciones). Nunca fusiona en silencio contenido distinto: o actualiza el mismo tema o devuelve el candidato para que el agente decida.
+- Aceptación: al menos 50 % menos duplicados en E4 frente a Engram, 0 fusiones incorrectas, p95 de `mem_save` dentro del gate.
+
+**M11. Velocidad** (nuevo)
+
+- Perfilar `mem_save`, `mem_search` y `mem_context` sobre los corpus de E3 (10.000 y 100.000 memorias), identificar dónde se va el tiempo y bajar el p95 sin cambiar resultados (los evaluadores E1 y E2 no pueden empeorar).
+- Aceptación: la meta de velocidad de la tabla «Objetivo».
+
 ### Fase 2 — Decidida con datos de telemetría
 
 Empieza cuando haya al menos 2–4 semanas de telemetría real del usuario.
@@ -453,6 +484,22 @@ El usuario no está seguro de su utilidad. Se construye como experimento opt-in,
 - **M8. Lecciones de errores repetidos:** si aparecen bugfix parecidos sobre los mismos archivos, sugerir una memoria de tipo `pattern` para no repetirlos.
 - Criterio de descarte: tras 4 semanas, si las memorias consolidadas no se recuperan más que la media o no bajan los bugfix repetidos, se retira el experimento y se documenta el resultado.
 
+### Fase 4 — Grafo de código por proyecto (una sola herramienta)
+
+Pedido por el usuario el 2026-12-01: «a futuro queria ver si existe la posibilidad de hacer tipo codegraph por cada proyecto para tenerlo mapeado, indexado y poder mejorar el rendimiento, entonces con una sola herramienta cubrimos ambas cosas que hoy tenemos separados, pero esto es importante que se lo haga bien y no se pierda rendimiento y genere fricciones».
+
+**M10. Mapa del código por proyecto**
+
+- Idea: qbit-jay mantiene, por proyecto, un índice del código (archivos, símbolos y sus relaciones) como el que hoy da la herramienta codegraph por separado. Las memorias se pueden ligar a archivos y símbolos, y el ranker de contexto (M3) y el aviso de memorias obsoletas (M5) lo usan como señal.
+- **Primero una investigación** (R10), sin código de producto: cómo indexa codegraph (lenguajes, parser, formato), cuánto tarda la indexación inicial y la incremental en proyectos reales del usuario, cuánto ocupa en disco y en memoria, y qué herramientas MCP expone. El resultado decide si se integra, se reimplementa o se descarta, y fija las metas de aceptación numéricas aquí antes de implementar.
+- Restricciones que no se negocian:
+  - Índice aparte de la base de memorias: nunca frena `mem_save`, `mem_search` ni el arranque de sesión (gate de E3 sin cambios).
+  - Indexación incremental y en segundo plano, con límite de CPU; nunca bloquea al agente.
+  - Opt-in por proyecto, sin pasos manuales nuevos para quien no lo active y sin fricción al activarlo (un comando o una opción de `setup`).
+  - Un solo binario, sin dependencias nuevas que el usuario tenga que instalar; sin CGO por defecto.
+  - Si el índice falta, está desactualizado o falla, todo funciona como sin él.
+- Aceptación (a fijar tras R10): mejora medible de E1 cuando el mapa se usa como señal, y paridad con las consultas que hoy se hacen a codegraph para reemplazarlo.
+
 ## 10. Evaluación, benchmarks y telemetría
 
 Ninguna mejora se acepta sin números. Esta sección define cómo se obtienen.
@@ -478,6 +525,7 @@ Ninguna mejora se acepta sin números. Esta sección define cómo se obtienen.
 | E1 Contexto | Si el contexto inicial trae lo que la sesión necesita | Memorias previas que la sesión revisó y, con telemetría, las que leyó | Tasa de acierto, recall dentro del presupuesto, bytes |
 | E2 Búsqueda | Si la búsqueda encuentra la memoria correcta | Con telemetría: memoria abierta tras la búsqueda. Sin ella: consultas sintéticas en español e inglés generadas a partir de cada memoria | recall@5, recall@10, MRR, % sin resultados |
 | E3 Rendimiento | Latencia, arranque, memoria y tamaño | Benchmarks de upstream + nuevos | p50/p95, RSS, tamaño del binario y de la base |
+| E4 Guardado | Si los guardados repetidos terminan en una sola memoria sin perder ni mezclar contenido | Corpus sintético con repeticiones y casi repeticiones etiquetadas | Duplicados restantes, fusiones incorrectas, p95 de `mem_save` |
 
 - E1 reproduce el método de la auditoría (sección 13): sesiones sin solapamiento en el mismo proyecto, contexto simulado en el instante de inicio de cada sesión y comparación de estrategias.
 - E2: las consultas sintéticas las genera un LLM una sola vez y se guardan como fixture; el usuario puede revisar una muestra. Deben incluir consultas en español contra memorias en inglés.
@@ -528,6 +576,9 @@ Cada fase empieza solo cuando la anterior supera su gate; la Fase 0 entrega la p
 - [ ] **T1.3 M3** Contexto por relevancia.
 - [ ] **T1.4 Interfaz web** (8.2) con todas las vistas, sobre los tokens de tema provisionales. Cuando el usuario entregue el diseño, se aplica en una tarea aparte.
 - [ ] **T1.5 Propuestas a upstream** de los arreglos generales (como M1), solo con permiso del usuario.
+- [ ] **T1.6 M4.1** Expansión de consulta (adelantada de la Fase 2).
+- [ ] **T1.7 E4 y M9** Evaluador de guardado y guardado sin duplicados.
+- [ ] **T1.8 M11** Velocidad: perfilar y bajar el p95 por debajo de Engram.
 
 ### Fase 2 — Con datos (tras 2–4 semanas de telemetría)
 
@@ -541,6 +592,11 @@ Cada fase empieza solo cuando la anterior supera su gate; la Fase 0 entrega la p
 - [ ] **T3.2 M7** Consolidación en segundo plano con propuestas revisables.
 - [ ] **T3.3 M8** Lecciones de errores repetidos.
 - [ ] **T3.4 Revisión a las 4 semanas:** mantener o retirar según el criterio de descarte.
+
+### Fase 4 — Grafo de código por proyecto
+
+- [ ] **T4.1 R10** Investigación de codegraph y metas de aceptación.
+- [ ] **T4.2 M10** Mapa del código por proyecto, si R10 lo aprueba.
 
 **Fuera de este plan:** la definición del diseño visual (otra sesión), qbit-vault, qbit-ai (solo se define su contrato de integración, 7.4) y cualquier función no listada aquí.
 
