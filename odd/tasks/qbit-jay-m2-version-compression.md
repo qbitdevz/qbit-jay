@@ -28,3 +28,19 @@ Source text (verbatim):
 
 - L1 (user, 2026-12-01): after M1, "ok" to the recommendation "M2, comprimir el historial de versiones"; answered "Sí, M2" and "Sí, copiá la DB" to: "La spec pide elegir el método midiendo sobre tu base real. ¿Puedo copiar tu DB a una carpeta temporal para medir? Solo leo la copia y nunca escribo en la original."
 - L2 (2026-12-01): database copy at `C:/Users/QuBit/AppData/Local/Temp/m2-dbcopy/engram.db` (+ `-wal`, `-shm`), copied from the user's `~/.engram` (75.9 MB db + 73.4 MB WAL). Delete it when M2 is done. Never write to the original.
+- L3 (2026-12-01, T1 measurement, numbers only; tool: `go run -tags eval ./internal/qbit/eval/m2measure -db <copy>`, works on its own temp copy of db+wal+shm). **The premise of the spec does not hold on this copy.** After applying the WAL the db is 72.39 MB; `observation_versions` is 212 rows over 119 observations (longest chain 7), 0.47 MB of content, 0.55 MB of pages = 0.8 % of the db. ODD mirror topics (`odd/*/tasks`) are 121 of those rows, 56 % of history bytes. The db is dominated by `observations_fts_data` 31.2 MB (43 %), `sync_mutations` 15.8 MB (22 %; 3269 observation upserts carry 10.8 MB of payload), `observations` 12.0 MB (16.5 %; 3398 rows, 8.2 MB content, 115 ODD rows with 0.19 MB). The "56 MB, 92 % ODD" in the spec is not in this copy.
+  Methods on the history content (raw 0.47 MB; timings µs per row, mean of 20 runs, sample ≈1500 rows = all 212):
+
+  | method | reduction | enc p50/p95 | dec p50/p95 |
+  |---|---|---|---|
+  | zstd per row L1 | 43.1 % | 0 / 75 | 0 / 50 |
+  | zstd per row L3 (default) | 46.1 % | 0 / 101 | 0 / 50 |
+  | zstd per row L7 | 46.2 % | 0 / 126 | 0 / 51 |
+  | zstd per row L11 (best) | 47.4 % | 50 / 385 | 0 / 75 |
+  | L3 + trained dict 32 KB (held-out rows 51.2 %) | 51.3 % | 50 / 132 | 0 / 58 |
+  | delta vs next newer version (zstd raw dict), L3, full chain | 63.8 % | 60 / 710 | 0 / 76 |
+  | same, keyframe every 10 | 63.8 % | 54 / 905 | 0 / 54 |
+  | same, L11 | 65.1 % | 227 / 18879 | 0 / 75 |
+
+  Delta chain: mean 1.9 decodes to read a version, worst case (oldest of the 7-version chain) 7 decodes, under 0.1 ms. A 112 KB dict gave the same 51.2 %; dict must be stored once and versioned. No method reaches 70 % on this history; delta reaches 64–65 %.
+  Read paths (no version content is read by sync/export/Cloud): `GetObservationVersionPage` (`internal/store/store.go:13440`, bounded to 50 by default, 100 max) is called from MCP `include_history` (`internal/mcp/mcp.go:2530`) and the HTTP versions endpoint (`internal/server/server.go:1028`); `GetObservationVersions` (`store.go:13389`, all versions) has no non-test caller; writes are `captureObservationVersionTx` (`store.go:13369`) from `store.go:4797` and `store.go:6019`. `internal/sync` and `internal/cloud` never touch `observation_versions` (sync uses `sync_mutations` payloads of live observations). The only delete is the FK `ON DELETE CASCADE` (`store.go:1614`), per observation, so a delta chain is never broken by deleting one newer version; no prune path exists today.
