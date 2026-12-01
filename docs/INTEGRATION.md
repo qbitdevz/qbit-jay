@@ -107,9 +107,9 @@ For substantial work, ODD keeps `odd/tasks/{feature}.md` and mirrors the **whole
 | `mem_get_observation` returns what was saved | Returns the content in the `result` text, between a header line and a `Session:` trailer. Surrounding whitespace is trimmed on save (a trailing newline is not kept). | same |
 | `capture_prompt: false` on mirrors | Accepted; a non-boolean value is rejected | `TestG2CapturePromptParameter` |
 | `topic_key` `odd/{feature}/tasks` is found by topic and with `/` in the query | `mem_search` finds it for the full key, the feature name, `odd/` and `feature/tasks` | `TestG5SearchFindsMirrorsByTopic` |
-| **G3: no silent truncation** | **Not met.** Content over 50,000 bytes is cut at 50,000 and ends with `... [truncated]`; `mem_save` reports it in `truncation` (`original_bytes`, `limit_bytes`, `truncated`) and `mem_update` applies the same limit. gentle-ai does not read that field, so a mirror above 50,000 bytes loses its tail on reread. | `TestG3LargeMirrorIsTruncatedAtFiftyThousandBytesTodayH2` pins it |
+| **G3: no silent truncation** | **Met for ODD mirrors (Phase 1 M1).** A `topic_key` matching `odd/*/tasks` (configurable) accepts up to 1,000,000 bytes and round-trips exactly. Above that, `mem_save`/`mem_update` return a tool error (`isError: true`) and the HTTP API returns `413`, with the text `document observation too large: content is <bytes> bytes, the limit for topic_key "<topic_key>" is <limit> bytes (QBIT_JAY_DOCUMENT_MAX_LENGTH); nothing was saved`; nothing is stored and existing rows and revisions are unchanged. Every other `topic_key` keeps the upstream behavior: content over 50,000 bytes is cut and ends with `... [truncated]`, reported in `truncation` (`original_bytes`, `limit_bytes`, `truncated`). | `TestG3LargeMirrorRoundTripsAndOnlyDocumentsGetTheHigherLimit` |
 
-G3 is a finding for Phase 1 H2 (remove the cap or chunk mirrors). Until then a configurator should read `truncation.truncated` and keep mirrors under 50,000 bytes. When H2 lands, flip the G3 test to assert an exact round trip.
+G3 was a finding for Phase 1 H2 and is fixed by M1 for ODD mirrors. Configure it with `QBIT_JAY_DOCUMENT_MAX_LENGTH` (bytes, default 1,000,000) and `QBIT_JAY_DOCUMENT_TOPIC_PATTERNS` (comma-separated globs on the `topic_key`, default `odd/*/tasks`); see [DOCS.md](../DOCS.md). A gentle-ai that uses another topic naming must add its pattern, or its mirrors keep the 50,000-byte truncation. A mirror up to the limit also replicates byte-identically through Git Sync chunks and Cloud push and pull (M1 T2); the limits involved are described in `docs/codebase/sync-and-cloud.md`.
 
 ## gentle-ai compat mode
 
@@ -133,7 +133,7 @@ Facts from running gentle-ai 5.1.0 (built from the commit above) against the bui
 | --- | --- | --- |
 | G1 | Same command line as gentle-ai invokes | **Met** for every invocation in the table; `ENGRAM_BIN` is `GENTLE_AI_ENGRAM_BIN` in gentle-ai |
 | G2 | upsert by `topic_key`, `mem_update`, `mem_get_observation`, `capture_prompt` | **Met** (trailing whitespace trimmed) |
-| G3 | No silent truncation of a mirror | **Not met** above 50,000 bytes; reported in the save response, not silent at the protocol level; Phase 1 H2 |
+| G3 | No silent truncation of a mirror | **Met** for `odd/*/tasks` topics up to 1,000,000 bytes, explicit error above; other memories keep the upstream 50,000-byte truncation (Phase 1 M1) |
 | G4 | Efficient versions | Phase 1 (H1, H3) |
 | G5 | Search finds mirrors by topic and `/` | **Met** |
 | G6 | Injected protocol text and tool names keep working | **Met** for tool names; the server name stays `engram` in gentle-ai mode |

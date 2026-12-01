@@ -457,54 +457,66 @@ func bigMirror(n int) string {
 	return b.String()[:n]
 }
 
-// G3 (finding for Phase 1 H2). Upstream cuts content at 50,000 bytes on save,
-// so a larger ODD mirror does not come back whole. The save response reports
-// it (truncation.truncated), so the cut is not silent at the protocol level,
-// but gentle-ai does not read that field: the mirror loses its tail.
-//
-// This test pins today's behavior. When H2 lands (no truncation), this test
-// must fail and be flipped to assert an exact round trip, and the G3 row of
-// docs/INTEGRATION.md updated.
-func TestG3LargeMirrorIsTruncatedAtFiftyThousandBytesTodayH2(t *testing.T) {
+// G3 (fixed by Phase 1 M1). Upstream cut content at 50,000 bytes on save, so a
+// larger ODD mirror lost its tail. qbit-jay lets topic_keys matching
+// odd/*/tasks grow to 1,000,000 bytes and refuses anything above that with an
+// explicit error instead of truncating; every other memory keeps the upstream
+// 50,000-byte truncation.
+func TestG3LargeMirrorRoundTripsAndOnlyDocumentsGetTheHigherLimit(t *testing.T) {
 	o := newODD(t, "odd-g3")
 
-	// Under the limit: exact.
-	under := bigMirror(49_000)
-	a := o.mirror("under", under)
-	if a.Truncation == nil || a.Truncation.Truncated {
-		t.Errorf("49,000 bytes should not be truncated: %+v", a.Truncation)
-	}
-	if o.get(a.ID) != under {
-		t.Error("a mirror under the limit did not round-trip exactly")
+	// Under the ordinary limit and well above it: exact, not truncated.
+	for _, n := range []int{49_000, 120_000, 900_000} {
+		want := strings.TrimSpace(bigMirror(n))
+		a := o.mirror(fmt.Sprintf("size-%d", n), want)
+		if a.Truncation == nil || a.Truncation.Truncated || a.Truncation.LimitBytes != 1_000_000 || a.Truncation.OriginalBytes != len(want) {
+			t.Errorf("%d bytes: unexpected truncation metadata %+v", n, a.Truncation)
+		}
+		if got := o.get(a.ID); got != want {
+			t.Errorf("%d bytes: mem_get_observation returned %d bytes, want the exact %d", n, len(got), len(want))
+		}
 	}
 
-	// Over the limit: reported, and the tail is gone.
-	over := bigMirror(60_000)
-	b := o.mirror("over", over)
-	if b.Truncation == nil || !b.Truncation.Truncated || b.Truncation.LimitBytes != 50_000 || b.Truncation.OriginalBytes != 60_000 {
-		t.Fatalf("expected a reported truncation at 50,000 of 60,000 bytes, got %+v", b.Truncation)
-	}
-	got := o.get(b.ID)
-	if got == over {
-		t.Fatal("60,000-byte mirror now round-trips whole: H2 may be fixed; flip this test (see its comment)")
-	}
-	if len(got) >= len(over) || strings.Contains(got, over[len(over)-200:]) {
-		t.Errorf("expected the stored mirror to lose its tail, got %d of %d bytes", len(got), len(over))
-	}
-	t.Logf("finding G3: a %d-byte mirror is stored as %d bytes (reported via truncation.truncated)", len(over), len(got))
-	if !strings.HasPrefix(got, over[:50_000]) || !strings.HasSuffix(got, "... [truncated]") {
-		t.Error("expected the first 50,000 bytes kept and a visible \"... [truncated]\" marker")
-	}
 	// mem_update, the other write ODD uses, applies the same limit.
-	u := o.s.tool("mem_update", map[string]any{"id": a.ID, "expected_project": a.Project, "content": over})
-	if u.IsError {
+	a := o.mirror("upd", "# small\n")
+	next := strings.TrimSpace(bigMirror(120_000))
+	if u := o.s.tool("mem_update", map[string]any{"id": a.ID, "expected_project": a.Project, "content": next}); u.IsError {
 		t.Fatalf("mem_update failed: %s", u.Text)
 	}
-	if updated := o.get(a.ID); updated == over || len(updated) >= len(over) {
-		t.Errorf("mem_update of %d bytes was stored as %d bytes; expected the same 50,000-byte limit", len(over), len(updated))
+	if got := o.get(a.ID); got != next {
+		t.Errorf("mem_update of 120,000 bytes came back as %d bytes", len(got))
 	}
-	if !utf8.ValidString(got) {
-		t.Error("truncated content is not valid UTF-8")
+
+	// Above the hard limit: explicit error, the stored mirror is untouched.
+	huge := strings.Repeat("a", 1_000_001)
+	for name, r := range map[string]toolResult{
+		"mem_save":   o.s.tool("mem_save", map[string]any{"title": "huge", "content": huge, "type": "architecture", "scope": "project", "topic_key": "odd/upd/tasks", "capture_prompt": false}),
+		"mem_update": o.s.tool("mem_update", map[string]any{"id": a.ID, "expected_project": a.Project, "content": huge}),
+	} {
+		if !r.IsError || !strings.Contains(r.Text, `document observation too large: content is 1000001 bytes, the limit for topic_key "odd/upd/tasks" is 1000000 bytes`) {
+			t.Errorf("%s above the hard limit: isError=%v text=%q", name, r.IsError, r.Text)
+		}
+	}
+	if got := o.get(a.ID); got != next {
+		t.Error("a rejected write changed the stored mirror")
+	}
+
+	// A memory that is not a document keeps the upstream truncation.
+	over := bigMirror(60_000)
+	r := o.s.tool("mem_save", map[string]any{"title": "plain", "content": over, "type": "architecture", "scope": "project", "topic_key": "architecture/plain"})
+	if r.IsError {
+		t.Fatalf("plain save failed: %s", r.Text)
+	}
+	var plain saved
+	if err := json.Unmarshal([]byte(r.Text), &plain); err != nil {
+		t.Fatal(err)
+	}
+	if plain.Truncation == nil || !plain.Truncation.Truncated || plain.Truncation.LimitBytes != 50_000 {
+		t.Fatalf("non-document memory must keep the 50,000-byte limit, got %+v", plain.Truncation)
+	}
+	got := o.get(plain.ID)
+	if !strings.HasPrefix(got, over[:50_000]) || !strings.HasSuffix(got, "... [truncated]") || !utf8.ValidString(got) {
+		t.Error("expected the first 50,000 bytes kept and a visible \"... [truncated]\" marker")
 	}
 }
 

@@ -244,7 +244,7 @@ func Explicit(src, dataDir string, force bool, o Options) (*Result, error) {
 func migrate(dir string) error {
 	cfg, err := store.DefaultConfig()
 	if err != nil {
-		cfg = store.Config{MaxObservationLength: 50000, MaxContextResults: 20, MaxSearchResults: 20, DedupeWindow: 15 * time.Minute}
+		cfg = store.Config{MaxObservationLength: 50000, DocumentMaxLength: store.DefaultDocumentMaxLength, DocumentTopicPatterns: store.DefaultDocumentTopicPatterns(), MaxContextResults: 20, MaxSearchResults: 20, DedupeWindow: 15 * time.Minute}
 	}
 	cfg.DataDir = dir
 	s, err := store.New(cfg)

@@ -110,3 +110,18 @@ func TestIsDefaultJWTSecret(t *testing.T) {
 		}
 	})
 }
+
+// The documented operator knob works under the QBIT_JAY_ prefix too, and the
+// default (8 MiB) leaves room for a 1,000,000 byte ODD mirror: its worst
+// realistic JSON expansion in a chunk (observation + mutation payload) is
+// below it (see odd/tasks/qbit-jay-m1-odd-mirrors.md L4).
+func TestConfigFromEnvMaxPushBodyBytesQbitPrefix(t *testing.T) {
+	t.Setenv("ENGRAM_CLOUD_MAX_PUSH_BYTES", "")
+	t.Setenv("QBIT_JAY_CLOUD_MAX_PUSH_BYTES", "16777216")
+	if got := ConfigFromEnv().MaxPushBodyBytes; got != 16777216 {
+		t.Fatalf("QBIT_JAY_CLOUD_MAX_PUSH_BYTES not honoured: %d", got)
+	}
+	if DefaultMaxPushBodyBytes < 8*1024*1024 {
+		t.Fatalf("default push limit %d shrank below 8 MiB", DefaultMaxPushBodyBytes)
+	}
+}

@@ -35,6 +35,8 @@ func (s *Server) handleManagedObservationUpdate(w http.ResponseWriter, r *http.R
 		jsonError(w, http.StatusConflict, "an earlier managed save is unresolved")
 	case errors.Is(err, store.ErrObservationProjectMismatch), errors.Is(err, store.ErrObservationNotFound):
 		jsonError(w, http.StatusNotFound, "managed observation not found in the attached project")
+	case errors.Is(err, store.ErrObservationTooLarge):
+		jsonError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, store.ErrManagedObservationUpdateEmpty),
 		errors.Is(err, store.ErrExpectedProjectRequired),
 		errors.Is(err, store.ErrSessionIDRequired),

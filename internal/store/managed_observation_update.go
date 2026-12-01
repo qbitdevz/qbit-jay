@@ -114,7 +114,26 @@ func (s *Store) UpdateManagedRuntimeObservation(ctx context.Context, scope Manag
 		// A confirmed edit stores only receipt metadata in this column.
 		// Recovery still selects unconfirmed staged save payloads.
 		if update.Changes.Content != nil {
-			metadata := s.ContentTruncation(*update.Changes.Content)
+			topic := ""
+			if update.Changes.TopicKey != nil {
+				topic = *update.Changes.TopicKey
+			} else {
+				current, getErr := s.getObservationTx(tx, update.ID)
+				if errors.Is(getErr, sql.ErrNoRows) {
+					// Same outcome the update itself gives for a missing id.
+					return ErrObservationNotFound
+				}
+				if getErr != nil {
+					return getErr
+				}
+				if current.TopicKey != nil {
+					topic = *current.TopicKey
+				}
+			}
+			metadata, err := s.ContentTruncationForTopic(*update.Changes.Content, topic)
+			if err != nil {
+				return err
+			}
 			reply.Truncation = &metadata
 			receiptMetadata, err = json.Marshal(metadata)
 			if err != nil {

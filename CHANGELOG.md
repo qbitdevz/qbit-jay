@@ -21,6 +21,11 @@ Breaking changes are always marked with a `type:breaking-change` label and docum
 
 <!-- Changes that are merged but not yet released are tracked here until the next tag. -->
 
+### qbit-jay Phase 1
+
+- **feat(store):** ODD mirrors (`topic_key` matching `odd/*/tasks`, configurable with `QBIT_JAY_DOCUMENT_TOPIC_PATTERNS`) are stored up to 1,000,000 bytes (`QBIT_JAY_DOCUMENT_MAX_LENGTH`) without truncation; above it `mem_save`/`mem_update` fail with an explicit error and nothing is saved. Other memories keep the 50,000-byte truncation.
+- **fix(cloud):** autosync splits push pages by bytes so pages of large mirrors no longer hit the server's 8 MiB limit forever.
+
 ### Fixed
 
 - Claude's Windows native write/session hook can recover a refused default managed-local server, verify instance continuity, and retry the owner lookup once without weakening session attribution (#1956). Explicit endpoints, redirects and non-refusal failures remain fail-closed.
