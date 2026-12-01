@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/qbitdevz/qbit-jay/internal/store"
 )
@@ -276,5 +278,155 @@ func TestSignalsFromStatus(t *testing.T) {
 		if g := SignalsFromStatus(rel, "main", nil); g.Active() {
 			t.Fatalf("rel %q on a generic branch must give no signal, got %+v", rel, g)
 		}
+	}
+}
+
+func fakeRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestConcurrentCollectsShareOneGitRun(t *testing.T) {
+	resetState(t)
+	root := fakeRepo(t)
+	gitTimeout = 10 * time.Second // the fake blocks past the 50 ms default
+	var calls atomic.Int32
+	release := make(chan struct{})
+	runGit = func(context.Context, string, ...string) ([]byte, error) {
+		calls.Add(1)
+		<-release
+		return []byte("## feat/website-v2\n M a.go\n"), nil
+	}
+	const callers = 12
+	results := make([]store.ContextSignals, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); results[i] = Collect(root) }()
+	}
+	time.Sleep(100 * time.Millisecond) // let every caller reach the in-flight run
+	close(release)
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("git ran %d times for %d concurrent callers of one directory, want 1", calls.Load(), callers)
+	}
+	for i, r := range results {
+		if r.Branch != "feat/website-v2" || !reflect.DeepEqual(r, results[0]) {
+			t.Fatalf("caller %d got %+v", i, r)
+		}
+	}
+	// A different directory is not blocked by, or merged with, that one.
+	other := fakeRepo(t)
+	runGit = func(context.Context, string, ...string) ([]byte, error) {
+		calls.Add(1)
+		return []byte("## main\n"), nil
+	}
+	Collect(other)
+	if calls.Load() != 2 {
+		t.Fatalf("a second directory must run its own git, calls=%d", calls.Load())
+	}
+}
+
+func TestConcurrentCollectsShareOneFailure(t *testing.T) {
+	resetState(t)
+	root := fakeRepo(t)
+	gitTimeout = 10 * time.Second // the fake blocks past the 50 ms default
+	var calls atomic.Int32
+	release := make(chan struct{})
+	runGit = func(context.Context, string, ...string) ([]byte, error) {
+		calls.Add(1)
+		<-release
+		return nil, errors.New("slow")
+	}
+	var wg sync.WaitGroup
+	states := make([]string, 6)
+	for i := range states {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, g := CollectStatus(root); states[i] = g.State }()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("a failing git ran %d times, want 1", calls.Load())
+	}
+	for _, s := range states {
+		if s != GitError {
+			t.Fatalf("states %v", states)
+		}
+	}
+}
+
+func TestCacheIsBoundedAndEvictsOneEntryNotAll(t *testing.T) {
+	resetState(t)
+	cacheTTL = time.Hour
+	var calls atomic.Int32
+	runGit = func(context.Context, string, ...string) ([]byte, error) {
+		calls.Add(1)
+		return []byte("## main\n"), nil
+	}
+	dirs := make([]string, maxCacheEntries+10)
+	for i := range dirs {
+		dirs[i] = fakeRepo(t)
+		Collect(dirs[i])
+		time.Sleep(time.Millisecond) // distinct timestamps on coarse clocks
+	}
+	cacheMu.Lock()
+	size := len(cache)
+	cacheMu.Unlock()
+	if size > maxCacheEntries || size < maxCacheEntries-1 {
+		t.Fatalf("cache holds %d entries, want it full at %d (bounded eviction, not a wipe)", size, maxCacheEntries)
+	}
+	before := calls.Load()
+	for _, d := range dirs[len(dirs)-10:] {
+		Collect(d)
+	}
+	if calls.Load() != before {
+		t.Fatalf("the most recent entries were evicted: git ran %d more times", calls.Load()-before)
+	}
+	Collect(dirs[0]) // the oldest was the one evicted
+	if calls.Load() != before+1 {
+		t.Fatalf("the oldest entry should have been evicted and re-read, calls %d -> %d", before, calls.Load())
+	}
+}
+
+func TestCapQueryKeepsMultibyteTextValid(t *testing.T) {
+	// Spanish text: every accented letter is two bytes, so a cut at the byte
+	// limit can land inside one.
+	unit := "información de sesión, configuración y migración. "
+	long := strings.Repeat(unit, 40)
+	for _, q := range []string{long, "ñ" + long, strings.Repeat("ñ", MaxQueryBytes), strings.Repeat("é", MaxQueryBytes/2+7), strings.Repeat("🙂", 200)} {
+		got := capQuery(q)
+		if len(got) > MaxQueryBytes {
+			t.Fatalf("capQuery returned %d bytes, over %d", len(got), MaxQueryBytes)
+		}
+		if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
+			t.Fatalf("capQuery cut a rune in half: %q", got[len(got)-8:])
+		}
+		if !strings.HasPrefix(strings.TrimSpace(q), got) {
+			t.Fatal("capQuery must return a prefix of the query")
+		}
+	}
+	if got := capQuery(strings.Repeat("ñ", MaxQueryBytes/2)); len(got) != MaxQueryBytes {
+		t.Fatalf("exactly fitting multibyte text must be kept whole, got %d bytes", len(got))
+	}
+	if got := capQuery(strings.Repeat("ñ", MaxQueryBytes/2+1)); len(got) != MaxQueryBytes {
+		t.Fatalf("an odd cut must step back to the rune boundary, got %d bytes", len(got))
+	}
+	if got := truncateUTF8("año", 2); got != "a" {
+		t.Fatalf("truncateUTF8(año, 2) = %q, want a", got)
+	}
+	if got := truncateUTF8("año", 3); got != "añ" {
+		t.Fatalf("truncateUTF8(año, 3) = %q, want añ", got)
+	}
+	if got := truncateUTF8("año", 0); got != "" {
+		t.Fatalf("truncateUTF8(año, 0) = %q", got)
+	}
+	if got := truncateUTF8("ab", 5); got != "ab" {
+		t.Fatalf("short strings pass through, got %q", got)
 	}
 }

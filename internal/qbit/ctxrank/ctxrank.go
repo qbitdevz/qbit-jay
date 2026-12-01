@@ -49,7 +49,17 @@ var (
 
 	cacheMu sync.Mutex
 	cache   = map[string]cacheEntry{}
+	// inflight holds the git read being made for a directory, so concurrent
+	// requests for it wait for one `git status` instead of starting their own.
+	inflight = map[string]*flight{}
 )
+
+// flight is one in-progress read of a directory; done closes when it ends.
+type flight struct {
+	done chan struct{}
+	sig  store.ContextSignals
+	git  GitStatus
+}
 
 type cacheEntry struct {
 	at      time.Time
@@ -73,6 +83,28 @@ func clearCache() {
 	cacheMu.Lock()
 	cache = map[string]cacheEntry{}
 	cacheMu.Unlock()
+}
+
+// storeEntry caches an entry, keeping the cache within maxCacheEntries by
+// dropping expired entries first and then the single oldest one, so a busy
+// server never loses its whole working set at once. cacheMu must be held.
+func storeEntry(dir string, e cacheEntry) {
+	if _, present := cache[dir]; !present && len(cache) >= maxCacheEntries {
+		oldest, oldestAt := "", time.Time{}
+		for k, v := range cache {
+			if time.Since(v.at) >= cacheTTL {
+				delete(cache, k)
+				continue
+			}
+			if oldest == "" || v.at.Before(oldestAt) {
+				oldest, oldestAt = k, v.at
+			}
+		}
+		if len(cache) >= maxCacheEntries && oldest != "" {
+			delete(cache, oldest)
+		}
+	}
+	cache[dir] = e
 }
 
 // RankerName returns the configured ranker name: "recency" (default,
@@ -177,17 +209,30 @@ func CollectStatus(dir string) (store.ContextSignals, GitStatus) {
 		cacheMu.Unlock()
 		return e.signals, e.git
 	}
+	if f, ok := inflight[dir]; ok {
+		// Someone is already reading this directory: share their result.
+		cacheMu.Unlock()
+		<-f.done
+		return f.sig, f.git
+	}
+	f := &flight{done: make(chan struct{})}
+	inflight[dir] = f
 	cacheMu.Unlock()
 
-	sig, git := collect(dir)
+	defer func() {
+		// Release the waiters even if collect panics; they get the empty,
+		// zero-state result rather than blocking forever.
+		cacheMu.Lock()
+		delete(inflight, dir)
+		cacheMu.Unlock()
+		close(f.done)
+	}()
+	f.sig, f.git = collect(dir)
 
 	cacheMu.Lock()
-	if len(cache) >= maxCacheEntries {
-		cache = map[string]cacheEntry{}
-	}
-	cache[dir] = cacheEntry{at: time.Now(), signals: sig, git: git}
+	storeEntry(dir, cacheEntry{at: time.Now(), signals: f.sig, git: f.git})
 	cacheMu.Unlock()
-	return sig, git
+	return f.sig, f.git
 }
 
 func collect(dir string) (store.ContextSignals, GitStatus) {
