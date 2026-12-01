@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"path"
 	"sort"
@@ -390,20 +391,22 @@ func (s *Store) recentAndMirrorObservations(ctx context.Context, req ContextRank
 	if slug := strings.ToLower(strings.TrimSpace(req.Signals.BranchSlug)); slug != "" {
 		branchMirror = "odd/" + slug + "/tasks"
 	}
+	// k is the sort key of each part (the column upstream orders it by), so the
+	// outer ORDER BY keeps every part in the order its own query produced.
 	query := `
-		SELECT ` + observationSelectColumns + `, rn, src FROM (
-			SELECT ` + observationSelectColumns + `, ROW_NUMBER() OVER (ORDER BY datetime(created_at) DESC, id DESC) AS rn, 0 AS src FROM (
-				SELECT ` + observationSelectColumns + ` FROM observations o
+		SELECT ` + observationSelectColumns + `, k, src FROM (
+			SELECT *, datetime(created_at) AS k, 0 AS src FROM (
+				SELECT o.* FROM observations o
 				WHERE o.deleted_at IS NULL AND o.pinned = 0` + scoped + `
 				ORDER BY datetime(o.created_at) DESC, o.id DESC LIMIT ?)
 			UNION ALL
-			SELECT ` + observationSelectColumns + `, ROW_NUMBER() OVER (ORDER BY datetime(updated_at) DESC, id DESC) AS rn, 1 AS src FROM (
-				SELECT ` + observationSelectColumns + ` FROM observations o INDEXED BY idx_obs_topic
+			SELECT *, datetime(updated_at) AS k, 1 AS src FROM (
+				SELECT o.* FROM observations o INDEXED BY idx_obs_topic
 				WHERE o.deleted_at IS NULL AND o.pinned = 0` + scoped + `
 				AND o.topic_key >= 'odd/' AND o.topic_key < 'odd0' AND o.topic_key LIKE 'odd/%/tasks'
 				AND (datetime(o.updated_at) >= ? OR o.topic_key = ?)
 				ORDER BY datetime(o.updated_at) DESC, o.id DESC LIMIT ?))
-		ORDER BY src, rn`
+		ORDER BY src, k DESC, id DESC`
 	args := append(append([]any{}, scopeArgs...), limit)
 	args = append(args, scopeArgs...)
 	args = append(args, cutoff, branchMirror, relevanceCandidateCap)
@@ -415,8 +418,9 @@ func (s *Store) recentAndMirrorObservations(ctx context.Context, req ContextRank
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var o Observation
-		var rn, src int
-		if err = scanObservationRow(rowsWithExtra{rows, []any{&rn, &src}}, &o); err != nil {
+		var k sql.NullString
+		var src int
+		if err = scanObservationRow(rowsWithExtra{rows, []any{&k, &src}}, &o); err != nil {
 			return nil, nil, err
 		}
 		if src == 0 {
