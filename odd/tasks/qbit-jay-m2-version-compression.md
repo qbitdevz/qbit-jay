@@ -20,9 +20,9 @@ Source text (verbatim):
 
 ## Tasks
 
-- [ ] T1 (S1, S3) Measure on the database copy: history share of the db, zstd per row (levels, with and without a trained dictionary) vs diff against the next version; read cost; record numbers in Log and pick the method. Route: worker. Commit: —
-- [ ] T2 (S1, S2, S3) Implement the chosen encoding with an additive migration, transparent reads on every path (versions API, MCP history, sync/export, Cloud), tests for identical content and `mem_save` p95 (E3), docs. Route: worker. Commit: —
-- [ ] T3 Evidence: size reduction on the copy, E3 vs baseline, UPSTREAM-DELTA/CHANGELOG, review, PR. Route: inline. Commit: —
+- [x] T1 (S1, S3) Measure on the database copy: history share of the db, zstd per row (levels, with and without a trained dictionary) vs diff against the next version; read cost; record numbers in Log and pick the method. Route: worker. Commit: 018b1dd
+- [~] T2 (dropped, L4) (S1, S2, S3) Implement the chosen encoding with an additive migration, transparent reads on every path (versions API, MCP history, sync/export, Cloud), tests for identical content and `mem_save` p95 (E3), docs. Route: worker. Commit: —
+- [~] T3 (dropped, L4) Evidence: size reduction on the copy, E3 vs baseline, UPSTREAM-DELTA/CHANGELOG, review, PR. Route: inline. Commit: —
 
 ## Log
 
@@ -44,3 +44,4 @@ Source text (verbatim):
 
   Delta chain: mean 1.9 decodes to read a version, worst case (oldest of the 7-version chain) 7 decodes, under 0.1 ms. A 112 KB dict gave the same 51.2 %; dict must be stored once and versioned. No method reaches 70 % on this history; delta reaches 64–65 %.
   Read paths (no version content is read by sync/export/Cloud): `GetObservationVersionPage` (`internal/store/store.go:13445`, bounded to 50 by default, 100 max) is called from MCP `include_history` (`internal/mcp/mcp.go:2530`) and the HTTP versions endpoint (`internal/server/server.go:1028`); `GetObservationVersions` (`store.go:13389`, all versions) has no non-test caller; writes are `captureObservationVersionTx` (`store.go:13369`) from `store.go:4797` and `store.go:6019`. `internal/sync` and `internal/cloud` never touch `observation_versions` (sync uses `sync_mutations` payloads of live observations). The only delete is the FK `ON DELETE CASCADE` (`store.go:1614`), per observation, so a delta chain is never broken by deleting one newer version; no prune path exists today.
+- L4 (decision, 2026-12-01): the premise does not hold on the user's database (history 0.47 MB of 72.39 MB, 0.8 %; the spec's 56 MB / 92 % came from a database we cannot find: no `~/.engram` in WSL). The best method (delta vs next newer version) reaches 64-65 %, below the 70 % target, for about 0.4 MB saved. The user chose "Saltear M2 y seguir con M3". M2 is archived with this measurement; T2 and T3 are dropped. The measurement tool and its `klauspost/compress` dependency were removed before merging (kept in history as 018b1dd). What actually takes space: `observations_fts_data` 31.2 MB (43 %), `sync_mutations` 15.8 MB (22 %), `observations` 12.0 MB. The database copies were deleted.
