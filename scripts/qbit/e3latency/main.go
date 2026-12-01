@@ -259,17 +259,22 @@ func main() {
 	startups := flag.Int("startups", 30, "cold MCP and CLI starts to time")
 	seed := flag.Int64("seed", 20261126, "corpus seed")
 	jsonOut := flag.String("json", "", "write the report as JSON to this file")
+	existing := flag.String("data-dir", "", "use this existing data directory (a copy: it is written to and kept) instead of an empty one; with -memories 0 -searches 0 -contexts 0 only startup is measured")
 	flag.Parse()
 	if *bin == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
 
-	dataDir, err := os.MkdirTemp("", "e3latency-data-")
-	if err != nil {
-		fatal(err)
+	dataDir := *existing
+	if dataDir == "" {
+		var err error
+		dataDir, err = os.MkdirTemp("", "e3latency-data-")
+		if err != nil {
+			fatal(err)
+		}
+		defer func() { _ = os.RemoveAll(dataDir) }()
 	}
-	defer func() { _ = os.RemoveAll(dataDir) }()
 	workParent, err := os.MkdirTemp("", "e3latency-cwd-")
 	if err != nil {
 		fatal(err)
