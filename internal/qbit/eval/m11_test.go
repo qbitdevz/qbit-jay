@@ -62,21 +62,37 @@ func m11DB(tb testing.TB) string {
 func m11SizesFromEnv(tb testing.TB) M11Sizes {
 	sz := DefaultM11Sizes
 	if v := os.Getenv("QBIT_JAY_M11_SAMPLES"); v != "" {
-		parts := strings.Split(v, ",")
-		if len(parts) != 4 {
-			tb.Fatalf("QBIT_JAY_M11_SAMPLES wants searches,contexts,saves,warmup, got %q", v)
+		var err error
+		if sz, err = parseM11Samples(v); err != nil {
+			tb.Fatal(err)
 		}
-		var n [4]int
-		for i, p := range parts {
-			x, err := strconv.Atoi(strings.TrimSpace(p))
-			if err != nil || x < 0 {
-				tb.Fatalf("QBIT_JAY_M11_SAMPLES: bad number %q", p)
-			}
-			n[i] = x
-		}
-		sz = M11Sizes{Searches: n[0], Contexts: n[1], Saves: n[2], Warmup: n[3]}
 	}
 	return sz
+}
+
+// parseM11Samples reads "searches,contexts,saves,warmup". Every operation needs
+// at least one timed sample (a percentile of nothing is meaningless, and the
+// profilers start and stop around the first and last timed call); warm-up may
+// be zero.
+func parseM11Samples(v string) (M11Sizes, error) {
+	parts := strings.Split(v, ",")
+	if len(parts) != 4 {
+		return M11Sizes{}, fmt.Errorf("QBIT_JAY_M11_SAMPLES wants searches,contexts,saves,warmup, got %q", v)
+	}
+	var n [4]int
+	for i, p := range parts {
+		x, err := strconv.Atoi(strings.TrimSpace(p))
+		if err != nil || x < 0 {
+			return M11Sizes{}, fmt.Errorf("QBIT_JAY_M11_SAMPLES: bad number %q", p)
+		}
+		n[i] = x
+	}
+	for i, name := range []string{"searches", "contexts", "saves"} {
+		if n[i] < 1 {
+			return M11Sizes{}, fmt.Errorf("QBIT_JAY_M11_SAMPLES: %s must be at least 1, got %d", name, n[i])
+		}
+	}
+	return M11Sizes{Searches: n[0], Contexts: n[1], Saves: n[2], Warmup: n[3]}, nil
 }
 
 // TestM11Build loads the flat corpus of each size into <QBIT_JAY_M11_DB>/n<size>
@@ -203,8 +219,12 @@ func profiler(t *testing.T, dir, tag string) func(op M11Op, start bool) {
 			}
 			return
 		}
+		if cpu == nil {
+			return // stop without a start: nothing was profiled
+		}
 		pprof.StopCPUProfile()
 		_ = cpu.Close()
+		cpu = nil
 		writeAllocs(name + ".allocs.pb.gz")
 	}
 }

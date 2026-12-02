@@ -22,7 +22,7 @@ Goal row (verbatim):
 
 ## Tasks
 
-- [x] T1 (S1) Profile the three operations at 10k/100k against upstream; record stage costs and the confirmed target. Route: worker. Commit: the `test(eval)` commit that adds L2. **Target proposed, not yet confirmed (L2).**
+- [x] T1 (S1) Profile the three operations at 10k/100k against upstream; record stage costs and the confirmed target. Route: worker. Commit: the `test(eval)` commit that adds L2. Target confirmed by the user in L3.
 - [ ] T2 (S2, S3) Optimizations (indexes, query shape, caching, allocations) with E1/E2 unchanged and E3 vs Engram. Route: worker. Commit: —
 - [ ] T3 (S4) Re-measure M3 relevance; covering index for its candidate lookup; decide the default. Route: worker. Commit: —
 - [ ] T4 Evidence (BASELINE), UPSTREAM-DELTA/CHANGELOG, review, PR. Route: inline. Commit: —
