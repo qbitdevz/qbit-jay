@@ -88,7 +88,7 @@ func (c *goldenCorpus) nearDuplicate(base string) string {
 	}
 }
 
-func (c *goldenCorpus) add(t *testing.T, sessions map[string]bool) int64 {
+func (c *goldenCorpus) add(t testing.TB, sessions map[string]bool) int64 {
 	t.Helper()
 	c.seq++
 	project := goldenProjects[c.rng.Intn(len(goldenProjects))]
