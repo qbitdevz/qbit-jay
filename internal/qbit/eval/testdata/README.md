@@ -62,3 +62,53 @@ Rebuild (only if the E2 queries or the description texts change):
 QBIT_JAY_EVAL_BUILD_AGENT=/tmp/expansions.txt \
   go test -tags eval -run TestM41BuildAgentFixture ./internal/qbit/eval/
 ```
+
+## e2_heldout_queries.json (held-out, for validating the Spanish→English vocabulary)
+
+250 queries over 250 memories **outside** the 150 of `e2_queries.json`, so
+nothing here was ever used to build or tune a vocabulary table. The file has
+the E2 fixture schema (`seed`, `memories`, `corpus_fingerprint`, `queries` with
+`mem`/`lang`/`kind`/`query`) plus `heldout: true`, a `note`, `sampling_seed` and
+`queries_sha256`.
+
+| group | count | query language | memory language | `kind` |
+| --- | --- | --- | --- | --- |
+| cross | 150 | es | en | `cross` |
+| same-en | 50 | en | en | `same` |
+| same-es | 50 | es | es | `same` |
+
+Procedure:
+
+1. Population: `Generate(DefaultSeed, 10000)` (seed 20261128, the E2 size), minus
+   the first 150 memories (the E2 fixture) and minus ODD mirrors (their titles
+   are only a component name and make poor queries).
+2. Sample: English and Spanish memories are shuffled separately with
+   `math/rand/v2` PCG, sampling seed **41041** (`heldoutSeed`). The first 150
+   English memories get a Spanish query, the next 50 an English one; the first
+   50 Spanish memories get a Spanish one. The draw is random, not stratified;
+   the 150 cross memories cover all 40 topics (checked) and a wide spread of
+   components (`TestHeldoutFixture` logs the topic count).
+3. Queries: written once by an LLM (Claude, task M4.1 T1 held-out) after reading
+   only the sampled memories (`TestHeldoutDump`), without the vocabulary table,
+   its tests, any search result or the E2 Spanish queries. Spanish queries are
+   paraphrases in everyday developer Spanish, with anglicisms where natural
+   (`rate limiter`, `deploy`, `cold start`...), 2-8 words, not word-by-word
+   translations of the title.
+4. Fingerprint: `queries_sha256` is a SHA-256 over seeds, population, the corpus
+   fingerprint and every query (`HeldoutFixture.ComputeFingerprint`).
+   `TestHeldoutFixture` pins it (`heldoutFingerprint`) and checks the counts,
+   that the sample is the one the seed draws from the current generator, and that
+   no memory is in the E2 fixture.
+
+Rules: never tune a vocabulary against this set, never rewrite a query after
+measuring. If the generator changes, draw and write a new set; do not just update
+the fingerprint.
+
+```sh
+QBIT_JAY_HELDOUT_DUMP=/tmp/heldout_memories.txt \
+  go test -tags eval -run TestHeldoutDump ./internal/qbit/eval/
+# write /tmp/heldout_queries.txt: one line per sampled memory, "key|query"
+QBIT_JAY_HELDOUT_BUILD=/tmp/heldout_queries.txt \
+  go test -tags eval -run TestHeldoutBuild ./internal/qbit/eval/
+# then pin the printed fingerprint in e2_heldout_test.go
+```
