@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +293,145 @@ func TestSearchExpandFailingTierKeepsOriginalResults(t *testing.T) {
 	}
 	if len(res) != 1 || res[0].Match != "" {
 		t.Fatalf("got %+v", res)
+	}
+}
+
+// ─── follow-ups of the PR review ─────────────────────────────────────────────
+
+func TestSearchExpandLogsAFailingTierOncePerErrorKind(t *testing.T) {
+	s := newExpandStore(t, SearchExpandAuto)
+	addExpandMemories(t, s, expandCorpus[0])
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	failWith := func(msg string) {
+		n := 0
+		s.hooks.queryItContext = func(ctx context.Context, db *sql.DB, q string, args ...any) (rowScanner, error) {
+			n++
+			if n > 1 { // the first query is the original; every tier after it fails
+				return nil, errors.New(msg)
+			}
+			rows, err := db.QueryContext(ctx, q, args...)
+			if err != nil {
+				return nil, err
+			}
+			return sqlRowScanner{rows: rows}, nil
+		}
+	}
+	search := func(q string) {
+		if _, err := s.SearchPreviewsContext(context.Background(), q, SearchOptions{Project: "demo", Limit: 10}); err != nil {
+			t.Fatalf("a failing tier must not fail the search: %v", err)
+		}
+	}
+	count := func() int { return strings.Count(buf.String(), "search expansion tier failed") }
+
+	failWith("disk I/O error")
+	search("reintentos zzzquux")
+	failWith("disk I/O error")
+	search("espera zzzquux") // same kind of error, another query: no new line
+	if got := count(); got != 1 {
+		t.Fatalf("logged %d times for one error kind, want 1:\n%s", got, buf.String())
+	}
+	failWith("database is locked")
+	search("reintentos zzzquux")
+	if got := count(); got != 2 {
+		t.Fatalf("logged %d times for two error kinds, want 2:\n%s", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "disk I/O error") || !strings.Contains(buf.String(), "database is locked") {
+		t.Fatalf("log lacks the errors:\n%s", buf.String())
+	}
+}
+
+func TestRunExpansionTiersReturnsACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fetch := func(expansionTier) ([]int64, error) { return nil, errors.New("tier failed") }
+	got, err := runExpansionTiers(ctx, []expansionTier{{fts: `"a"`, match: MatchExpanded}}, []int64{}, 10,
+		func(id int64) int64 { return id }, func(*int64, string) {}, fetch)
+	if !errors.Is(err, context.Canceled) || got != nil {
+		t.Fatalf("got %v, %v; want the cancellation, not a skipped tier", got, err)
+	}
+	// A live context skips the failing tier and keeps what it had.
+	got, err = runExpansionTiers(context.Background(), []expansionTier{{fts: `"a"`, match: MatchExpanded}}, []int64{7}, 10,
+		func(id int64) int64 { return id }, func(*int64, string) {}, fetch)
+	if err != nil || len(got) != 1 || got[0] != 7 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+// The term-count guard of the LIKE fallback also covers a query whose short
+// words are function words: dropping them used to move a 9,000-term query to
+// the FTS5 path, which has no such cap (51 KB took seconds).
+func TestSearchRejectsOversizedQueriesWhoseShortWordsAreFunctionWords(t *testing.T) {
+	for _, mode := range []SearchExpandMode{SearchExpandOff, SearchExpandAuto} {
+		s := newExpandStore(t, mode)
+		addExpandMemories(t, s, expandCorpus[0])
+		q := strings.Repeat("tiempo de espera ", 3000) // 51 KB, 9,000 terms
+		for _, matchMode := range []string{"", "all", "any"} {
+			if _, err := s.SearchPreviewsContext(context.Background(), q, SearchOptions{Project: "demo", MatchMode: matchMode}); !errors.Is(err, ErrFTSQueryTooLarge) {
+				t.Errorf("mode %q/%q previews: err = %v, want ErrFTSQueryTooLarge", mode, matchMode, err)
+			}
+			if _, err := s.SearchContext(context.Background(), q, SearchOptions{Project: "demo", MatchMode: matchMode}); !errors.Is(err, ErrFTSQueryTooLarge) {
+				t.Errorf("mode %q/%q full: err = %v, want ErrFTSQueryTooLarge", mode, matchMode, err)
+			}
+		}
+		// Under the cap it still works.
+		if _, err := s.SearchPreviewsContext(context.Background(), strings.Repeat("tiempo de espera ", 100), SearchOptions{Project: "demo"}); err != nil {
+			t.Errorf("300 terms: %v", err)
+		}
+	}
+}
+
+func TestSearchExpandIsSkippedForQueriesOverTheTermCap(t *testing.T) {
+	s := newExpandStore(t, SearchExpandAuto)
+	addExpandMemories(t, s, expandCorpus[0])
+	calls := 0
+	s.hooks.queryItContext = func(ctx context.Context, db *sql.DB, q string, args ...any) (rowScanner, error) {
+		calls++
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		return sqlRowScanner{rows: rows}, nil
+	}
+	// 1,000 long words, no function word: the original query runs, the
+	// expansion tiers (one OR phrase per word) do not.
+	if _, err := s.SearchPreviewsContext(context.Background(), strings.Repeat("tiempo espera ", 500), SearchOptions{Project: "demo", Limit: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("%d queries, want 1: no tier above %d terms", calls, maxFTSShortTermQueryTerms)
+	}
+}
+
+// Brackets that belong to a word survive the cleaning ("f()"), in both match modes.
+func TestSearchKeepsBracketedWordsAndTheLikeFallback(t *testing.T) {
+	for _, mode := range []string{"", "any"} {
+		s := newTestStore(t)
+		if err := s.CreateSession("s-br", "demo", "/tmp"); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range [][2]string{{"Call helper", "call f() twice before foo() returns"}, {"Other", "nothing here"}} {
+			if _, err := s.AddObservation(AddObservationParams{SessionID: "s-br", Type: "note", Title: p[0], Content: p[1], Project: "demo", Scope: "project"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		queries := []string{"f()", "call f()", "foo()", "(foo())", "the f() call?"}
+		if mode == "any" {
+			// match_mode any keeps the query as written (the LIKE scan, newest first).
+			queries = []string{"f()", "call f()", "foo()"}
+		}
+		for _, q := range queries {
+			got := m41Titles(t, s, q, mode)
+			found := false
+			for _, title := range got {
+				found = found || title == "Call helper"
+			}
+			if !found || (mode == "" && got[0] != "Call helper") {
+				t.Errorf("mode %q: %q found %v, want Call helper (first in all mode)", mode, q, got)
+			}
+		}
 	}
 }

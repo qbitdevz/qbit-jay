@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/queryexpand"
 )
@@ -105,6 +107,11 @@ func (s *Store) expansionTiers(query, originalFTS string, opts SearchOptions) []
 	if s.cfg.SearchExpand != SearchExpandAuto || originalFTS == "" || strings.Contains(query, "/") {
 		return nil
 	}
+	// One OR phrase per word and per alternative: a query over the term cap
+	// (the one the LIKE fallback has always had) is answered as written only.
+	if len(searchTerms(query)) > maxFTSShortTermQueryTerms {
+		return nil
+	}
 	plan, ok := queryexpand.Expand(query)
 	if !ok {
 		return nil
@@ -153,6 +160,7 @@ func runExpansionTiers[T any](ctx context.Context, tiers []expansionTier, result
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
+			logTierFailure(err)
 			continue
 		}
 		for _, r := range rows {
@@ -167,6 +175,20 @@ func runExpansionTiers[T any](ctx context.Context, tiers []expansionTier, result
 		}
 	}
 	return results, nil
+}
+
+// tierFailures remembers which kinds of tier failure were already logged.
+var tierFailures sync.Map
+
+// logTierFailure logs a failing expansion tier once per error kind (its
+// message), not once per query: the search goes on with the original results,
+// so the failure is invisible to the caller, but a broken tier (a malformed
+// expression, a locked database) must not stay silent forever, and a loop of
+// searches must not flood the log.
+func logTierFailure(err error) {
+	if _, seen := tierFailures.LoadOrStore(err.Error(), true); !seen {
+		log.Printf("[store] search expansion tier failed (logged once per error kind): %v", err)
+	}
 }
 
 // tierRanking runs one tier's FTS5 ranking selecting only the id. Selecting the

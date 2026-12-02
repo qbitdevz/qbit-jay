@@ -6442,6 +6442,14 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 	// M4.1: function words and the punctuation around words are not part of
 	// the question; the topic-key lookup above keeps the query as written.
 	searchText := searchTextFor(query, opts.MatchMode)
+	// The term cap of the LIKE fallback applies to the query as written: a
+	// query whose short words are function words used to take that path, and
+	// dropping them must not let a 9,000-term query through to FTS5.
+	if hasShortFTSTerm(query) {
+		if err := validateShortTermFTSQuery(query); err != nil {
+			return nil, err
+		}
+	}
 	var originalFTS string // empty when the LIKE fallback answers (no expansion)
 	if hasShortFTSTerm(searchText) {
 		if err := validateShortTermFTSQuery(searchText); err != nil {
@@ -6606,7 +6614,13 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 	var sqlQ string
 	var args []any
 	searchText := searchTextFor(query, opts.MatchMode) // M4.1 (A), as in SearchContext
-	var originalFTS string                 // empty when the LIKE fallback answers (no expansion)
+	// The term cap applies to the query as written, as in SearchContext.
+	if hasShortFTSTerm(query) {
+		if err := validateShortTermFTSQuery(query); err != nil {
+			return nil, err
+		}
+	}
+	var originalFTS string // empty when the LIKE fallback answers (no expansion)
 	if hasShortFTSTerm(searchText) {
 		if err := validateShortTermFTSQuery(searchText); err != nil {
 			return nil, err
