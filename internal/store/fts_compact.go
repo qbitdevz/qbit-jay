@@ -144,9 +144,6 @@ func (s *Store) stopFTSCompaction() {
 	c.wg.Wait()
 }
 
-// noteObservationWrite counts one save.
-func (s *Store) noteObservationWrite() { s.noteObservationWrites(1) }
-
 // noteObservationWrites counts n observations written to the database: saves,
 // imports and observations that arrive through sync pulls all grow the FTS5
 // index the same way. It is called after the write committed and costs one

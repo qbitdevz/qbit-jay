@@ -383,7 +383,7 @@ func TestCloseDuringCompactionCancelsAndWaits(t *testing.T) {
 		t.Fatalf("the run did not end as canceled; log: %q", logged)
 	}
 	// No run starts after Close, whatever the triggers do.
-	s.noteObservationWrite()
+	s.noteObservationWrites(1)
 	s.fts.kick()
 	time.Sleep(20 * time.Millisecond)
 	if s.fts.running.Load() || runs.Load() != 1 {
