@@ -120,8 +120,8 @@ func (s *Store) expansionTiers(query, originalFTS string, opts SearchOptions) []
 	// The expanded tier exists to find what the vocabulary translates. A plan
 	// that only stems the words would run a second query, as costly as the
 	// first, for little: its rows still come in through the approximate fill.
-	switch {
-	case opts.MatchMode == "any":
+	switch opts.MatchMode {
+	case "any":
 		if plan.Translated() {
 			add(plan.Any(), MatchExpanded)
 		}
