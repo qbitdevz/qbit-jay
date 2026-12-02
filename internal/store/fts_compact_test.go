@@ -256,7 +256,12 @@ func TestSavesAndSearchesProceedDuringCompaction(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	if compaction.Steps < 3 || compaction.SegmentsAfter >= compaction.SegmentsBefore {
+	// The run merged (steps) but its own segment counts say nothing under load:
+	// the concurrent writer flushes a new segment on every commit, so the count
+	// at the end of the run can equal the count at its start (a merged level
+	// is replaced by a fresh one). That segments shrink without concurrent
+	// writes is asserted by TestCompactFTSMergesSegmentsAndKeepsResults.
+	if compaction.Steps < 3 {
 		t.Fatalf("compaction %+v", compaction)
 	}
 	if saved.Load() == 0 || searched.Load() == 0 {

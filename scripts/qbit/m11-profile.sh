@@ -78,7 +78,7 @@ iso() {
 fork_commit="${QBIT_JAY_EVAL_COMMIT:-$(git_ -C "${fork_src}" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 
 # Files of the eval package that need fork-only code.
-fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go)
+fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go m11fc_test.go)
 
 adapt_upstream_eval() { # <tree-root>
 	local root="$1"

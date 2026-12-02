@@ -1165,6 +1165,100 @@ a variant, `QBIT_JAY_M11_ROUND_OFFSET` to interleave variants), then
 `TestM11Open` through the eval test binary with `QBIT_JAY_M11_DB` set. Start
 long phases with `nohup` and poll them from short calls.
 
+## M11: FindCandidates cost (T5)
+
+2026-12-02, WSL2 Ubuntu (ext4, 16 threads, `go1.26.11`, `GOTOOLCHAIN=local`), the
+10,000-memory flat database of the profile above (built by the pre-M11 fork),
+product code at `0054a72`. Every run used a temporary HOME, `QBIT_JAY_DATA_DIR`,
+`PI_CODING_AGENT_DIR` and `QBIT_JAY_NO_IMPORT=1`.
+
+**Outcome: the candidates are pinned; no optimization was applied.** Every
+change that keeps the results byte-identical is worth at most 1 to 4 % of the
+call, which is below the 5-14 % spread between rounds, so none was made.
+
+### Pinned contract
+
+`TestFindCandidatesGolden` (`internal/store/find_candidates_golden_test.go`,
+recorded text in `internal/store/testdata/find_candidates_golden.txt`, 1,429 lines)
+builds three deterministic corpora (40, 300 and 1,500 adds; 34, 245
+and 1,095 rows live after the deletions) over four projects, two scopes, topic keys, near-duplicates
+(case, accents, reordered words, an extra word), English and Spanish titles,
+bodies that name unrelated subjects (incidental FTS matches), about 8 % soft-deleted
+rows, and judged and pending relations. For about 40 sources per corpus it records
+eleven option sets (broad, limit 50, save relevance with limit 3 and 10, BM25 floor
+and max rank, query override in both languages, project and scope overrides, an
+unknown project): candidate id, score to 12 digits, type, topic key and title in
+order, and the rows read. It then runs 24 saves per corpus the way the MCP handler
+does (insert mode, relevance on) twice each, and records every relation row
+(source id, target id, status, relation). 601 of the 1,429 lines are "no
+candidate"; none is an error. It passes on the unchanged code on Windows (44 s) and
+Linux (9 s) from the same golden text. Regenerate it only on purpose:
+`QBIT_JAY_UPDATE_GOLDEN=1 go test ./internal/store -run TestFindCandidatesGolden`.
+
+### Where the time goes
+
+`BenchmarkFindCandidates` (`find_candidates_bench_test.go`, store level, the golden
+generator at 1,000 and 10,000 rows; `-benchtime=1000x`): save mode 2.28 ms and
+11.30 ms, broad mode 2.28 ms and 11.85 ms per call, 479 and 2,298 allocations
+against 248 and 247 for broad. `BenchmarkSaveCandidateRelevant`: 340-660 ns and one
+44 B allocation per row.
+
+`TestM11FindCandidatesStages` (`internal/qbit/eval/m11fc_test.go`, 280 saves of the
+E3 generator on the 10,000 database, store level, fork only), three rounds, medians
+of the per-round p50 / p95 in ms:
+
+| Variant | Not compacted p50 / p95 | Compacted p50 / p95 |
+| --- | --- | --- |
+| MCP save path: lookup + inserts (insert mode, relevance on) | 48.2 / 73.2 | 37.0 / 55.7 |
+| of it, lookup | 47.5 / 72.7 | 36.4 / 55.0 |
+| of it, 3 pending-relation inserts (autocommit) | 0.6 / 1.1 | 0.6 / 0.9 |
+| lookup only, `SkipInsert`, relevance function | 46.1 / 68.2 | 33.1 / 48.2 |
+| lookup only, `SkipInsert`, **no function at all** (results differ) | 46.8 / 67.3 | 34.7 / 47.6 |
+
+- Removing the per-row SQL function entirely does not make the lookup faster
+  (46.8 against 46.1 ms p50 not compacted, 34.7 against 33.1 compacted: no faster, within the
+  round spread). Any change to the function is bounded by that.
+- The CPU profile of the `mem_save` phase (fork, 10,000, MCP handler): `FindCandidates`
+  is 83 % of its samples (12.3 s). Inside those 12.3 s: FTS5 `bm25` 4.7 s (38 %, the
+  corpus-wide statistics, computed once per statement), FTS5 match iteration 4.6 s
+  (38 %; it overlaps with the phrase queries `bm25` runs), row fetch by rowid 1.6 s
+  (13 %), the generation-fence `stat` 0.5 s (4 %), the relevance function with its
+  argument conversion (`funcTrampoline`) 0.35 s (2.8 %), `saveCandidateRelevant`
+  itself 0.13 s (1.1 %). The L2 finding that the function is 82 % of the allocated
+  bytes holds, but GC is about 1 % of the CPU, so those bytes are not time.
+- The inserts are 0.6 ms of 37-47 ms (1.3-1.6 %); one transaction for the three
+  would also change the documented partial-persistence behavior.
+
+### Why nothing was optimized
+
+The cost is FTS5 itself: matching an OR query of all the title words (stop words
+included) over every project's rows, and `bm25` computing corpus-wide statistics
+once per statement. Both are the definition of the score, which is part of the
+contract (`Candidate.Score` and the order). What would make it cheaper changes the
+results: dropping stop words from the query, restricting the match to the
+project (an FTS column adds a phrase to the score), cutting candidates early, or
+capping the matches. Those need a decision on the contract, not a cost-only fix.
+Cost-only options left, with their bound: the function (at most about 3 % of the
+call, 82 % of its allocations), the generation-fence `stat` (about 4 % of the call,
+shared by every operation, L2 opportunity 7), page-cache sizing (not tried).
+
+### Not re-measured
+
+`mem_save` p95 against Engram at 10,000 and 100,000 was not repeated: no product
+code changed, so the numbers of "M11: speed after the indexes and the FTS
+compaction" stand (-20.2 % at 10,000, pooled -15.8 % over eight rounds, target 15 %).
+
+### Reproduce
+
+```sh
+go test ./internal/store -run TestFindCandidatesGolden -count=1
+go test ./internal/store -run '^$' -bench 'BenchmarkFindCandidates$|BenchmarkSaveCandidateRelevant$' -benchmem
+# from WSL, on the Linux filesystem, with the databases of the profile built:
+scripts/qbit/m11-profile.sh setup <upstream-repo> 11521f4 <fork-checkout> <work-dir>
+cd <work-dir>/fork/internal/qbit/eval && QBIT_JAY_M11_DB=<work-dir>/db/fork QBIT_JAY_EVAL_SIZES=10000 \
+  [QBIT_JAY_M11_COMPACT=1] ../../../../bin/fork.eval.test -test.run TestM11FindCandidatesStages -test.v
+```
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
