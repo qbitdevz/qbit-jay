@@ -890,6 +890,10 @@ type Config struct {
 	MaxContextResults     int
 	MaxSearchResults      int
 	DedupeWindow          time.Duration
+	// FTSCompact selects the automatic background compaction of the FTS5
+	// index (see fts_compact.go). The zero value is off; qbit-jay's commands
+	// select auto unless QBIT_JAY_FTS_COMPACT=off.
+	FTSCompact FTSCompactMode
 }
 
 func DefaultConfig() (Config, error) {
@@ -947,6 +951,9 @@ type Store struct {
 	generation              *databaseGeneration
 	hooks                   storeHooks
 	readinessDB             *sql.DB
+
+	fts          *ftsCompactor // nil unless cfg.FTSCompact is auto
+	manualFTSRun atomic.Bool   // single flight of CompactFTS when there is no automatic compactor
 
 	repairMu        sync.Mutex
 	repairDone      bool
@@ -1226,10 +1233,12 @@ func newStoreWithStartupContext(ctx context.Context, cfg Config, ownedStartup bo
 	}
 	succeeded = true
 	trace.Mark("store-ready")
+	s.startFTSCompaction()
 	return s, nil
 }
 
 func (s *Store) Close() error {
+	s.stopFTSCompaction()
 	s.compatibilityClosed.Store(true)
 	if s.readinessDB != nil {
 		return errors.Join(s.readinessDB.Close(), s.db.Close())
@@ -4892,6 +4901,9 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	})
 	if err != nil {
 		return AddObservationResult{}, err
+	}
+	if !replayed {
+		s.noteObservationWrite()
 	}
 	return AddObservationResult{ID: observationID, Replayed: replayed}, nil
 }
