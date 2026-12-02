@@ -7,8 +7,8 @@ package store
 // index, so a database that lacks them gets them on the next open and a
 // database that has them is untouched.
 //
-// Every index is partial (`deleted_at IS NULL`, as every hot statement is) and
-// its expressions must match the statements' text exactly (LOWER(project),
+// The observation indexes are partial (`deleted_at IS NULL`, as every hot
+// statement is) and their expressions must match the statements' text exactly (LOWER(project),
 // datetime(created_at)); change a statement and the index together, and the
 // plan test in context_indexes_test.go will say if they drifted.
 var contextIndexes = []struct{ name, ddl string }{
@@ -38,6 +38,15 @@ var contextIndexes = []struct{ name, ddl string }{
 		ddl: `CREATE INDEX IF NOT EXISTS idx_obs_ctx_cand
 			ON observations(LOWER(project), pinned, id, title, topic_key)
 			WHERE deleted_at IS NULL`,
+	},
+	{
+		// mem_context "Recent User Prompts": `WHERE project = ? ORDER BY
+		// created_at DESC LIMIT n`. Rows with the same created_at come out in
+		// rowid order, as they do from the sort the statement used before (the
+		// tie test in context_indexes_test.go pins it).
+		name: "idx_prompts_ctx_recent",
+		ddl: `CREATE INDEX IF NOT EXISTS idx_prompts_ctx_recent
+			ON user_prompts(project, created_at DESC)`,
 	},
 }
 

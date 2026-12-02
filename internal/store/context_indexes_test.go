@@ -126,7 +126,7 @@ func TestContextIndexesCreatedOnFreshDatabase(t *testing.T) {
 		if got[idx.name] == "" {
 			t.Errorf("fresh database lacks %s", idx.name)
 		}
-		if !strings.Contains(got[idx.name], "WHERE deleted_at IS NULL") {
+		if strings.HasPrefix(idx.name, "idx_obs_") && !strings.Contains(got[idx.name], "WHERE deleted_at IS NULL") {
 			t.Errorf("%s is not partial: %s", idx.name, got[idx.name])
 		}
 	}
@@ -134,6 +134,13 @@ func TestContextIndexesCreatedOnFreshDatabase(t *testing.T) {
 
 func TestContextIndexMigrationIsIdempotentAndUpgradesOlderDatabases(t *testing.T) {
 	s := rankFixture(t)
+	// Prompts that share a created_at: the order the context shows them in must
+	// not depend on the index.
+	for i := 0; i < 8; i++ {
+		if _, err := s.db.Exec(`INSERT INTO user_prompts(session_id,content,project,created_at) VALUES('rk-main',?,'alpha','2026-02-01 09:30:00')`, fmt.Sprintf("tied prompt %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	withIndexes := indexNames(t, s)
 	before := contextOutputs(t, s)
 	userVersion, err := s.readUserVersion()
@@ -234,6 +241,7 @@ func TestContextPathStatementsUseTheIndexes(t *testing.T) {
 		{"relevance recent window", "o.pinned = 0", "idx_obs_ctx_recent", relevanceSeen, false},
 		{"candidate window", "WITH w AS MATERIALIZED", "idx_obs_ctx_cand", relevanceSeen, false},
 		{"stats projects", "GROUP BY project", "idx_obs_ctx_stats", recencySeen, false},
+		{"recent prompts", "FROM user_prompts", "idx_prompts_ctx_recent", recencySeen, true},
 	}
 	for _, c := range checks {
 		found := false
