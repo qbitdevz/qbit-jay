@@ -34,6 +34,7 @@ import (
 
 	projectpkg "github.com/qbitdevz/qbit-jay/internal/project"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/paths"
+	"github.com/qbitdevz/qbit-jay/internal/qbit/queryexpand"
 	"github.com/qbitdevz/qbit-jay/internal/timeutil"
 	sqlite "modernc.org/sqlite"
 )
@@ -6426,18 +6427,21 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 
 	var sqlQ string
 	var args []any
-	if hasShortFTSTerm(query) {
-		if err := validateShortTermFTSQuery(query); err != nil {
+	// M4.1: function words and the punctuation around words are not part of
+	// the question; the topic-key lookup above keeps the query as written.
+	searchText := queryexpand.Clean(query)
+	if hasShortFTSTerm(searchText) {
+		if err := validateShortTermFTSQuery(searchText); err != nil {
 			return nil, err
 		}
-		sqlQ, args = buildSearchLIKEQuery(query, opts, limit)
+		sqlQ, args = buildSearchLIKEQuery(searchText, opts, limit)
 	} else {
 		// Build FTS5 query: "all" (default) uses AND semantics; "any" uses OR for broader recall.
 		var ftsQuery string
 		if opts.MatchMode == "any" {
-			ftsQuery = sanitizeFTSCandidates(query)
+			ftsQuery = sanitizeFTSCandidates(searchText)
 		} else {
-			ftsQuery = sanitizeFTS(query)
+			ftsQuery = sanitizeFTS(searchText)
 		}
 		sqlQ, args = buildSearchFTSQuery(ftsQuery, opts, limit)
 	}
@@ -6575,15 +6579,16 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 
 	var sqlQ string
 	var args []any
-	if hasShortFTSTerm(query) {
-		if err := validateShortTermFTSQuery(query); err != nil {
+	searchText := queryexpand.Clean(query) // M4.1 (A), as in SearchContext
+	if hasShortFTSTerm(searchText) {
+		if err := validateShortTermFTSQuery(searchText); err != nil {
 			return nil, err
 		}
-		sqlQ, args = buildSearchPreviewLIKEQuery(query, opts, limit)
+		sqlQ, args = buildSearchPreviewLIKEQuery(searchText, opts, limit)
 	} else {
-		ftsQuery := sanitizeFTS(query)
+		ftsQuery := sanitizeFTS(searchText)
 		if opts.MatchMode == "any" {
-			ftsQuery = sanitizeFTSCandidates(query)
+			ftsQuery = sanitizeFTSCandidates(searchText)
 		}
 		sqlQ, args = buildSearchPreviewFTSQuery(ftsQuery, opts, limit)
 	}
