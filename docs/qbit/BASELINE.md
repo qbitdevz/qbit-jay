@@ -1860,6 +1860,117 @@ QBIT_JAY_M41_PRECISION=1 go test -tags eval -run TestM41Precision -v ./internal/
 go test -tags eval -run TestM41Heldout2Coverage -v ./internal/qbit/eval/
 ```
 
+### M4.1 `any` mode: function-word fix (A) corrected (L8, L9)
+
+The second held-out set showed two queries that lost their top-5 result in
+`match_mode any` because of (A). User decision L8: fix (A) so `any` does not
+change the ranking of what it already found, and re-verify the 1,900
+query/mode pairs; and accept, document, the E2-workload latency.
+
+**Cause (reproduced first as two RED tests against the search before (A)):**
+
+- `decisión sobre CORS en el pipeline de analítica`: the short word `en` sent
+  the OR query to the recency-ordered `LIKE` scan, where the newest memory is
+  rank 1. Without the function words it is an FTS5 query ranked by bm25, which
+  does not reproduce that order (rank 1 became rank 9).
+- `preferimos Nginx para restablecer contraseñas`: no short word, but `para` was
+  one of the OR terms and ranked the memories that contain it; without it the
+  target went from rank 4 to outside the top 10 (in the test, rank 1 to 9).
+
+**Fix (`13159b4`, `searchTextFor` in `internal/store/search_expand.go`):** in
+`match_mode any` the query is built exactly as before M4.1; in `all` (the
+default) the function words and the punctuation around words are still
+dropped. Why this and not the narrower options: keeping the cleaning when it
+"does not change the execution path" fixes the first query but not the second
+(both are FTS5 before and after). An OR query returns the limit almost always,
+so removing a word from it can only re-rank results it already had, never add
+one: no variant of the cleaning can promise "no loss" except not applying it.
+In `all` mode removing a required word only widens the set, and every pair
+measured kept its top 5 (0 of 950 pairs).
+
+**Cost of the fix, stated plainly:** (A) had also lifted `any` mode (E2 any
+37.1 % to 70.9 %). That gain is gone; `any` is again what upstream returns.
+(B) does not change it either (the original `any` query already returns
+two or more results).
+
+#### No-loss check, 1,900 query/mode pairs
+
+E2 (450 queries) and both held-out sets (250 each), both modes, per-query ranks
+of the tree before (A) (`2080842`) against the shipped tree:
+
+| Set | `all`: lost / gained | `any`: lost / gained |
+| --- | --- | --- |
+| E2 | 0 / 166 | 0 / 0 |
+| First held-out | 0 / 171 | 0 / 0 |
+| Second held-out | 0 / 166 | 0 / 0 |
+
+**0 of 1,900 lost** (the two earlier losses are gone). `any` is identical to
+upstream.
+
+#### Recall@5 / MRR per group, 10,000 memories (shipped code)
+
+`all` mode (unchanged by the fix; zero-result rate in brackets):
+
+| Group | E2 | First held-out | Second held-out |
+| --- | --- | --- | --- |
+| es→en | 78.3 % / 0.591 (0.0 %) | 82.7 % / 0.642 (0.0 %) | 65.3 % / 0.479 (0.0 %) |
+| es→es | 98.8 % / 0.915 (0.0 %) | 88.0 % / 0.823 (2.0 %) | 66.0 % / 0.525 (0.0 %) |
+| en→en | 99.3 % / 0.908 (0.7 %) | 98.0 % / 0.940 (2.0 %) | 94.0 % / 0.847 (4.0 %) |
+| en→es | 45.7 % / 0.347 (0.0 %) | n/a | n/a |
+| Overall | 86.2 % / 0.761 (0.2 %) | 86.8 % / 0.738 (0.8 %) | 71.2 % / 0.562 (0.8 %) |
+| Marked: expanded / approximate | 4.0 % / 77.3 % | 10.1 % / 82.4 % | 4.8 % / 90.5 % |
+
+`any` mode (now identical to upstream; in brackets what (A) gave before this fix):
+
+| Group | E2 | First held-out | Second held-out |
+| --- | --- | --- | --- |
+| es→en | 0.0 % / 0.000 | 1.3 % / 0.015 | 1.3 % / 0.010 |
+| es→es | 49.4 % / 0.448 | 0.0 % / 0.000 | 2.0 % / 0.005 |
+| en→en | 60.1 % / 0.536 | 58.0 % / 0.552 | 28.0 % / 0.270 |
+| Overall | 37.1 % / 0.329 (was 70.9 % / 0.643) | 12.4 % / 0.119 (was 51.6 % / 0.463) | 6.8 % / 0.061 (was 44.8 % / 0.346) |
+
+#### S4: latency of `mem_search`, 10,000 memories, store level
+
+WSL2 Ubuntu, ext4, Go 1.26.11, compacted, 3 interleaved rounds after a warm-up,
+two sessions, Engram `11521f4` right after each. p95 in ms.
+
+| Workload | Session | Engram | (A) only (`off`) | (A) + (B) | (A) + (B) vs Engram |
+| --- | --- | --- | --- | --- | --- |
+| M11 (300 queries; the gate) | 1 | 36.82 | 12.96 | 14.89 | **-59.6 %** |
+| M11 | 2 | 34.88 | 12.70 | 14.55 | **-58.3 %** |
+| E2 (450 queries) | 1 | 43.90 | 13.83 | 57.01 | +29.9 % |
+| E2 | 2 | 45.05 | 13.38 | 58.59 | +30.0 % |
+
+The gate (M11 workload, at least 50 % below Engram) holds with 8 to 10 points
+of margin. **Accepted and documented (L8): on the E2 workload, a mostly
+Spanish mix of sentence queries where many searches trigger the expansion, the
+p95 is about 30 % above Engram's** (it was 32 to 35 % before the fix; the `any`
+queries no longer take the cleaned path). The mitigation is
+`QBIT_JAY_SEARCH_EXPAND=off` (E2 workload p95 13.4 to 13.8 ms). DOCS.md says so
+next to the variable.
+
+#### Checks
+
+- `GOTOOLCHAIN=local go build ./...`, `go vet ./...`: clean.
+- WSL (Linux-fs copy with a git repository): `internal/qbit/...`, `internal/mcp`,
+  `internal/server` pass; `internal/store` passes but
+  `TestStartupCancellationOwnedLockEOF`; `cmd/qbit-jay` passes but the six tests
+  listed under "M4.1 implemented". The same seven fail on the tree before (A)
+  in this environment.
+- Deadcode ratchet: no newly unreachable functions.
+- New tests: `TestSearchAnyModeKeepsTheTop5WhenAShortWordChangedThePath`,
+  `TestSearchAnyModeKeepsTheTop5WhenAFunctionWordWasATerm` (RED before the fix,
+  rank 1 to rank 9 each) and `TestSearchAllModeKeepsTheTop5OfTheQueryAsWritten`,
+  all against a reference implementation of the pre-(A) search. The `any` case
+  of `TestSearchDropsFunctionWords` was removed (it asserted the cleaning).
+
+#### Not verified
+
+- `all` mode has no proof of "no loss", only 0 of 950 measured pairs: removing a
+  required word widens the set but can re-rank old results.
+- The precision of the appended results is still the topic proxy of the previous
+  section; latency was measured at the store level only.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
