@@ -32,6 +32,8 @@
 #   QBIT_JAY_M11_TAG       label suffix and output prefix, for variants
 #   QBIT_JAY_M11_ROUND_OFFSET  added to the round number (interleave variants by calling a phase once per round)
 #   QBIT_JAY_M11_LOAD      "sessions": the E1-style database instead of the flat one (m11_test.go)
+#   QBIT_JAY_M11_COMPACT   1: merge the FTS5 segments of each copy first (fork only; the state a
+#                          long-running process reaches), then reopen it cold
 #   QBIT_JAY_M11_ANALYZE, QBIT_JAY_M11_DDL, QBIT_JAY_M11_SAMPLES, QBIT_JAY_M11_REL
 #                          passed through to the eval tests (see m11_test.go)
 set -uo pipefail
@@ -68,7 +70,7 @@ iso() {
 fork_commit="${QBIT_JAY_EVAL_COMMIT:-$(git_ -C "${fork_src}" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 
 # Files of the eval package that need fork-only code.
-fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go)
+fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go)
 
 adapt_upstream_eval() { # <tree-root>
 	local root="$1"

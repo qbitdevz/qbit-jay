@@ -23,6 +23,7 @@ import (
 //	QBIT_JAY_M11_ANALYZE  1: run ANALYZE on the copy before the run
 //	QBIT_JAY_M11_DDL      extra statements, separated by ";", run on the copy
 //	                      (scratch indexes; never a schema change of the product)
+//	QBIT_JAY_M11_COMPACT  1: compact the FTS5 index of the copy first (fork only)
 //	QBIT_JAY_M11_PROF     directory for CPU and allocation profiles per operation
 //	QBIT_JAY_M11_SAMPLES  searches,contexts,saves,warmup (default 500,240,200,30)
 //	QBIT_JAY_M11_LOAD     "sessions": build and measure the E1-style database (one
@@ -34,6 +35,21 @@ import (
 // The databases are built once per tree by TestM11Build (the E3 loader: load
 // through the store, patch the timestamps, drop the planner statistics) and
 // every measured run gets its own copy.
+
+// compactStats is what one compaction to completion did.
+type compactStats struct {
+	SegmentsBefore, SegmentsAfter, Steps int
+	ElapsedMs                            float64
+	Runs                                 int
+}
+
+// m11CompactHook compacts the database copy in dir to completion and records
+// its stats in m11LastCompaction. Set by m11compact_test.go, which only the
+// fork has (upstream has no compaction).
+var (
+	m11CompactHook    func(t *testing.T, dir string)
+	m11LastCompaction compactStats
+)
 
 func init() {
 	// Allocation profiles need a finer sampling rate than the default 512 KiB.
@@ -171,6 +187,16 @@ func m11Copy(t *testing.T, root string, size int) (l *Loaded, c *Corpus, openMs,
 			t.Fatal(err)
 		}
 		_ = db.Close()
+	}
+	if os.Getenv("QBIT_JAY_M11_COMPACT") != "" {
+		// What a long-running process reaches a while after it starts: the FTS5
+		// segments merged by the background compaction. Done on a first open,
+		// then the store is reopened so the measured one starts cold, as a
+		// fresh process does.
+		if m11CompactHook == nil {
+			t.Fatal("QBIT_JAY_M11_COMPACT needs the fork's compaction (m11compact_test.go)")
+		}
+		m11CompactHook(t, dst)
 	}
 	prepMs = float64(time.Since(start).Microseconds()) / 1000
 	start = time.Now()
@@ -311,7 +337,7 @@ func TestM11Migrate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, err := db.Query(`SELECT name, SUM(pgsize) FROM dbstat WHERE name LIKE 'idx_obs_ctx_%' GROUP BY name ORDER BY name`)
+		rows, err := db.Query(`SELECT name, SUM(pgsize) FROM dbstat WHERE name LIKE 'idx_obs_ctx_%' OR name LIKE 'idx_prompts_ctx_%' GROUP BY name ORDER BY name`)
 		var per []string
 		if err == nil {
 			for rows.Next() {

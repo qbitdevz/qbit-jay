@@ -28,6 +28,13 @@ func TestM11Measure(t *testing.T) {
 		l, c, openMs, prepMs := m11Copy(t, root, size)
 		res := M11Result{Label: label, Commit: os.Getenv("QBIT_JAY_EVAL_COMMIT"), Size: size, Round: round, OpenMs: openMs,
 			DBBytes: l.DBBytes(), Counters: map[string]float64{"prepare_ms": prepMs}}
+		if cs := m11LastCompaction; cs.Steps > 0 {
+			res.Counters["compact_ms"] = cs.ElapsedMs
+			res.Counters["segments_before"] = float64(cs.SegmentsBefore)
+			res.Counters["segments_after"] = float64(cs.SegmentsAfter)
+			res.Counters["compact_steps"] = float64(cs.Steps)
+		}
+		m11LastCompaction = compactStats{}
 		ops, err := RunM11(l, c, m11SizesFromEnv(t), profiler(t, os.Getenv("QBIT_JAY_M11_PROF"), fmt.Sprintf("%s-n%d", label, size)))
 		res.Ops = ops
 		printOps(t, label, size, ops)
