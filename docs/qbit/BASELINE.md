@@ -1586,6 +1586,169 @@ Options (not implemented):
    approved): es→es 40.0 % to 58.0 %, en→en 52.0 % to 54.0 % on this set, but
    es→en stays about 0 %.
 
+### M4.1 implemented: function words (A) and tiered expansion (B)
+
+User decision L5: tiered expansion with every appended result marked, together
+with the function-word fix, then measure speed and validate on a second
+held-out set (the parent runs it). Commits on `feat/m41-query-expansion`:
+`ac19ecf` (A), `cb0e527` and `b34ad72` (B). Vocabulary: exactly the table of
+`17d1f23` (`internal/qbit/queryexpand/vocab_es_en.txt`, hash pinned in
+`TestVocabIsTheMeasuredOne`; `TestM41ProductMatchesTheMeasuredExperiment`
+compares the product's expansion with the measured experiment on all 700 E2
+and held-out queries).
+
+What shipped:
+
+- **(A)** `queryexpand.Clean` drops Spanish and English function words and the
+  punctuation around words before the query is built, in `SearchContext` and
+  `SearchPreviewsContext`. A word under three letters that is not a function
+  word (`go`, `db`) still takes the substring fallback; a topic-key lookup keeps
+  the query as written; a query with nothing to clean is built exactly as before.
+- **(B)** `store.SearchExpandMode` (`QBIT_JAY_SEARCH_EXPAND=auto|off`,
+  `ENGRAM_SEARCH_EXPAND` fallback, default auto): when the query as written
+  returns no result or one, up to the limit: tier 2 `match: expanded` (only if
+  the vocabulary translated a word; all words stemmed and with their English
+  alternatives, required; with `match_mode any` the OR form), tier 3
+  `match: approximate` (any of those words; `all` mode only). Original results
+  first and untouched, appended ones never repeat them. Marker: `match` in the
+  HTTP search JSON (full and compact) and the structured MCP results, a
+  `| match: ...` suffix and a closing explanation in the MCP text, a suffix on
+  the CLI line. `off`: no appended result, no marker anywhere. Tool description
+  and input schema unchanged; the agent contract gained one guarantee line and
+  was regenerated.
+
+#### Before and after, 10,000 memories, `match_mode` all, recall@5 / MRR
+
+Fork before M4.1 = upstream (identical, T0.8/T1). Held-out set: `e2_heldout_queries.json`,
+150 es→en, 50 es→es, 50 en→en. "Zero" is the share of queries with no result.
+
+| Set / group | Before (upstream) | (A) function words | (A) + (B) |
+| --- | --- | --- | --- |
+| E2 es→en (69) | 0.0 % / 0.000 | 0.0 % / 0.000 | **78.3 % / 0.591** |
+| E2 es→es (162) | 73.5 % / 0.672 | 93.2 % / 0.869 | 98.8 % / 0.915 |
+| E2 en→en (138) | 69.6 % / 0.640 | 84.1 % / 0.785 | 99.3 % / 0.908 |
+| E2 en→es (81) | 8.6 % / 0.058 | 13.6 % / 0.083 | 45.7 % / 0.347 |
+| E2 overall (450) | 49.3 % / 0.449 | 61.8 % / 0.569 | 86.2 % / 0.761 |
+| E2 zero results | 44.0 % | 29.1 % | 0.2 % |
+| Held-out es→en (150) | 0.0 % / 0.000 | 2.0 % / 0.017 | **82.7 % / 0.642** |
+| Held-out es→es (50) | 40.0 % / 0.372 | 66.0 % / 0.620 | 88.0 % / 0.823 |
+| Held-out en→en (50) | 52.0 % / 0.520 | 54.0 % / 0.530 | 98.0 % / 0.940 |
+| Held-out overall (250) | 18.4 % / 0.178 | 25.2 % / 0.240 | 86.8 % / 0.738 |
+| Held-out zero results | 74.0 % | 68.0 % | 0.8 % |
+
+Both the E2 es→en (78.3 %) and the held-out es→en (82.7 %) clear the 50 % of
+S2. Share of the returned results that carry a marker (all queries of the set,
+`all` mode): E2 4.0 % expanded and 77.3 % approximate, held-out 10.1 % and
+82.4 %. Once the expansion runs it fills to the limit, so most of what it
+appends is the loose tier. `match_mode any`: E2 and held-out unchanged by (B)
+(the original `any` query already returns two or more results), (A) alone
+takes E2 from 37.1 % / 0.329 to 70.9 % / 0.643 and the held-out set from
+12.4 % / 0.119 to 51.6 % / 0.463.
+
+**No query lost its top-5 result**, per query, both modes: before to (A), 0 of
+450 E2 and 0 of 250 held-out queries, in `all` and in `any` mode; (A) to (A)+(B),
+0 of the same 1,400 query/mode pairs; before to (A)+(B), 0 (gained: E2 166
+`all` and 152 `any`, held-out 171 and 98). Dumps compared with
+`TestM41DumpRanks` on the tree before (A) (`2080842`) and after.
+
+#### Why the expansion runs only for 0 or 1 results
+
+First implementation (fill up to the limit whenever the original returned
+fewer results than the limit): **the S4 gate failed**. WSL, 10,000 memories,
+compacted, store level, M11 workload (300 queries), p95 in ms, Engram `11521f4`
+measured in the same session:
+
+| Tree | p95 | vs Engram |
+| --- | --- | --- |
+| Before M4.1 (`2080842`) | 13.61 / 13.43 | -64 % |
+| (A) only (`QBIT_JAY_SEARCH_EXPAND=off`) | 12.28 / 12.44 | -67 % |
+| (A) + (B), every search under the limit, first version | 25.44 / 24.74 | -33 % (fail) |
+| same, tier queries select ids only, no stem-only expanded tier, one bm25 | 18.41 / 18.20 | -46 % / -45 % (fail) |
+
+Profile (pprof, 2 rounds): 38.5 s of the 56 s spent in `SearchPreviewsContext`
+were the tier queries; inside them FTS5 iteration of the union of the loose
+terms (`_fts5ExprNodeNext`, 27 s) and `bm25` (22 s). A tier costs about as much
+as the query itself (compacted index, queries returning fewer than five
+results: original p50/p95 5.98 / 11.33 ms, AND tier 5.62 / 13.51, OR tier
+7.29 / 16.49); 21 % of the M11 queries return one to four results, so the
+slowest 5 % are all tiered. Tried and rejected: filtering by the FTS `project`
+column (slower, 17.5 / 18.7 ms), `ORDER BY bm25` only (-7 % on the OR tier),
+`ORDER BY rank` (-14 %), neither enough. The remaining lever is how often the
+tiers run, so the trigger was made a floor:
+
+| Expand when the original returned fewer than | M11 p95 (Engram 35.30) | vs Engram | E2 es→en / held-out es→en recall@5 | E2 / held-out overall |
+| --- | --- | --- | --- | --- |
+| 1 (none) | 12.09 | -65.8 % | 52.2 % / 76.7 % | 82.0 % / 82.8 % |
+| **2 (none or one), shipped** | 13.79 | -60.9 % | 78.3 % / 82.7 % | 86.2 % / 86.8 % |
+| 3 | 18.26 | -48.3 % (fail) | 85.5 % / 83.3 % | 87.3 % / 87.2 % |
+| 5 | 19.74 | -44.1 % (fail) | 92.8 % / 84.0 % | 88.4 % / 87.6 % |
+
+#### S4, final, shipped code
+
+WSL2 Ubuntu, ext4, Go 1.26.11, 10,000 memories, FTS compacted (26 to 3 segments),
+3 interleaved rounds after a warm-up, two sessions, upstream measured right
+after each (its own store call, no compaction). p95 in ms.
+
+| Workload | Session | Engram | (A) only | (A) + (B) | (A) + (B) vs Engram |
+| --- | --- | --- | --- | --- | --- |
+| M11 (300 queries; gate) | 1 | 33.81 | 11.86 | 13.53 | **-60.0 %** |
+| M11 | 2 | 37.62 | 13.31 | 15.51 | **-58.8 %** |
+| E2 (450 queries) | 1 | 41.62 | 13.15 | 54.90 | +31.9 % |
+| E2 | 2 | 44.41 | 13.50 | 59.77 | +34.6 % |
+
+The gate (M11 workload, at least 50 % below Engram) holds with 9 to 10 points
+of margin. The E2 workload is not a gate, but it is the realistic Spanish mix:
+many of its queries trigger the expansion (up to three queries each),
+so its p95 is above Engram's, whose search returns nothing quickly for them.
+That is the price of the 0.2 % zero-result rate; `QBIT_JAY_SEARCH_EXPAND=off`
+removes it (E2 p95 13.2 ms).
+
+#### Checks
+
+- `GOTOOLCHAIN=local go build ./...` and `go vet ./...`: clean (Windows and WSL).
+- WSL (Ubuntu, Linux-fs copy with a git repository): `internal/qbit/...`,
+  `internal/mcp`, `internal/server`: all pass. `internal/store`: all pass but
+  `TestStartupCancellationOwnedLockEOF`; `cmd/qbit-jay`: all pass but
+  `TestDoctorClosedSpaceSeverity`, `TestDoctorHostSessionLifecycle`,
+  `TestDoctorHostSessionLeavesUninitializedDirectoryUntouched`,
+  `TestHostBindingDataDirHonorsEnvOverride`,
+  `TestClaudeSessionContextConfirmedBinding` and
+  `TestClaudeSessionContextEscapesIdentityAndSkipsPi`. The same seven fail on
+  the tree before (A) in the same environment, so they are not caused by M4.1.
+- Deadcode ratchet (`scripts/deadcode-ratchet.sh`, WSL): no newly unreachable
+  functions.
+- Existing tests changed: the topic-key preview test queried `without topic`
+  (a function word); it now queries `nil topic`. `TestPiInputDependencyCopy`
+  copies the vocabulary file with the Go sources.
+
+#### Not verified
+
+- The second held-out set (`e2_heldout2_queries.json`) is not run here; the
+  vocabulary was not edited after the first one.
+- Store level only: not through the MCP handler, not at 100,000 memories, not
+  on a real database. One machine, two sessions.
+- Recall is measured for the target memory only; the precision of the
+  approximate results (what else is returned) is not measured. They are 77 to
+  82 % of the appended results.
+- Match mode `any` does not benefit: a Spanish query in `any` mode matches
+  something in nearly every memory, so the expansion rarely runs (es→en 1.4 %
+  E2, 24.0 % held-out).
+- The E2 workload p95 is 32 to 35 % above Engram's, as noted.
+- Pi plugin and HTTP clients were not run against the new field; it is additive
+  and absent when no result is marked.
+
+#### Reproduce
+
+```sh
+# before/after per group and marker share (QBIT_JAY_SEARCH_EXPAND=off|auto):
+QBIT_JAY_M41_PRODUCT=1 go test -tags eval -run 'TestM41Product$' -v ./internal/qbit/eval/
+# per-query ranks of two trees, then compare the files (no query may lose its top 5):
+QBIT_JAY_M41_RANKS=<file> go test -tags eval -run TestM41DumpRanks ./internal/qbit/eval/
+# latency, from WSL on the Linux filesystem; floor with QBIT_JAY_EVAL_EXPAND_BELOW:
+QBIT_JAY_M41_LAT=1 QBIT_JAY_M41_LAT_ONLY=product go test -tags eval -run TestM41Latency -v ./internal/qbit/eval/
+QBIT_JAY_M41_TIERCOST=1 go test -tags eval -run TestM41TierCost -v ./internal/qbit/eval/
+```
+
 ## Not measured or not passing
 
 | Item | State | What it needs |

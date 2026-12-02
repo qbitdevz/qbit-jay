@@ -38,7 +38,7 @@ M4 context (verbatim, for option 1 and the constraints):
 ## Tasks
 
 - [x] T1 (S1-S5) Design and measure options on E2 before choosing: (a) protocol-only expansion (agent adds English terms; simulated in E2 by an expansion step), (b) local server expansion (bilingual dev-vocabulary table, stemming/accent folding), (c) both. Route: worker. Commit: `test(eval): measure M4.1 query-expansion options on E2` (this commit; measurement only, results in L2 and `docs/qbit/BASELINE.md`, section "M4.1: query expansion, options measured")
-- [ ] T2 Implement the chosen option with tests (E2 fixture unchanged), docs, agent/tool contract update if the description changes. Route: worker. Commit: —
+- [x] T2 Implement the chosen option with tests (E2 fixture unchanged), docs, agent/tool contract update if the description changes. Route: worker. Commit: `ac19ecf` (A, function words), `cb0e527` and `b34ad72` (B, tiered expansion; the second one meets the S4 gate), docs and Log in the commit after them
 - [ ] T3 Evidence (E2 before/after vs Engram, E3), review, PR. Route: inline. Commit: —
 
 ## Log
@@ -71,4 +71,17 @@ M4 context (verbatim, for option 1 and the constraints):
   | (b) tiered (OR fill, needs a decision) | 84.7 % / 0.658 | 80.0 % / 0.700 | 98.0 % / 0.950 |
 
   46.0 % < 50 % (E2 said 79.7 %: the table was not held out). No query lost its top-5 result. The table covers 51.1 % of the Spanish content words of the cross queries; the real gaps are everyday Spanish words and inflections (`lento`, `muertos`, `rechazo`, `credenciales`, `horario`, `rotar`, `roto`, `transacciones`, `valores`, `viejos`, `ciclo`, `salud`, `política`, ...; full list in `docs/qbit/BASELINE.md`, "M4.1 gate"). Options: (1) grow the table and validate on a new held-out set; (2) tiered policy, 84.7 % with the same table, but empty results become filled results; (3) protocol hint plus keywords, not measured here; (4) embeddings, Fase 2; (5) ship only the function-word fix (A), which the user approved separately (es→es 40.0 % to 58.0 %, en→en 52.0 % to 54.0 % on the held-out set). T2 (A) and (B) not started; waiting for the user's choice.
+- L5 (user, 2026-12-02): chose «"Tiered" marcando aproximados (recomendado)» — "Los originales primero, después la expansión con todas las palabras y como relleno la de cualquier palabra, cada resultado de relleno marcado como coincidencia aproximada. Junto con (A). Se mide la velocidad y se valida con otro set de consultas nuevas".
+- L6 (T2 result, 2026-12-02, measured; tables in `docs/qbit/BASELINE.md`, "M4.1 implemented"). (A) `ac19ecf`: function words and the punctuation around words are dropped before the query is built; (B) `cb0e527` + `b34ad72`: when the query as written returns 0 or 1 results, `expanded` (only if the vocabulary translated a word) then `approximate` results are appended up to the limit, marked in the HTTP JSON (`match`), the structured MCP results, the MCP text and the CLI line; `QBIT_JAY_SEARCH_EXPAND=auto|off` (ENGRAM_ fallback), description and input schema unchanged, contract regenerated. 10,000 memories, `all` mode, recall@5 / MRR before → after:
 
+  | Group | Before | After |
+  | --- | --- | --- |
+  | E2 es→en | 0.0 % / 0.000 | **78.3 % / 0.591** |
+  | E2 es→es | 73.5 % / 0.672 | 98.8 % / 0.915 |
+  | E2 en→en | 69.6 % / 0.640 | 99.3 % / 0.908 |
+  | Held-out es→en | 0.0 % / 0.000 | **82.7 % / 0.642** |
+  | Held-out es→es | 40.0 % / 0.372 | 88.0 % / 0.823 |
+  | Held-out en→en | 52.0 % / 0.520 | 98.0 % / 0.940 |
+  | Zero results, E2 / held-out | 44.0 % / 74.0 % | 0.2 % / 0.8 % |
+
+  No query lost its top-5 result (0 of 1,400 query/mode pairs). Marked share of returned results: E2 4.0 % expanded, 77.3 % approximate; held-out 10.1 % and 82.4 %. S4: the first version (expand whenever under the limit) failed the gate (M11 workload p95 -33 %, -46 % after cheaper queries, gate -50 %); profile: the tier queries are about a third of the search each. Shipped trigger 0 or 1 results: **-60.0 % / -58.8 %** against Engram in two sessions (13.5 / 15.5 ms against 33.8 / 37.6); on the E2 workload (not a gate) p95 is 32-35 % above Engram's (54.9-59.8 ms against 41.6-44.4), `off` removes it. Checks: build, vet, `internal/qbit`, `internal/mcp`, `internal/server` pass; `internal/store` and `cmd/qbit-jay` have 1 and 6 failures that also occur on the tree before (A) in the same WSL environment; deadcode ratchet: no new unreachable functions. Not verified: the second held-out set (the parent runs it), MCP-level latency, 100,000 memories, a real database, the precision of the approximate results (77-82 % of what is appended).
