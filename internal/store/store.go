@@ -965,8 +965,9 @@ type Store struct {
 	hooks                   storeHooks
 	readinessDB             *sql.DB
 
-	dbPath string        // the exact database file this store opened; the compactor opens the same one
-	fts    *ftsCompactor // always set by New; schedules runs only when cfg.FTSCompact is auto
+	dbPath  string         // the exact database file this store opened; the compactor opens the same one
+	tierLog tierFailureLog // failing expansion tiers, logged once per class and interval (search_expand_log.go)
+	fts     *ftsCompactor  // always set by New; schedules runs only when cfg.FTSCompact is auto
 
 	repairMu        sync.Mutex
 	repairDone      bool
@@ -6525,7 +6526,8 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 			results, err = runExpansionTiers(ctx, tiers, results, limit,
 				func(r SearchResult) int64 { return r.ID },
 				func(r *SearchResult, m string) { r.Match = m },
-				func(t expansionTier) ([]SearchResult, error) { return s.fetchObservationTier(ctx, t, opts, limit) })
+				func(t expansionTier) ([]SearchResult, error) { return s.fetchObservationTier(ctx, t, opts, limit) },
+				s.tierLog.record)
 			if err != nil {
 				return nil, err
 			}
@@ -6681,7 +6683,8 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 			results, err = runExpansionTiers(ctx, tiers, results, limit,
 				func(r SearchPreviewResult) int64 { return r.ID },
 				func(r *SearchPreviewResult, m string) { r.Match = m },
-				func(t expansionTier) ([]SearchPreviewResult, error) { return s.fetchPreviewTier(ctx, t, opts, limit) })
+				func(t expansionTier) ([]SearchPreviewResult, error) { return s.fetchPreviewTier(ctx, t, opts, limit) },
+				s.tierLog.record)
 			if err != nil {
 				return nil, err
 			}

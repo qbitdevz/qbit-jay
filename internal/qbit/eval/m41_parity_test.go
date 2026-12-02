@@ -33,9 +33,18 @@ func TestM41ProductMatchesTheMeasuredExperiment(t *testing.T) {
 			removed[w] = true
 		}
 	}
-	for _, w := range strings.Fields(queryexpandListForTest()) {
-		if queryexpand.IsFunctionWord(w) && !stopwords()[queryexpand.Fold(w)] {
+	// Subset: every word of the product's list (read from its source, which
+	// does not export it) is in the measured list.
+	productWords := productFunctionWords(t)
+	if len(productWords) < 100 {
+		t.Fatalf("read only %d function words from the product source", len(productWords))
+	}
+	for _, w := range productWords {
+		if !stopwords()[queryexpand.Fold(w)] {
 			t.Errorf("product function word %q is not in the measured list", w)
+		}
+		if !queryexpand.IsFunctionWord(w) {
+			t.Errorf("product source lists %q but IsFunctionWord rejects it", w)
 		}
 	}
 	if len(removed) == 0 {
@@ -65,8 +74,30 @@ func TestM41ProductMatchesTheMeasuredExperiment(t *testing.T) {
 		}
 	}
 	t.Logf("%d of %d queries compared; the rest hold a removed word", compared, len(queries))
+	// The comparison must cover most of the queries: if the list were cut so far
+	// that most queries are skipped, the parity check would be hollow.
+	if compared*10 < len(queries)*9 {
+		t.Fatalf("only %d of %d queries compared (need at least 90 %%): the reviewed list drifted too far from the measured one", compared, len(queries))
+	}
 }
 
-// queryexpandListForTest returns candidate words to probe: every word of the
-// experiment's list plus a few the product must keep.
-func queryexpandListForTest() string { return stopwordText }
+// productFunctionWords reads the words of functionWordText from the product's
+// source file (the list is unexported).
+func productFunctionWords(t *testing.T) []string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "queryexpand", "clean.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	i := strings.Index(text, "const functionWordText = `")
+	if i < 0 {
+		t.Fatal("functionWordText not found in clean.go")
+	}
+	text = text[i+len("const functionWordText = `"):]
+	j := strings.Index(text, "`")
+	if j < 0 {
+		t.Fatal("functionWordText is not terminated")
+	}
+	return strings.Fields(text[:j])
+}

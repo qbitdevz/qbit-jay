@@ -3,9 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
-	"sync"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/queryexpand"
 )
@@ -144,9 +142,10 @@ func (s *Store) expansionTiers(query, originalFTS string, opts SearchOptions) []
 // runExpansionTiers appends the results of each tier to results until limit,
 // skipping ids already present and marking each appended result with its tier.
 // fetch runs one tier's SQL. A tier that fails is skipped (the original results
-// are already a complete answer); a cancelled context is returned.
+// are already a complete answer) and reported to onFailure; a cancelled
+// context is returned.
 func runExpansionTiers[T any](ctx context.Context, tiers []expansionTier, results []T, limit int,
-	idOf func(T) int64, mark func(*T, string), fetch func(expansionTier) ([]T, error)) ([]T, error) {
+	idOf func(T) int64, mark func(*T, string), fetch func(expansionTier) ([]T, error), onFailure func(error)) ([]T, error) {
 	seen := make(map[int64]bool, len(results))
 	for _, r := range results {
 		seen[idOf(r)] = true
@@ -160,7 +159,7 @@ func runExpansionTiers[T any](ctx context.Context, tiers []expansionTier, result
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			logTierFailure(err)
+			onFailure(err)
 			continue
 		}
 		for _, r := range rows {
@@ -175,20 +174,6 @@ func runExpansionTiers[T any](ctx context.Context, tiers []expansionTier, result
 		}
 	}
 	return results, nil
-}
-
-// tierFailures remembers which kinds of tier failure were already logged.
-var tierFailures sync.Map
-
-// logTierFailure logs a failing expansion tier once per error kind (its
-// message), not once per query: the search goes on with the original results,
-// so the failure is invisible to the caller, but a broken tier (a malformed
-// expression, a locked database) must not stay silent forever, and a loop of
-// searches must not flood the log.
-func logTierFailure(err error) {
-	if _, seen := tierFailures.LoadOrStore(err.Error(), true); !seen {
-		log.Printf("[store] search expansion tier failed (logged once per error kind): %v", err)
-	}
 }
 
 // tierRanking runs one tier's FTS5 ranking selecting only the id. Selecting the

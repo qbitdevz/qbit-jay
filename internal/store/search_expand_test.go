@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -298,49 +299,147 @@ func TestSearchExpandFailingTierKeepsOriginalResults(t *testing.T) {
 
 // ─── follow-ups of the PR review ─────────────────────────────────────────────
 
-func TestSearchExpandLogsAFailingTierOncePerErrorKind(t *testing.T) {
+func TestTierFailureClass(t *testing.T) {
+	for msg, want := range map[string]string{
+		"database is locked":                          tierClassBusy,
+		"SQL logic error: database table is locked":   tierClassBusy,
+		"disk I/O error":                              tierClassIO,
+		"database or disk is full":                    tierClassIO,
+		`fts5: syntax error near "secretquery"`:       tierClassFTS,
+		"SQL logic error: malformed MATCH expression": tierClassFTS,
+		"unterminated string":                         tierClassFTS,
+		"something nobody has seen":                   tierClassOther,
+	} {
+		if got := classifyTierError(errors.New(msg)); got != want {
+			t.Errorf("classify(%q) = %s, want %s", msg, got, want)
+		}
+	}
+	if got := classifyTierError(context.DeadlineExceeded); got != tierClassTimeout {
+		t.Errorf("deadline = %s", got)
+	}
+	if got := classifyTierError(fmt.Errorf("wrapped: %w", context.DeadlineExceeded)); got != tierClassTimeout {
+		t.Errorf("wrapped deadline = %s", got)
+	}
+}
+
+func TestSanitizeTierError(t *testing.T) {
+	got := sanitizeTierError(errors.New(`fts5: syntax error near "secretquery" and 'other secret' and ` + "`third`"))
+	if strings.Contains(got, "secret") || strings.Contains(got, "third") {
+		t.Fatalf("query text survived: %q", got)
+	}
+	long := sanitizeTierError(errors.New(strings.Repeat("x", 1000)))
+	if len([]rune(long)) > 121 {
+		t.Fatalf("not truncated: %d runes", len([]rune(long)))
+	}
+	if strings.ContainsAny(sanitizeTierError(errors.New("a\nb\r\nc")), "\r\n") {
+		t.Fatal("newlines kept")
+	}
+}
+
+// failingTierStore is an auto store whose every expansion tier fails with the
+// error returned by next, with its own clock and log.
+func failingTierStore(t *testing.T, next func() error) (*Store, *bytes.Buffer, *time.Time) {
+	t.Helper()
 	s := newExpandStore(t, SearchExpandAuto)
 	addExpandMemories(t, s, expandCorpus[0])
 	var buf bytes.Buffer
 	prev := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s.tierLog.now = func() time.Time { return now }
+	n := 0
+	s.hooks.queryItContext = func(ctx context.Context, db *sql.DB, q string, args ...any) (rowScanner, error) {
+		n++
+		if n%3 != 1 { // the original query of each search is the first of its three
+			return nil, next()
+		}
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		return sqlRowScanner{rows: rows}, nil
+	}
+	return s, &buf, &now
+}
 
-	failWith := func(msg string) {
-		n := 0
-		s.hooks.queryItContext = func(ctx context.Context, db *sql.DB, q string, args ...any) (rowScanner, error) {
-			n++
-			if n > 1 { // the first query is the original; every tier after it fails
-				return nil, errors.New(msg)
-			}
-			rows, err := db.QueryContext(ctx, q, args...)
-			if err != nil {
-				return nil, err
-			}
-			return sqlRowScanner{rows: rows}, nil
-		}
+func searchOnce(t *testing.T, s *Store, q string) {
+	t.Helper()
+	// "reintentos zzzquux" has a translated word: two tiers, both fail.
+	if _, err := s.SearchPreviewsContext(context.Background(), q, SearchOptions{Project: "demo", Limit: 10}); err != nil {
+		t.Fatalf("a failing tier must not fail the search: %v", err)
 	}
-	search := func(q string) {
-		if _, err := s.SearchPreviewsContext(context.Background(), q, SearchOptions{Project: "demo", Limit: 10}); err != nil {
-			t.Fatalf("a failing tier must not fail the search: %v", err)
-		}
-	}
+}
+
+func TestSearchExpandLogsAFailingTierOncePerClassPerInterval(t *testing.T) {
+	msg := "database is locked"
+	s, buf, now := failingTierStore(t, func() error { return errors.New(msg) })
 	count := func() int { return strings.Count(buf.String(), "search expansion tier failed") }
 
-	failWith("disk I/O error")
-	search("reintentos zzzquux")
-	failWith("disk I/O error")
-	search("espera zzzquux") // same kind of error, another query: no new line
+	searchOnce(t, s, "reintentos zzzquux")
+	searchOnce(t, s, "espera zzzquux") // same class, another query, same interval
 	if got := count(); got != 1 {
-		t.Fatalf("logged %d times for one error kind, want 1:\n%s", got, buf.String())
+		t.Fatalf("logged %d times within the interval, want 1:\n%s", got, buf.String())
 	}
-	failWith("database is locked")
-	search("reintentos zzzquux")
-	if got := count(); got != 2 {
-		t.Fatalf("logged %d times for two error kinds, want 2:\n%s", got, buf.String())
+	if !strings.Contains(buf.String(), tierClassBusy) {
+		t.Fatalf("log lacks the class:\n%s", buf.String())
 	}
-	if !strings.Contains(buf.String(), "disk I/O error") || !strings.Contains(buf.String(), "database is locked") {
-		t.Fatalf("log lacks the errors:\n%s", buf.String())
+
+	// Another class logs at once.
+	msg = "disk I/O error"
+	searchOnce(t, s, "reintentos zzzquux")
+	if got := count(); got != 2 || !strings.Contains(buf.String(), tierClassIO) {
+		t.Fatalf("logged %d times for two classes, want 2:\n%s", got, buf.String())
+	}
+
+	// After the interval the same class is logged again, with what was suppressed.
+	msg = "database is locked"
+	*now = now.Add(tierLogInterval + time.Second)
+	searchOnce(t, s, "reintentos zzzquux")
+	if got := count(); got != 3 {
+		t.Fatalf("logged %d times after the interval, want 3:\n%s", got, buf.String())
+	}
+	// 3 failures were suppressed before (2 tiers x 2 searches minus the logged one).
+	if !strings.Contains(buf.String(), "suppressed") {
+		t.Fatalf("no count of suppressed failures:\n%s", buf.String())
+	}
+	// Just under the interval again: silent.
+	searchOnce(t, s, "reintentos zzzquux")
+	*now = now.Add(tierLogInterval - time.Minute)
+	searchOnce(t, s, "reintentos zzzquux")
+	if got := count(); got != 3 {
+		t.Fatalf("logged %d times inside the interval, want 3:\n%s", got, buf.String())
+	}
+}
+
+func TestSearchExpandLogNeverHoldsQueryTextNorGrows(t *testing.T) {
+	i := 0
+	s, buf, _ := failingTierStore(t, func() error {
+		i++
+		return fmt.Errorf(`fts5: syntax error near "topsecret%d"`, i) // a different message every time
+	})
+	for j := 0; j < 20; j++ {
+		searchOnce(t, s, fmt.Sprintf("reintentos zzzquux%d", j))
+	}
+	if strings.Contains(buf.String(), "topsecret") {
+		t.Fatalf("query-derived text was logged:\n%s", buf.String())
+	}
+	if got := strings.Count(buf.String(), "search expansion tier failed"); got != 1 {
+		t.Fatalf("logged %d times for one class, want 1:\n%s", got, buf.String())
+	}
+	if n := s.tierLog.classes(); n > 5 {
+		t.Fatalf("%d classes tracked, want at most 5", n)
+	}
+}
+
+// Independent of order and of -count: the state belongs to the store.
+func TestSearchExpandLogStateIsPerStore(t *testing.T) {
+	for i := 0; i < 2; i++ {
+		s, buf, _ := failingTierStore(t, func() error { return errors.New("database is locked") })
+		searchOnce(t, s, "reintentos zzzquux")
+		if got := strings.Count(buf.String(), "search expansion tier failed"); got != 1 {
+			t.Fatalf("store %d logged %d times, want 1 (state leaked from another store?)", i, got)
+		}
 	}
 }
 
@@ -349,13 +448,13 @@ func TestRunExpansionTiersReturnsACancelledContext(t *testing.T) {
 	cancel()
 	fetch := func(expansionTier) ([]int64, error) { return nil, errors.New("tier failed") }
 	got, err := runExpansionTiers(ctx, []expansionTier{{fts: `"a"`, match: MatchExpanded}}, []int64{}, 10,
-		func(id int64) int64 { return id }, func(*int64, string) {}, fetch)
+		func(id int64) int64 { return id }, func(*int64, string) {}, fetch, func(error) {})
 	if !errors.Is(err, context.Canceled) || got != nil {
 		t.Fatalf("got %v, %v; want the cancellation, not a skipped tier", got, err)
 	}
 	// A live context skips the failing tier and keeps what it had.
 	got, err = runExpansionTiers(context.Background(), []expansionTier{{fts: `"a"`, match: MatchExpanded}}, []int64{7}, 10,
-		func(id int64) int64 { return id }, func(*int64, string) {}, fetch)
+		func(id int64) int64 { return id }, func(*int64, string) {}, fetch, func(error) {})
 	if err != nil || len(got) != 1 || got[0] != 7 {
 		t.Fatalf("got %v, %v", got, err)
 	}

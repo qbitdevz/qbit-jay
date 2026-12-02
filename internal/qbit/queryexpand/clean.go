@@ -82,21 +82,36 @@ const (
 // kept: they are part of technical words.
 func trimWord(w string) string {
 	w = strings.TrimLeft(w, leadingPunct)
+	// Count the brackets once; a trailing closer is dropped while the word has
+	// more closers than openers of its kind. Linear in the length of the word.
+	var open, closed [3]int
+	for _, r := range w {
+		if i := strings.IndexRune(brackets, r); i >= 0 {
+			if i < 3 {
+				open[i]++
+			} else {
+				closed[i-3]++
+			}
+		}
+	}
 	for w != "" {
 		last, size := utf8.DecodeLastRuneInString(w)
 		if !strings.ContainsRune(trailingPunct, last) {
 			break
 		}
-		// A closing bracket stays while the word has an opener for it.
-		if opener, ok := closers[last]; ok && strings.Count(w, string(opener)) >= strings.Count(w, string(last)) {
-			break
+		if i := strings.IndexRune(brackets, last); i >= 3 { // a closing bracket
+			if open[i-3] >= closed[i-3] {
+				break // it has its opener in the word: part of the word
+			}
+			closed[i-3]--
 		}
 		w = w[:len(w)-size]
 	}
 	return w
 }
 
-var closers = map[rune]rune{')': '(', ']': '[', '}': '{'}
+// brackets lists the openers then their closers, in the same order.
+const brackets = "([{)]}"
 
 // Clean returns the query without function words and without the punctuation
 // around its words, its remaining words joined by single spaces. A query that
