@@ -13,19 +13,27 @@ package queryexpand
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
-// functionWordText lists the function words, space separated. Accents and case
-// are ignored when matching. It is the list measured in the M4.1 evaluation
-// (docs/qbit/BASELINE.md); change it only with a new measurement.
+// functionWordText lists the function words, space separated: articles,
+// prepositions, conjunctions, pronouns, interrogatives and the auxiliaries that
+// only carry tense. Accents and case are ignored when matching.
+//
+// Words that change what is asked are NOT here, in either language: negations
+// (no, not, without, never, sin, nunca, ni), modals and auxiliaries that are
+// also verbs (can, may, will, do, have), ordering and comparison words (before,
+// after, over, under, bajo, más), single letters that can be a name (i), and
+// the narrative verbs of "what did we decide" (decidimos, descubrimos). "not
+// found" must stay "not found". The M4.1 evaluation measured a longer list
+// (docs/qbit/BASELINE.md); the shorter one was re-measured.
 const functionWordText = `
-de del la las el los lo un una unos unas al en con por para sin sobre tras entre desde hasta hacia ante bajo
+de del la las el los lo un una unos unas al en con por para sobre tras entre desde hasta hacia ante
 que qué cual cuál como cómo cuando cuándo donde dónde quien quién cuyo se su sus mi mis nuestro nuestra
-y o u e ni pero sino mas aunque porque pues si ya muy mas más tambien también ese esa esto eso este esta estos estas
-ser es fue fueron era son esta están estan hay ha han hemos fuimos hicimos decidimos descubrimos encontramos
-the a an of for in on at to and or but with without what how did do does we our us you your i it its is are was were be been
-about from by into onto over under after before when where who whom which that this these those why as than then there
-have has had having can could should would will shall may might not no
+y o u e pero sino aunque porque pues si muy tambien también ese esa esto eso este esta estos estas
+ser es fue fueron era son están estan hay ha han hemos
+the a an of for in on at to and or but with what how did we our us you your it its is are was were be been
+about from by into onto when where who whom which that this these those why as than then there
 `
 
 var (
@@ -69,17 +77,32 @@ const (
 )
 
 // trimWord removes punctuation from both ends of a query word. Punctuation
-// inside a word, and leading dots, plus signs and hashes (".env", "c++", "#12")
-// are kept: they are part of technical words.
+// inside a word, leading dots, plus signs and hashes (".env", "c++", "#12"), and
+// a closing bracket that has its opener in the word ("f()", "arr[0]", "map[k]") are
+// kept: they are part of technical words.
 func trimWord(w string) string {
 	w = strings.TrimLeft(w, leadingPunct)
-	return strings.TrimRight(w, trailingPunct)
+	for w != "" {
+		last, size := utf8.DecodeLastRuneInString(w)
+		if !strings.ContainsRune(trailingPunct, last) {
+			break
+		}
+		// A closing bracket stays while the word has an opener for it.
+		if opener, ok := closers[last]; ok && strings.Count(w, string(opener)) >= strings.Count(w, string(last)) {
+			break
+		}
+		w = w[:len(w)-size]
+	}
+	return w
 }
 
+var closers = map[rune]rune{')': '(', ']': '[', '}': '{'}
+
 // Clean returns the query without function words and without the punctuation
-// around its words. A query that would be left empty is returned unchanged,
-// and so is a query with nothing to clean (whitespace aside), so the search
-// of such a query does not change at all.
+// around its words, its remaining words joined by single spaces. A query that
+// would be left empty is returned unchanged. A query with nothing to clean
+// comes back with the same words in the same order and only its whitespace
+// normalised, which the search treats exactly like the original.
 func Clean(query string) string {
 	fields := strings.Fields(query)
 	kept := fields[:0:0]
