@@ -1533,6 +1533,59 @@ is slow): start it with `nohup` and read the log. The upstream control and the
 upstream latency used the same eval files with the store import path rewritten
 and only `corpus.go`, `lexicon*.go`, `load.go`, `e2.go` plus a small test.
 
+### M4.1 gate: held-out validation of the vocabulary (2026-12-02)
+
+User condition: implement (b) only if it gives at least 50 % recall@5 on Spanish
+queries over English memories that the table had not seen. The set is
+`testdata/e2_heldout_queries.json` (commit `8e2d14f`, written by an independent
+worker without seeing the table: 150 es→en, 50 es→es, 50 en→en, memories
+outside the 150 of the E2 fixture, pinned by `TestHeldoutFixture`). The table
+and the expansion code are exactly those of `17d1f23` (`git diff` empty);
+measured once with `TestM41Heldout`, 10,000 memories, default match mode, same
+store ranking as the other M4.1 runs.
+
+| Variant | es→en recall@5 / MRR | es→es | en→en | Overall | Zero results |
+| --- | --- | --- | --- | --- | --- |
+| Current fork = upstream | 0.0 % / 0.000 | 40.0 % / 0.372 | 52.0 % / 0.520 | 18.4 % / 0.178 | 74.0 % |
+| (b) function words only, sparse append | 2.0 % / 0.017 | 58.0 % / 0.496 | 54.0 % / 0.540 | 23.6 % / 0.217 | 68.4 % |
+| **(b) full, sparse append** | **46.0 % / 0.402** | 74.0 % / 0.636 | 68.0 % / 0.670 | 56.0 % / 0.503 | 37.6 % |
+| (b) full, blend | 46.0 % / 0.418 | 80.0 % / 0.720 | 68.0 % / 0.660 | 57.2 % / 0.527 | 37.6 % |
+| (b) full, tiered | 84.7 % / 0.658 | 80.0 % / 0.700 | 98.0 % / 0.950 | 86.4 % / 0.725 | 1.2 % |
+
+**The gate fails: 46.0 % is under 50 %** (E2 had 79.7 %). No query lost its
+previous top-5 result in any variant. The upstream control was not re-run on
+this set; on E2 it is identical to the fork.
+
+Why: of the 666 Spanish content words in the 150 cross queries the table
+covers 340 (51.1 %). Part of the rest is not a gap (English loanwords such as
+`router`, `webhook`, `widget`, `cron`, `callback`, `tenant`, `oauth`, `sync`,
+which already match the English memory). The real gaps are everyday Spanish
+words and inflections the table had no entry for: `lenta/lento`, `muertos`,
+`rechazo`, `buscador`, `renderizador`, `credenciales`, `horario(s)/huso(s)`,
+`enmascarar`, `desactualizados/desincronizados`, `intermitentes`, `invalidar`,
+`limpiar`, `llave`, `montos`, `reseteo`, `rotar`, `rompen/roto`, `saturada`,
+`tope`, `transacciones`, `valores`, `viejos`, `ciclo`, `salud`, `política`,
+`manejar`, `recuperar`, `presión`, `optimista`, `suave`, `tiempo`, `dinero`,
+`cobro`, `cierre`, `vida`. Under AND one missing concept loses the query.
+
+Options (not implemented):
+
+1. Grow the table from these words and validate on a **new** held-out set
+   (this one becomes a development set once its words are used). Expect more
+   table, same maintenance cost, and a number that again has to be measured.
+2. Sparse append with the OR tier (tiered): **84.7 %** on the same set with the
+   same table, because one unknown word no longer kills the query. Cost: an
+   empty result becomes a filled one (zero results 74.0 % to 1.2 %); needs the
+   user's decision, recall@5 and MRR of same-language queries also rise (en→en
+   52.0 % to 98.0 %), no query lost its top 5.
+3. Protocol hint plus keywords (a1k): not measured on this set (it needs agent
+   expansions written for it, and the agent's compliance is the risk found at
+   T1).
+4. Embeddings (Fase 2 M4 option 2): out of scope for M4.1.
+5. Ship only the function-word fix (separate, measured commit the user already
+   approved): es→es 40.0 % to 58.0 %, en→en 52.0 % to 54.0 % on this set, but
+   es→en stays about 0 %.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
