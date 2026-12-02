@@ -10,17 +10,38 @@ import (
 
 // M4.1 (B): tiered query expansion for mem_search.
 //
-// The search answers the query as written first. When that leaves fewer
-// results than the limit, the results of two more queries are appended, never
+// The search answers the query as written first. When that returns fewer than
+// searchExpandBelow results (none or one, or fewer than the limit if lower),
+// the results of two more queries are appended up to the limit, never
 // in front of the first ones and never repeating them:
 //
-//	expanded     every word of the query, stemmed and with the English
-//	             equivalents of the Spanish vocabulary, all required
-//	             (match_mode all), or any of them (match_mode any)
+//	expanded     when the vocabulary translates at least one word: every word
+//	             of the query, stemmed and with the English equivalents of the
+//	             Spanish vocabulary, all required (match_mode all), or any of
+//	             them (match_mode any)
 //	approximate  with match_mode all only: any word of that expansion
 //
 // Each appended result carries its tier in Match; results of the query as
 // written have Match == "".
+
+// searchExpandBelow is how few original results trigger the expansion: fewer
+// than this many (or than the limit, when that is lower), that is none or one.
+// Every tier costs about as much as the query itself and the loose approximate
+// tier more, so expanding every search that returns fewer results than its
+// limit made the p95 of the M11 workload 45 % lower than Engram's instead of
+// the 50 % the gate asks for (floor 5: -44 %, 3: -48 %, 2: -61 %, 1: -66 %;
+// docs/qbit/BASELINE.md, M4.1). Searches that return several results, however
+// few, are already answered. Once triggered, the tiers fill up to the limit.
+const searchExpandBelow = 2
+
+// expandBelow is the trigger of this store: Config.SearchExpandBelow, or
+// searchExpandBelow when that is zero.
+func (s *Store) expandBelow() int {
+	if s.cfg.SearchExpandBelow > 0 {
+		return s.cfg.SearchExpandBelow
+	}
+	return searchExpandBelow
+}
 
 // Match markers of results that the query as written did not return.
 const (
@@ -76,10 +97,18 @@ func (s *Store) expansionTiers(query, originalFTS string, opts SearchOptions) []
 			last = fts
 		}
 	}
-	if opts.MatchMode == "any" {
-		add(plan.Any(), MatchExpanded)
-	} else {
-		add(plan.All(), MatchExpanded)
+	// The expanded tier exists to find what the vocabulary translates. A plan
+	// that only stems the words would run a second query, as costly as the
+	// first, for little: its rows still come in through the approximate fill.
+	switch {
+	case opts.MatchMode == "any":
+		if plan.Translated() {
+			add(plan.Any(), MatchExpanded)
+		}
+	default:
+		if plan.Translated() {
+			add(plan.All(), MatchExpanded)
+		}
 		add(plan.Any(), MatchApproximate)
 	}
 	return tiers
@@ -120,45 +149,106 @@ func runExpansionTiers[T any](ctx context.Context, tiers []expansionTier, result
 	return results, nil
 }
 
-// fetchPreviewTier runs one tier for SearchPreviewsContext.
-func (s *Store) fetchPreviewTier(ctx context.Context, tier expansionTier, opts SearchOptions, limit int) ([]SearchPreviewResult, error) {
-	sqlQ, args := buildSearchPreviewFTSQuery(tier.fts, opts, limit)
+// tierRanking runs one tier's FTS5 ranking selecting only the id. Selecting the
+// preview or the content here would make SQLite carry them through the sort
+// for every row that matches, which for the loose "approximate" tier is most of
+// the project, and selecting the bm25 rank would compute it twice per row; the
+// rows are read afterwards for the few ids that survive the limit. The ids come
+// in the order of the same composite ranking the original query uses. Results
+// found by a tier therefore carry Rank 0: their position is their rank.
+func (s *Store) tierRanking(ctx context.Context, tier expansionTier, opts SearchOptions, limit int) ([]int64, error) {
+	sqlQ, args := buildSearchFTSQuery2("o.id", tier.fts, opts, limit, false)
 	rows, err := s.queryItContextHook(ctx, sqlQ, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search expansion: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []SearchPreviewResult
+	var ids []int64
 	for rows.Next() {
-		var r SearchPreviewResult
-		if err := scanSearchPreviewRow(rows, &r, true); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		ids = append(ids, id)
 	}
-	return out, rows.Err()
+	return ids, rows.Err()
+}
+
+func inList(ids []int64) (string, []any) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return "(" + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + ")", args
+}
+
+// fetchPreviewTier runs one tier for SearchPreviewsContext.
+func (s *Store) fetchPreviewTier(ctx context.Context, tier expansionTier, opts SearchOptions, limit int) ([]SearchPreviewResult, error) {
+	ids, err := s.tierRanking(ctx, tier, opts, limit)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	in, args := inList(ids)
+	rows, err := s.queryItContextHook(ctx, `SELECT o.id, ifnull(o.sync_id, '') as sync_id, o.type, o.title,
+	       substr(o.content, 1, 300) as preview, length(o.content) > 300 as truncated,
+	       o.project, o.topic_key, o.scope, o.org, o.review_after, o.pinned, o.created_at
+	FROM observations o WHERE o.id IN `+in, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search expansion: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	byID := make(map[int64]SearchPreviewResult, len(ids))
+	for rows.Next() {
+		var r SearchPreviewResult
+		if err := scanSearchPreviewRow(rows, &r, false); err != nil {
+			return nil, err
+		}
+		byID[r.ID] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]SearchPreviewResult, 0, len(ids))
+	for _, id := range ids {
+		if r, ok := byID[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // fetchObservationTier runs one tier for SearchContext.
 func (s *Store) fetchObservationTier(ctx context.Context, tier expansionTier, opts SearchOptions, limit int) ([]SearchResult, error) {
-	sqlQ, args := buildSearchFTSQuery(tier.fts, opts, limit)
-	rows, err := s.queryItContextHook(ctx, sqlQ, args...)
+	ids, err := s.tierRanking(ctx, tier, opts, limit)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	in, args := inList(ids)
+	rows, err := s.queryItContextHook(ctx, `SELECT `+observationSelectColumns+` FROM observations WHERE id IN `+in, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search expansion: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []SearchResult
+	byID := make(map[int64]SearchResult, len(ids))
 	for rows.Next() {
 		var sr SearchResult
 		if err := rows.Scan(
 			&sr.ID, &sr.SyncID, &sr.SessionID, &sr.Type, &sr.Title, &sr.Content,
 			&sr.ToolName, &sr.Project, &sr.Scope, &sr.Org, &sr.TopicKey, &sr.RevisionCount, &sr.DuplicateCount,
 			&sr.LastSeenAt, &sr.ReviewAfter, &sr.Pinned, &sr.CreatedAt, &sr.UpdatedAt, &sr.DeletedAt, &sr.SupersededBySyncID,
-			&sr.Rank,
 		); err != nil {
 			return nil, err
 		}
-		out = append(out, sr)
+		byID[sr.ID] = sr
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]SearchResult, 0, len(ids))
+	for _, id := range ids {
+		if r, ok := byID[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }

@@ -190,6 +190,17 @@ func Expand(query string) (p Plan, ok bool) {
 	return p, true
 }
 
+// Translated reports whether the vocabulary added an English alternative to at
+// least one word. A plan without one only stems the words of the query.
+func (p Plan) Translated() bool {
+	for _, c := range p.concepts {
+		if len(c.alts) > 1 {
+			return true
+		}
+	}
+	return false
+}
+
 func quote(w string) string { return `"` + strings.ReplaceAll(w, `"`, `""`) + `"` }
 
 // All is the FTS5 expression of match_mode "all": every concept must match,

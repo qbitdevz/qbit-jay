@@ -136,6 +136,21 @@ func TestSearchExpandTierOrderAndApproximateMarker(t *testing.T) {
 	}
 }
 
+func TestSearchExpandWithoutTranslationHasNoExpandedTier(t *testing.T) {
+	s := newExpandStore(t, SearchExpandAuto)
+	addExpandMemories(t, s, expandCorpus[0], expandCorpus[1], expandCorpus[2])
+	// Nothing in the vocabulary applies to "backoff zzzquux": only the
+	// approximate fill follows the original results.
+	for _, h := range previewHits(t, s, "backoff zzzquux", "", 10) {
+		if h.match != MatchApproximate {
+			t.Fatalf("got a %q result without a translation", h.match)
+		}
+	}
+	if got := previewHits(t, s, "backoff zzzquux", "any", 10); len(got) == 0 || got[0].match != "" {
+		t.Fatalf("any mode, no translation: got %v, want only the original results", got)
+	}
+}
+
 func TestSearchExpandAnyModeHasOneExpandedTier(t *testing.T) {
 	s := newExpandStore(t, SearchExpandAuto)
 	addExpandMemories(t, s, expandCorpus[0], expandCorpus[2])
@@ -165,6 +180,44 @@ func TestSearchExpandDoesNothingWhenTheOriginalFillsTheLimit(t *testing.T) {
 	// previews + full search: one query each, no expansion tier.
 	if calls != 2 {
 		t.Fatalf("%d queries, want 2 (no expansion tier when the limit is filled)", calls)
+	}
+}
+
+func TestSearchExpandOnlyBelowTheFloor(t *testing.T) {
+	s := newExpandStore(t, SearchExpandAuto)
+	calls := 0
+	s.hooks.queryItContext = func(ctx context.Context, db *sql.DB, q string, args ...any) (rowScanner, error) {
+		calls++
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		return sqlRowScanner{rows: rows}, nil
+	}
+	add := func(i int) {
+		n := string(rune('A' + i))
+		addExpandMemories(t, s, [2]string{"Cache note " + n, "session cache number " + n})
+	}
+	// "cache" has a vocabulary entry. With one original result fewer than the
+	// floor the tiers run (and fill up to the limit).
+	for i := 0; i < searchExpandBelow-1; i++ {
+		add(i)
+	}
+	calls = 0
+	if got := previewHits(t, s, "cache", "", 10); len(got) != searchExpandBelow-1 {
+		t.Fatalf("got %v", got)
+	}
+	if calls <= 2 {
+		t.Fatalf("%d queries: the expansion tiers did not run below the floor", calls)
+	}
+	// At the floor they do not: one query for the previews, one for the full search.
+	add(searchExpandBelow)
+	calls = 0
+	if got := previewHits(t, s, "cache", "", 10); len(got) != searchExpandBelow {
+		t.Fatalf("got %v", got)
+	}
+	if calls != 2 {
+		t.Fatalf("%d queries, want 2: no tier at or above the floor", calls)
 	}
 }
 

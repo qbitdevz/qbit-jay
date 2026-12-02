@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/env"
@@ -42,6 +43,9 @@ func Open(dir string) (*Loaded, error) {
 		// The product default; QBIT_JAY_SEARCH_EXPAND=off measures the search
 		// without the M4.1 expansion.
 		SearchExpand: store.ParseSearchExpandMode(env.Get("SEARCH_EXPAND")),
+	}
+	if n, err := strconv.Atoi(os.Getenv("QBIT_JAY_EVAL_EXPAND_BELOW")); err == nil {
+		cfg.SearchExpandBelow = n
 	}
 	s, err := store.New(cfg)
 	if err != nil {

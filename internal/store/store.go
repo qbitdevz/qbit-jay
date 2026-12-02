@@ -905,6 +905,9 @@ type Config struct {
 	// search_expand.go). The zero value is off; qbit-jay's commands select
 	// auto unless QBIT_JAY_SEARCH_EXPAND=off.
 	SearchExpand SearchExpandMode
+	// SearchExpandBelow is how few original results trigger the expansion;
+	// zero selects the default (2). Only tests and the evaluators set it.
+	SearchExpandBelow int
 }
 
 func DefaultConfig() (Config, error) {
@@ -6509,7 +6512,7 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 	if len(results) > limit {
 		results = results[:limit]
 	}
-	if len(directResults) == 0 && len(results) < limit {
+	if len(directResults) == 0 && len(results) < min(limit, s.expandBelow()) {
 		if tiers := s.expansionTiers(query, originalFTS, opts); len(tiers) > 0 {
 			var err error
 			results, err = runExpansionTiers(ctx, tiers, results, limit,
@@ -6659,7 +6662,7 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 	if len(results) > limit {
 		results = results[:limit]
 	}
-	if len(directResults) == 0 && len(results) < limit {
+	if len(directResults) == 0 && len(results) < min(limit, s.expandBelow()) {
 		if tiers := s.expansionTiers(query, originalFTS, opts); len(tiers) > 0 {
 			var err error
 			results, err = runExpansionTiers(ctx, tiers, results, limit,
@@ -6704,6 +6707,14 @@ func buildSearchPreviewFTSQuery(ftsQuery string, opts SearchOptions, limit int) 
 }
 
 func buildSearchFTSQueryWithColumns(columns, ftsQuery string, opts SearchOptions, limit int) (string, []any) {
+	return buildSearchFTSQuery2(columns, ftsQuery, opts, limit, true)
+}
+
+// buildSearchFTSQuery2 is buildSearchFTSQueryWithColumns with the choice of
+// selecting the bm25 rank. Without it the rank is computed once per matching
+// row (for the ordering) instead of twice, which the expansion tiers, whose
+// loose queries match many rows, use.
+func buildSearchFTSQuery2(columns, ftsQuery string, opts SearchOptions, limit int, withRank bool) (string, []any) {
 	rawRank := fmt.Sprintf(
 		"bm25(observations_fts, %.1f, %.1f, 0.0, 0.0, 0.0, %.1f)",
 		searchFTSTitleWeight,
@@ -6724,9 +6735,13 @@ func buildSearchFTSQueryWithColumns(columns, ftsQuery string, opts SearchOptions
 		searchStabilityBoost,
 		searchStabilityDiminishingScale,
 	)
+	selected := columns + `,
+		       ` + rawRank + ` AS rank`
+	if !withRank {
+		selected = columns
+	}
 	sqlQ := `
-		SELECT ` + columns + `,
-		       ` + rawRank + ` AS rank
+		SELECT ` + selected + `
 		FROM observations_fts fts
 		CROSS JOIN observations o ON o.id = fts.rowid
 		WHERE observations_fts MATCH ? AND o.deleted_at IS NULL
