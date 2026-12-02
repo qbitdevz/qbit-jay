@@ -1,0 +1,1511 @@
+{
+  "heldout": true,
+  "note": "held-out (second set, final validation): written without reading any vocabulary table, earlier queries or search result, for memories outside the E2 fixture and the first held-out set; never tune a table against it, never regenerate after measuring",
+  "seed": 20261128,
+  "sampling_seed": 82082,
+  "memories": 10000,
+  "corpus_fingerprint": "571383694b35a649d652fe5455515747757de0473edc2c8b25378d8ddf21f7cc",
+  "queries_sha256": "4b2116b75f89fa2dc9451582e2c3e44fd392ba037290a563f79df654870a3b4b",
+  "queries": [
+    {
+      "mem": "m01330",
+      "lang": "es",
+      "kind": "cross",
+      "query": "el carrito falla en OPTIONS de CORS"
+    },
+    {
+      "mem": "m00912",
+      "lang": "es",
+      "kind": "cross",
+      "query": "qué decidimos con conexiones agotadas al subir archivos"
+    },
+    {
+      "mem": "m09335",
+      "lang": "es",
+      "kind": "cross",
+      "query": "borrado lógico en el limitador de tasa"
+    },
+    {
+      "mem": "m07205",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ajustes de k8s para la página de perfil"
+    },
+    {
+      "mem": "m01153",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tests de integración intermitentes en cola de correos"
+    },
+    {
+      "mem": "m05037",
+      "lang": "es",
+      "kind": "cross",
+      "query": "mensajes fallidos en caché de sesión, corregido"
+    },
+    {
+      "mem": "m05623",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tamaño de lote en el callback de oauth"
+    },
+    {
+      "mem": "m04428",
+      "lang": "es",
+      "kind": "cross",
+      "query": "consulta lenta sin índice al sincronizar el calendario"
+    },
+    {
+      "mem": "m03606",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cómo se arma el generador de pdf"
+    },
+    {
+      "mem": "m05761",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ocultar datos sensibles en logs del router"
+    },
+    {
+      "mem": "m01155",
+      "lang": "es",
+      "kind": "cross",
+      "query": "reintentos con backoff exponencial en el enrutador"
+    },
+    {
+      "mem": "m03767",
+      "lang": "es",
+      "kind": "cross",
+      "query": "opciones de GraphQL al arrancar sincronización de stock"
+    },
+    {
+      "mem": "m01956",
+      "lang": "es",
+      "kind": "cross",
+      "query": "fuga de memoria en worker de emails"
+    },
+    {
+      "mem": "m00421",
+      "lang": "es",
+      "kind": "cross",
+      "query": "snapshots que cambian siempre en reportes programados"
+    },
+    {
+      "mem": "m09916",
+      "lang": "es",
+      "kind": "cross",
+      "query": "diseño del generador de miniaturas sobre Kafka"
+    },
+    {
+      "mem": "m07109",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tests snapshot inestables en el programador de informes"
+    },
+    {
+      "mem": "m01013",
+      "lang": "es",
+      "kind": "cross",
+      "query": "patrón para errores de zona horaria en notificaciones"
+    },
+    {
+      "mem": "m07172",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cómo tratamos queries lentas sin índice en carrito"
+    },
+    {
+      "mem": "m05940",
+      "lang": "es",
+      "kind": "cross",
+      "query": "estado vacío mal pintado al sincronizar el calendario"
+    },
+    {
+      "mem": "m08690",
+      "lang": "es",
+      "kind": "cross",
+      "query": "preferimos Docker para el callback de OAuth"
+    },
+    {
+      "mem": "m04143",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cursor de paginación roto en el push móvil"
+    },
+    {
+      "mem": "m06523",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre CORS en el pipeline de analítica"
+    },
+    {
+      "mem": "m03541",
+      "lang": "es",
+      "kind": "cross",
+      "query": "arquitectura del ejecutor de cron con Terraform"
+    },
+    {
+      "mem": "m08996",
+      "lang": "es",
+      "kind": "cross",
+      "query": "configuración de Vue del servicio de avisos"
+    },
+    {
+      "mem": "m06841",
+      "lang": "es",
+      "kind": "cross",
+      "query": "resolver agotamiento de conexiones en el router"
+    },
+    {
+      "mem": "m02980",
+      "lang": "es",
+      "kind": "cross",
+      "query": "qué elegimos para el pool agotado en oauth"
+    },
+    {
+      "mem": "m07596",
+      "lang": "es",
+      "kind": "cross",
+      "query": "desfase de relojes entre servidores en el calendario"
+    },
+    {
+      "mem": "m08941",
+      "lang": "es",
+      "kind": "cross",
+      "query": "snapshots inestables en el callback de oauth, pendiente"
+    },
+    {
+      "mem": "m06141",
+      "lang": "es",
+      "kind": "cross",
+      "query": "el carrito rechaza payloads enormes"
+    },
+    {
+      "mem": "m01713",
+      "lang": "es",
+      "kind": "cross",
+      "query": "test intermitente en la caché de sesión"
+    },
+    {
+      "mem": "m02732",
+      "lang": "es",
+      "kind": "cross",
+      "query": "se agotan las conexiones en el login"
+    },
+    {
+      "mem": "m05769",
+      "lang": "es",
+      "kind": "cross",
+      "query": "configuración de Stripe para el generador de PDF"
+    },
+    {
+      "mem": "m03147",
+      "lang": "es",
+      "kind": "cross",
+      "query": "parámetros gRPC del router de inquilinos"
+    },
+    {
+      "mem": "m03082",
+      "lang": "es",
+      "kind": "cross",
+      "query": "eventos repetidos tras timeout en el renderizador pdf"
+    },
+    {
+      "mem": "m06344",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre deadlocks en el planificador de reportes"
+    },
+    {
+      "mem": "m03617",
+      "lang": "es",
+      "kind": "cross",
+      "query": "rotar secretos en el reseteo de contraseña"
+    },
+    {
+      "mem": "m00476",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre pantallas vacías en sincronización de inventario"
+    },
+    {
+      "mem": "m00813",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tests inestables en la canalización de analytics"
+    },
+    {
+      "mem": "m02519",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ajuste del batch en los feature flags"
+    },
+    {
+      "mem": "m07877",
+      "lang": "es",
+      "kind": "cross",
+      "query": "bug de huso horario en el acceso"
+    },
+    {
+      "mem": "m00269",
+      "lang": "es",
+      "kind": "cross",
+      "query": "manejar dead letters en el carrito, patrón reutilizable"
+    },
+    {
+      "mem": "m00294",
+      "lang": "es",
+      "kind": "cross",
+      "query": "limpiar nombres de archivo en el limitador"
+    },
+    {
+      "mem": "m06135",
+      "lang": "es",
+      "kind": "cross",
+      "query": "condición de carrera al escribir en paralelo, geolocalización"
+    },
+    {
+      "mem": "m00611",
+      "lang": "es",
+      "kind": "cross",
+      "query": "arquitectura del router multi-tenant en TypeScript"
+    },
+    {
+      "mem": "m02621",
+      "lang": "es",
+      "kind": "cross",
+      "query": "foco de teclado atrapado en el router"
+    },
+    {
+      "mem": "m04666",
+      "lang": "es",
+      "kind": "cross",
+      "query": "diseño del carrito con bloqueo optimista"
+    },
+    {
+      "mem": "m02832",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cargas demasiado grandes en el push móvil"
+    },
+    {
+      "mem": "m01880",
+      "lang": "es",
+      "kind": "cross",
+      "query": "router de tenants montado sobre Elasticsearch"
+    },
+    {
+      "mem": "m01052",
+      "lang": "es",
+      "kind": "cross",
+      "query": "saneado de nombres de fichero en el perfil"
+    },
+    {
+      "mem": "m00173",
+      "lang": "es",
+      "kind": "cross",
+      "query": "opciones de Stripe del ciclo de cobro"
+    },
+    {
+      "mem": "m02065",
+      "lang": "es",
+      "kind": "cross",
+      "query": "relojes desincronizados en el endpoint de salud"
+    },
+    {
+      "mem": "m01930",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tope de concurrencia por cliente en pedidos"
+    },
+    {
+      "mem": "m02001",
+      "lang": "es",
+      "kind": "cross",
+      "query": "rollback de migración de esquema en traducciones"
+    },
+    {
+      "mem": "m02083",
+      "lang": "es",
+      "kind": "cross",
+      "query": "despliegue gradual por porcentaje en el exportador"
+    },
+    {
+      "mem": "m05564",
+      "lang": "es",
+      "kind": "cross",
+      "query": "convención sobre SQLite en el restablecimiento de contraseña"
+    },
+    {
+      "mem": "m07301",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión del rollback de esquema en auditoría"
+    },
+    {
+      "mem": "m06410",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ajustes de Postgres del runner de cron"
+    },
+    {
+      "mem": "m01603",
+      "lang": "es",
+      "kind": "cross",
+      "query": "estado vacío en el job de importación"
+    },
+    {
+      "mem": "m04431",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cursor de paginación del log de auditoría"
+    },
+    {
+      "mem": "m02536",
+      "lang": "es",
+      "kind": "cross",
+      "query": "usar Stripe en la página de perfil"
+    },
+    {
+      "mem": "m06660",
+      "lang": "es",
+      "kind": "cross",
+      "query": "estado vacío sin renderizar en el backup"
+    },
+    {
+      "mem": "m00642",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cómo reintentar con espera creciente en el buscador"
+    },
+    {
+      "mem": "m08357",
+      "lang": "es",
+      "kind": "cross",
+      "query": "problema de consultas N+1 en el cron runner"
+    },
+    {
+      "mem": "m02676",
+      "lang": "es",
+      "kind": "cross",
+      "query": "qué hacemos cuando caduca el token en websocket"
+    },
+    {
+      "mem": "m05851",
+      "lang": "es",
+      "kind": "cross",
+      "query": "redondeo de montos de dinero en la analítica"
+    },
+    {
+      "mem": "m09355",
+      "lang": "es",
+      "kind": "cross",
+      "query": "memory leak de un worker en feature flags"
+    },
+    {
+      "mem": "m06793",
+      "lang": "es",
+      "kind": "cross",
+      "query": "zona horaria incorrecta en la sincronización del calendario"
+    },
+    {
+      "mem": "m07932",
+      "lang": "es",
+      "kind": "cross",
+      "query": "trampa de foco con teclado en el exportador"
+    },
+    {
+      "mem": "m09117",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tuning del tamaño de batch en el gateway"
+    },
+    {
+      "mem": "m06584",
+      "lang": "es",
+      "kind": "cross",
+      "query": "patrón para fallos de CORS en el onboarding"
+    },
+    {
+      "mem": "m03909",
+      "lang": "es",
+      "kind": "cross",
+      "query": "bloqueo optimista en el índice, sin arreglar"
+    },
+    {
+      "mem": "m00475",
+      "lang": "es",
+      "kind": "cross",
+      "query": "config de k8s del cargador de archivos"
+    },
+    {
+      "mem": "m03815",
+      "lang": "es",
+      "kind": "cross",
+      "query": "contrapresión en la cola de la caché"
+    },
+    {
+      "mem": "m02026",
+      "lang": "es",
+      "kind": "cross",
+      "query": "fallo del preflight de CORS en pagos"
+    },
+    {
+      "mem": "m07707",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre mensajes muertos del webhook de pago"
+    },
+    {
+      "mem": "m00737",
+      "lang": "es",
+      "kind": "cross",
+      "query": "firma de webhooks arreglada en feature flags"
+    },
+    {
+      "mem": "m00333",
+      "lang": "es",
+      "kind": "cross",
+      "query": "firma del webhook mal validada en health"
+    },
+    {
+      "mem": "m08419",
+      "lang": "es",
+      "kind": "cross",
+      "query": "bloqueos optimistas en la caché de sesión"
+    },
+    {
+      "mem": "m09920",
+      "lang": "es",
+      "kind": "cross",
+      "query": "preferimos Django para el buscador"
+    },
+    {
+      "mem": "m00211",
+      "lang": "es",
+      "kind": "cross",
+      "query": "claves de idempotencia en el health check"
+    },
+    {
+      "mem": "m08169",
+      "lang": "es",
+      "kind": "cross",
+      "query": "interbloqueo de transacciones en el motor de cupones"
+    },
+    {
+      "mem": "m02096",
+      "lang": "es",
+      "kind": "cross",
+      "query": "snapshots que cambian en el endpoint de salud"
+    },
+    {
+      "mem": "m09778",
+      "lang": "es",
+      "kind": "cross",
+      "query": "puerta de enlace de API sobre FastAPI"
+    },
+    {
+      "mem": "m00582",
+      "lang": "es",
+      "kind": "cross",
+      "query": "api gateway con RabbitMQ y reintentos con backoff"
+    },
+    {
+      "mem": "m07198",
+      "lang": "es",
+      "kind": "cross",
+      "query": "error de zona horaria en la facturación"
+    },
+    {
+      "mem": "m07207",
+      "lang": "es",
+      "kind": "cross",
+      "query": "claves de idempotencia repetidas en el callback"
+    },
+    {
+      "mem": "m07152",
+      "lang": "es",
+      "kind": "cross",
+      "query": "caché de sesiones hecha en Rust"
+    },
+    {
+      "mem": "m08113",
+      "lang": "es",
+      "kind": "cross",
+      "query": "interruptor de circuito en la matriz de permisos"
+    },
+    {
+      "mem": "m00992",
+      "lang": "es",
+      "kind": "cross",
+      "query": "estilo de código para Kubernetes en feature flags"
+    },
+    {
+      "mem": "m05042",
+      "lang": "es",
+      "kind": "cross",
+      "query": "tokens vencidos al exportar facturas"
+    },
+    {
+      "mem": "m09938",
+      "lang": "es",
+      "kind": "cross",
+      "query": "eliminación lógica en la matriz de permisos"
+    },
+    {
+      "mem": "m07439",
+      "lang": "es",
+      "kind": "cross",
+      "query": "idioma por defecto en el webhook de pagos"
+    },
+    {
+      "mem": "m09911",
+      "lang": "es",
+      "kind": "cross",
+      "query": "reintento exponencial roto en el callback de oauth"
+    },
+    {
+      "mem": "m05758",
+      "lang": "es",
+      "kind": "cross",
+      "query": "configuración de Kafka de la matriz de permisos"
+    },
+    {
+      "mem": "m06610",
+      "lang": "es",
+      "kind": "cross",
+      "query": "opciones de GraphQL y timeout en el gateway"
+    },
+    {
+      "mem": "m04280",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ejecutor de cron sobre FastAPI"
+    },
+    {
+      "mem": "m09582",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cómo manejamos el batch al subir archivos"
+    },
+    {
+      "mem": "m08421",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cron runner en contenedor Docker, rollback de migraciones"
+    },
+    {
+      "mem": "m05698",
+      "lang": "es",
+      "kind": "cross",
+      "query": "arquitectura de feature flags detrás de Nginx"
+    },
+    {
+      "mem": "m02892",
+      "lang": "es",
+      "kind": "cross",
+      "query": "deadlock sin resolver en el router de tenants"
+    },
+    {
+      "mem": "m04833",
+      "lang": "es",
+      "kind": "cross",
+      "query": "redondeo de importes en el formulario de acceso"
+    },
+    {
+      "mem": "m06846",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre pantalla vacía en el gateway push"
+    },
+    {
+      "mem": "m08376",
+      "lang": "es",
+      "kind": "cross",
+      "query": "query lenta sin índice en el cargador"
+    },
+    {
+      "mem": "m02809",
+      "lang": "es",
+      "kind": "cross",
+      "query": "usar Python para el job de importación"
+    },
+    {
+      "mem": "m07691",
+      "lang": "es",
+      "kind": "cross",
+      "query": "enmascarar logs en el uploader, ya corregido"
+    },
+    {
+      "mem": "m01130",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cola de correo montada sobre Kubernetes"
+    },
+    {
+      "mem": "m06802",
+      "lang": "es",
+      "kind": "cross",
+      "query": "gateway de API respaldado por Django"
+    },
+    {
+      "mem": "m00155",
+      "lang": "es",
+      "kind": "cross",
+      "query": "carrera en escrituras simultáneas del rate limiter"
+    },
+    {
+      "mem": "m08746",
+      "lang": "es",
+      "kind": "cross",
+      "query": "preferimos RabbitMQ en el canal websocket"
+    },
+    {
+      "mem": "m04078",
+      "lang": "es",
+      "kind": "cross",
+      "query": "configuración de Prometheus para el programador de reportes"
+    },
+    {
+      "mem": "m02522",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre presión de cola en el cron"
+    },
+    {
+      "mem": "m02495",
+      "lang": "es",
+      "kind": "cross",
+      "query": "terraform del calendario, eventos duplicados por timeout"
+    },
+    {
+      "mem": "m08292",
+      "lang": "es",
+      "kind": "cross",
+      "query": "qué decidimos del cursor de paginación en métricas"
+    },
+    {
+      "mem": "m02692",
+      "lang": "es",
+      "kind": "cross",
+      "query": "interbloqueo en la página de perfil, investigando"
+    },
+    {
+      "mem": "m02691",
+      "lang": "es",
+      "kind": "cross",
+      "query": "carrito con gRPC arquitectura"
+    },
+    {
+      "mem": "m03270",
+      "lang": "es",
+      "kind": "cross",
+      "query": "arreglamos la pantalla vacía del reseteo de contraseña"
+    },
+    {
+      "mem": "m00688",
+      "lang": "es",
+      "kind": "cross",
+      "query": "expiración de tokens corregida en el generador"
+    },
+    {
+      "mem": "m01787",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ocultar info sensible de logs en cupones"
+    },
+    {
+      "mem": "m03955",
+      "lang": "es",
+      "kind": "cross",
+      "query": "sanitizar nombres de archivo en el programador"
+    },
+    {
+      "mem": "m00970",
+      "lang": "es",
+      "kind": "cross",
+      "query": "exportador de métricas con Django"
+    },
+    {
+      "mem": "m02047",
+      "lang": "es",
+      "kind": "cross",
+      "query": "sanear nombres de archivos en moderación, decisión"
+    },
+    {
+      "mem": "m08290",
+      "lang": "es",
+      "kind": "cross",
+      "query": "bug de zona horaria en el gateway resuelto"
+    },
+    {
+      "mem": "m08141",
+      "lang": "es",
+      "kind": "cross",
+      "query": "arranque en frío lento del limitador"
+    },
+    {
+      "mem": "m09517",
+      "lang": "es",
+      "kind": "cross",
+      "query": "rotación de secretos en el cargador de archivos"
+    },
+    {
+      "mem": "m01564",
+      "lang": "es",
+      "kind": "cross",
+      "query": "contraste del modo oscuro en cupones"
+    },
+    {
+      "mem": "m09308",
+      "lang": "es",
+      "kind": "cross",
+      "query": "condición de carrera detectada en el calendario"
+    },
+    {
+      "mem": "m09784",
+      "lang": "es",
+      "kind": "cross",
+      "query": "reintentos con backoff en el cobro mensual"
+    },
+    {
+      "mem": "m00479",
+      "lang": "es",
+      "kind": "cross",
+      "query": "opciones de React al iniciar el dashboard"
+    },
+    {
+      "mem": "m08082",
+      "lang": "es",
+      "kind": "cross",
+      "query": "patrón de contrapresión en la auditoría"
+    },
+    {
+      "mem": "m02831",
+      "lang": "es",
+      "kind": "cross",
+      "query": "apagado ordenado, reseteo de contraseña con Terraform"
+    },
+    {
+      "mem": "m09733",
+      "lang": "es",
+      "kind": "cross",
+      "query": "fallback de idioma en moderación de contenido"
+    },
+    {
+      "mem": "m04327",
+      "lang": "es",
+      "kind": "cross",
+      "query": "eventos duplicados tras timeout en el dashboard"
+    },
+    {
+      "mem": "m06544",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión de consulta lenta en el callback"
+    },
+    {
+      "mem": "m08144",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre idempotencia en el widget de chat"
+    },
+    {
+      "mem": "m04008",
+      "lang": "es",
+      "kind": "cross",
+      "query": "backoff exponencial arreglado en el widget de chat"
+    },
+    {
+      "mem": "m03725",
+      "lang": "es",
+      "kind": "cross",
+      "query": "webhook de pagos sobre gRPC"
+    },
+    {
+      "mem": "m02434",
+      "lang": "es",
+      "kind": "cross",
+      "query": "redacción de logs del chat pendiente de decisión"
+    },
+    {
+      "mem": "m05712",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión de enmascarar logs en el router"
+    },
+    {
+      "mem": "m03590",
+      "lang": "es",
+      "kind": "cross",
+      "query": "carrera de datos en el cron runner"
+    },
+    {
+      "mem": "m09732",
+      "lang": "es",
+      "kind": "cross",
+      "query": "ajustes de Django para el carrito"
+    },
+    {
+      "mem": "m06294",
+      "lang": "es",
+      "kind": "cross",
+      "query": "reseteo de contraseña con Prometheus"
+    },
+    {
+      "mem": "m06764",
+      "lang": "es",
+      "kind": "cross",
+      "query": "normalización unicode en la rutina de backup"
+    },
+    {
+      "mem": "m05000",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cortacircuitos del canal websocket arreglado"
+    },
+    {
+      "mem": "m08069",
+      "lang": "es",
+      "kind": "cross",
+      "query": "GraphQL preferido para el catálogo de traducciones"
+    },
+    {
+      "mem": "m06419",
+      "lang": "es",
+      "kind": "cross",
+      "query": "cola de mensajes muertos en respaldo"
+    },
+    {
+      "mem": "m01230",
+      "lang": "es",
+      "kind": "cross",
+      "query": "usar GraphQL en el ejecutor de cron"
+    },
+    {
+      "mem": "m07756",
+      "lang": "es",
+      "kind": "cross",
+      "query": "decisión sobre contrapresión en el backup"
+    },
+    {
+      "mem": "m09136",
+      "lang": "es",
+      "kind": "cross",
+      "query": "latencia de arranque en frío del webhook"
+    },
+    {
+      "mem": "m01146",
+      "lang": "es",
+      "kind": "cross",
+      "query": "servicio de notificaciones en Python, invalidar caché"
+    },
+    {
+      "mem": "m04051",
+      "lang": "es",
+      "kind": "cross",
+      "query": "patrón para el modo oscuro en el cargador"
+    },
+    {
+      "mem": "m01593",
+      "lang": "en",
+      "kind": "same",
+      "query": "server clocks drifting in the calendar sync"
+    },
+    {
+      "mem": "m01534",
+      "lang": "en",
+      "kind": "same",
+      "query": "gradual percentage rollout in the cart"
+    },
+    {
+      "mem": "m04396",
+      "lang": "en",
+      "kind": "same",
+      "query": "what we like for the rate limiter store"
+    },
+    {
+      "mem": "m02147",
+      "lang": "en",
+      "kind": "same",
+      "query": "unsanitized filenames in the payment webhook"
+    },
+    {
+      "mem": "m02382",
+      "lang": "en",
+      "kind": "same",
+      "query": "how the websocket channel is built on Kafka"
+    },
+    {
+      "mem": "m01953",
+      "lang": "en",
+      "kind": "same",
+      "query": "handling repeated events after a timeout in permissions"
+    },
+    {
+      "mem": "m09015",
+      "lang": "en",
+      "kind": "same",
+      "query": "dark theme contrast problem in oauth callback"
+    },
+    {
+      "mem": "m02051",
+      "lang": "en",
+      "kind": "same",
+      "query": "query without an index is slow in search"
+    },
+    {
+      "mem": "m01193",
+      "lang": "en",
+      "kind": "same",
+      "query": "what we chose for dark mode contrast, profile"
+    },
+    {
+      "mem": "m08517",
+      "lang": "en",
+      "kind": "same",
+      "query": "worker leaking memory on the profile page, fixed"
+    },
+    {
+      "mem": "m07760",
+      "lang": "en",
+      "kind": "same",
+      "query": "Terraform settings for the metrics exporter"
+    },
+    {
+      "mem": "m01835",
+      "lang": "en",
+      "kind": "same",
+      "query": "queue backpressure bug fixed in inventory sync"
+    },
+    {
+      "mem": "m09391",
+      "lang": "en",
+      "kind": "same",
+      "query": "handling unindexed slow queries in password reset"
+    },
+    {
+      "mem": "m06963",
+      "lang": "en",
+      "kind": "same",
+      "query": "S3 preference for the oauth callback"
+    },
+    {
+      "mem": "m04041",
+      "lang": "en",
+      "kind": "same",
+      "query": "exponential backoff retry fix in inventory sync"
+    },
+    {
+      "mem": "m04365",
+      "lang": "en",
+      "kind": "same",
+      "query": "dark mode contrast choice for inventory sync"
+    },
+    {
+      "mem": "m00959",
+      "lang": "en",
+      "kind": "same",
+      "query": "how we rotate secrets for the shopping cart"
+    },
+    {
+      "mem": "m01488",
+      "lang": "en",
+      "kind": "same",
+      "query": "feature flags built on Elasticsearch"
+    },
+    {
+      "mem": "m03576",
+      "lang": "en",
+      "kind": "same",
+      "query": "should the session cache use Rust"
+    },
+    {
+      "mem": "m05690",
+      "lang": "en",
+      "kind": "same",
+      "query": "flaky snapshot tests in the file uploader"
+    },
+    {
+      "mem": "m02611",
+      "lang": "en",
+      "kind": "same",
+      "query": "retry strategy chosen for the session cache"
+    },
+    {
+      "mem": "m04605",
+      "lang": "en",
+      "kind": "same",
+      "query": "circuit breaker issue spotted in the rate limiter"
+    },
+    {
+      "mem": "m05448",
+      "lang": "en",
+      "kind": "same",
+      "query": "currency rounding problem in the uploader"
+    },
+    {
+      "mem": "m09085",
+      "lang": "en",
+      "kind": "same",
+      "query": "outdated data after deploy, login form decision"
+    },
+    {
+      "mem": "m04064",
+      "lang": "en",
+      "kind": "same",
+      "query": "decision about unindexed slow queries on profile"
+    },
+    {
+      "mem": "m06020",
+      "lang": "en",
+      "kind": "same",
+      "query": "payment webhook design on RabbitMQ"
+    },
+    {
+      "mem": "m01249",
+      "lang": "en",
+      "kind": "same",
+      "query": "stale data post-release decision for password reset"
+    },
+    {
+      "mem": "m07530",
+      "lang": "en",
+      "kind": "same",
+      "query": "websocket channel backed by S3"
+    },
+    {
+      "mem": "m01172",
+      "lang": "en",
+      "kind": "same",
+      "query": "cold start latency decision for the admin dashboard"
+    },
+    {
+      "mem": "m07266",
+      "lang": "en",
+      "kind": "same",
+      "query": "Docker config for the permissions matrix"
+    },
+    {
+      "mem": "m00623",
+      "lang": "en",
+      "kind": "same",
+      "query": "decision on percentage rollout for content moderation"
+    },
+    {
+      "mem": "m08338",
+      "lang": "en",
+      "kind": "same",
+      "query": "N+1 queries fixed in geolocation lookup"
+    },
+    {
+      "mem": "m09359",
+      "lang": "en",
+      "kind": "same",
+      "query": "pdf renderer dark theme contrast fix"
+    },
+    {
+      "mem": "m00609",
+      "lang": "en",
+      "kind": "same",
+      "query": "snapshot test noise fixed in the cart"
+    },
+    {
+      "mem": "m06559",
+      "lang": "en",
+      "kind": "same",
+      "query": "Terraform options for feature flags"
+    },
+    {
+      "mem": "m01149",
+      "lang": "en",
+      "kind": "same",
+      "query": "locale fallback issue in the audit log"
+    },
+    {
+      "mem": "m07841",
+      "lang": "en",
+      "kind": "same",
+      "query": "what to do with empty screens in onboarding"
+    },
+    {
+      "mem": "m00999",
+      "lang": "en",
+      "kind": "same",
+      "query": "Docker setup for the login form"
+    },
+    {
+      "mem": "m05577",
+      "lang": "en",
+      "kind": "same",
+      "query": "concurrent write race fixed in calendar sync"
+    },
+    {
+      "mem": "m08759",
+      "lang": "en",
+      "kind": "same",
+      "query": "verifying webhook signatures in analytics pipeline fix"
+    },
+    {
+      "mem": "m05079",
+      "lang": "en",
+      "kind": "same",
+      "query": "decision on repeated events after timeout in flags"
+    },
+    {
+      "mem": "m03640",
+      "lang": "en",
+      "kind": "same",
+      "query": "choice about optimistic locks in the session cache"
+    },
+    {
+      "mem": "m02025",
+      "lang": "en",
+      "kind": "same",
+      "query": "long-lived worker memory leak fixed in permissions"
+    },
+    {
+      "mem": "m00256",
+      "lang": "en",
+      "kind": "same",
+      "query": "oversized payloads rejected in the data import job"
+    },
+    {
+      "mem": "m09057",
+      "lang": "en",
+      "kind": "same",
+      "query": "empty state decision for geolocation lookup"
+    },
+    {
+      "mem": "m01816",
+      "lang": "en",
+      "kind": "same",
+      "query": "chat widget money rounding fix"
+    },
+    {
+      "mem": "m04772",
+      "lang": "en",
+      "kind": "same",
+      "query": "Terraform preference for the file uploader"
+    },
+    {
+      "mem": "m05149",
+      "lang": "en",
+      "kind": "same",
+      "query": "decision about unreliable integration tests in moderation"
+    },
+    {
+      "mem": "m04990",
+      "lang": "en",
+      "kind": "same",
+      "query": "Go settings for the translation catalog"
+    },
+    {
+      "mem": "m03865",
+      "lang": "en",
+      "kind": "same",
+      "query": "React config of the backup routine"
+    },
+    {
+      "mem": "m08446",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión sobre bloqueos mutuos de transacciones en pedidos"
+    },
+    {
+      "mem": "m06734",
+      "lang": "es",
+      "kind": "same",
+      "query": "cómo está construido el seguimiento de pedidos"
+    },
+    {
+      "mem": "m05365",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión sobre tope de concurrencia por tenant"
+    },
+    {
+      "mem": "m07134",
+      "lang": "es",
+      "kind": "same",
+      "query": "opciones de gRPC en el carrito"
+    },
+    {
+      "mem": "m03528",
+      "lang": "es",
+      "kind": "same",
+      "query": "se descubrió un rollback de migración fallido"
+    },
+    {
+      "mem": "m08879",
+      "lang": "es",
+      "kind": "same",
+      "query": "diseño del motor de cupones sobre Cloudflare"
+    },
+    {
+      "mem": "m02780",
+      "lang": "es",
+      "kind": "same",
+      "query": "límite de concurrencia por tenant en el router"
+    },
+    {
+      "mem": "m08231",
+      "lang": "es",
+      "kind": "same",
+      "query": "motor de cupones hecho con TypeScript"
+    },
+    {
+      "mem": "m09189",
+      "lang": "es",
+      "kind": "same",
+      "query": "ajustes de PostgreSQL para el widget de chat"
+    },
+    {
+      "mem": "m09012",
+      "lang": "es",
+      "kind": "same",
+      "query": "se encontró un backoff de reintentos en cron"
+    },
+    {
+      "mem": "m02252",
+      "lang": "es",
+      "kind": "same",
+      "query": "arreglo de datos desactualizados tras el deploy"
+    },
+    {
+      "mem": "m06905",
+      "lang": "es",
+      "kind": "same",
+      "query": "arreglo del rollout por porcentaje en informes"
+    },
+    {
+      "mem": "m02425",
+      "lang": "es",
+      "kind": "same",
+      "query": "cómo se arma el callback de OAuth"
+    },
+    {
+      "mem": "m07753",
+      "lang": "es",
+      "kind": "same",
+      "query": "patrón contra el desajuste de relojes en onboarding"
+    },
+    {
+      "mem": "m04681",
+      "lang": "es",
+      "kind": "same",
+      "query": "arreglo del vencimiento de tokens en informes"
+    },
+    {
+      "mem": "m06457",
+      "lang": "es",
+      "kind": "same",
+      "query": "corregir la pantalla vacía al resetear la contraseña"
+    },
+    {
+      "mem": "m00889",
+      "lang": "es",
+      "kind": "same",
+      "query": "diseño de la pasarela de push sobre S3"
+    },
+    {
+      "mem": "m09952",
+      "lang": "es",
+      "kind": "same",
+      "query": "se halló un deadlock en el limitador"
+    },
+    {
+      "mem": "m06642",
+      "lang": "es",
+      "kind": "same",
+      "query": "cargas demasiado grandes rechazadas en la importación"
+    },
+    {
+      "mem": "m06811",
+      "lang": "es",
+      "kind": "same",
+      "query": "patrón de redondeo de dinero en analítica"
+    },
+    {
+      "mem": "m04465",
+      "lang": "es",
+      "kind": "same",
+      "query": "bloqueo optimista detectado en la rutina de backup"
+    },
+    {
+      "mem": "m03074",
+      "lang": "es",
+      "kind": "same",
+      "query": "preferimos Nginx para restablecer contraseñas"
+    },
+    {
+      "mem": "m06581",
+      "lang": "es",
+      "kind": "same",
+      "query": "opciones de GraphQL para la caché de sesiones"
+    },
+    {
+      "mem": "m03187",
+      "lang": "es",
+      "kind": "same",
+      "query": "patrón para tests flaky en el perfil"
+    },
+    {
+      "mem": "m09080",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión sobre memory leak en el chat"
+    },
+    {
+      "mem": "m01170",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión sobre graceful shutdown en el onboarding"
+    },
+    {
+      "mem": "m08423",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión del locale por defecto en thumbnails"
+    },
+    {
+      "mem": "m08116",
+      "lang": "es",
+      "kind": "same",
+      "query": "configuración de k8s para el generador de miniaturas"
+    },
+    {
+      "mem": "m09761",
+      "lang": "es",
+      "kind": "same",
+      "query": "corrección de eventos repetidos tras timeout en analítica"
+    },
+    {
+      "mem": "m09373",
+      "lang": "es",
+      "kind": "same",
+      "query": "solución al pool agotado en el inventario"
+    },
+    {
+      "mem": "m09083",
+      "lang": "es",
+      "kind": "same",
+      "query": "cómo se arma el webhook de pagos"
+    },
+    {
+      "mem": "m03193",
+      "lang": "es",
+      "kind": "same",
+      "query": "backoff de reintentos arreglado en panel admin"
+    },
+    {
+      "mem": "m03967",
+      "lang": "es",
+      "kind": "same",
+      "query": "ajustes de Stripe en el login"
+    },
+    {
+      "mem": "m03622",
+      "lang": "es",
+      "kind": "same",
+      "query": "arquitectura del servicio de notificaciones con OpenTelemetry"
+    },
+    {
+      "mem": "m05673",
+      "lang": "es",
+      "kind": "same",
+      "query": "patrón de rollout gradual en el exportador"
+    },
+    {
+      "mem": "m07736",
+      "lang": "es",
+      "kind": "same",
+      "query": "arreglo de la firma de webhook en pagos"
+    },
+    {
+      "mem": "m05701",
+      "lang": "es",
+      "kind": "same",
+      "query": "preferimos Elasticsearch en el endpoint de salud"
+    },
+    {
+      "mem": "m05315",
+      "lang": "es",
+      "kind": "same",
+      "query": "diseño del formulario de login con OpenTelemetry"
+    },
+    {
+      "mem": "m02285",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión sobre concurrencia por tenant en reportes"
+    },
+    {
+      "mem": "m07296",
+      "lang": "es",
+      "kind": "same",
+      "query": "arquitectura del panel de admin con Python"
+    },
+    {
+      "mem": "m06198",
+      "lang": "es",
+      "kind": "same",
+      "query": "configuración de Stripe en la rutina de backup"
+    },
+    {
+      "mem": "m02822",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión del despliegue por porcentaje en facturación"
+    },
+    {
+      "mem": "m04707",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión de usar locks optimistas en permisos"
+    },
+    {
+      "mem": "m03717",
+      "lang": "es",
+      "kind": "same",
+      "query": "arreglo de cargas gigantes rechazadas en inventario"
+    },
+    {
+      "mem": "m03828",
+      "lang": "es",
+      "kind": "same",
+      "query": "configuración de Nginx del exportador de métricas"
+    },
+    {
+      "mem": "m05349",
+      "lang": "es",
+      "kind": "same",
+      "query": "preferimos FastAPI en el router de tenants"
+    },
+    {
+      "mem": "m05747",
+      "lang": "es",
+      "kind": "same",
+      "query": "hallazgo de foco atrapado en el api gateway"
+    },
+    {
+      "mem": "m09881",
+      "lang": "es",
+      "kind": "same",
+      "query": "cold start lento en la cola de emails"
+    },
+    {
+      "mem": "m06205",
+      "lang": "es",
+      "kind": "same",
+      "query": "patrón de redondeo de montos en el cargador"
+    },
+    {
+      "mem": "m02330",
+      "lang": "es",
+      "kind": "same",
+      "query": "decisión sobre paginación por cursor en websocket"
+    }
+  ]
+}

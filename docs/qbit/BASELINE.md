@@ -1259,6 +1259,807 @@ cd <work-dir>/fork/internal/qbit/eval && QBIT_JAY_M11_DB=<work-dir>/db/fork QBIT
   [QBIT_JAY_M11_COMPACT=1] ../../../../bin/fork.eval.test -test.run TestM11FindCandidatesStages -test.v
 ```
 
+## M4.1: query expansion, options measured (T1)
+
+Measurement only: nothing in the product changed. The experiment code is in
+`internal/qbit/eval/m41_*.go` (build tag `eval`); the E2 fixture and its
+fingerprint are untouched (`TestM41FixtureStable` pins them). Same 450 queries,
+same corpus (seed `20261128`), same store ranking. Date 2026-12-02.
+
+### What was compared
+
+- **Control.** `SearchPreviewsContext` as it is. Run on the fork and on
+  upstream `11521f4` (the eval files adapted as in T0.8): identical in every
+  group, at 1,000 and at 10,000 (recall@5 and MRR per direction equal to four
+  decimals). "Current fork" below is also "upstream".
+- **(a) Protocol only.** The agent step is a fixture,
+  `testdata/m41_agent_expansions.json` (fingerprinted; see
+  `testdata/README.md`): for each of the 231 Spanish queries, English
+  equivalents of the key terms and a few synonyms, written once by an LLM
+  (Claude, the agent of this task) acting as an agent that had just read the
+  description, from the query text alone (no memory text, no corpus generator
+  or lexicon, no search result), never regenerated. English queries are sent as
+  they are. Variants:
+  - **a1** description `expand`: query = Spanish text + English terms +
+    synonyms, `match_mode "any"` as the text asks.
+  - **a2** same text, the agent ignores the match-mode hint (default `all`).
+  - **a1k** description `expand_keywords` (adds "search with keywords, not
+    sentences"): as a1 with the Spanish function words left out.
+  - **a2k** a1k and the hint ignored.
+  - **a3** description `translate`: the agent writes the query in English only.
+- **(b) Local server expansion** (`m41_expand.go`, `m41_vocab.go`): drop Spanish
+  and English function words, trim punctuation, shorten words to a stem
+  (Spanish and English suffix rules, never under 4 letters), and OR each word
+  with the English words of a 218-entry Spanish to English software vocabulary
+  (embedded text; some entries are multi-word idioms such as
+  `mensajes fallidos = dead letter`, 166 matches in the E2 queries). Accent
+  folding is already done by the index (`trigram remove_diacritics 1`), so the
+  code only folds for table lookup. FTS5 has no per-term weights in `MATCH`, so
+  "originals weigh more" is done by policy:
+  - **append**: the store's own result first, untouched; expansion-only hits
+    fill the remaining slots up to 10.
+  - **sparse append**: append, but only when the original returned fewer than
+    five results (anything appended after five could not reach the top 5, so
+    recall@5 is the same and the second query is saved).
+  - **blend**: the expanded query alone, one bm25 ranking.
+  - **tiered**: append, then a third tier that fills with the expanded query as
+    an OR.
+- **(c) Both.** a1/a1k through the server expansion (c1/c4 blend, c5 append) and
+  a3 through stopwords and stems only (c3).
+
+The SQL of the experiment is a copy of the store's ranking with the `MATCH`
+expression as a parameter; `TestM41RawEquivalence` shows it returns the same
+ids in the same order as the store for 900 query/mode pairs.
+
+### E2, 10,000 memories, `match_mode` default (`all`)
+
+Cells are recall@5 / MRR. Direction is query language to memory language:
+69 queries es→en, 162 es→es, 138 en→en, 81 en→es.
+
+| Variant | es→en | es→es | en→en | en→es | Zero results |
+| --- | --- | --- | --- | --- | --- |
+| Current fork = upstream | 0.0 % / 0.000 | 73.5 % / 0.672 | 69.6 % / 0.640 | 8.6 % / 0.058 | 44.0 % |
+| (a1) description `expand`, any | 0.0 % / 0.000 | 43.8 % / 0.372 | 69.6 % / 0.640 | 8.6 % / 0.058 | 23.3 % |
+| (a2) same, hint ignored | 0.0 % / 0.000 | 8.0 % / 0.063 | 69.6 % / 0.640 | 8.6 % / 0.058 | 71.1 % |
+| (a1k) `expand_keywords`, any | 71.0 % / 0.496 | 90.1 % / 0.774 | 69.6 % / 0.640 | 8.6 % / 0.058 | 23.3 % |
+| (a2k) a1k, hint ignored | 0.0 % / 0.000 | 9.3 % / 0.074 | 69.6 % / 0.640 | 8.6 % / 0.058 | 70.4 % |
+| (a3) `translate`, English only | 63.8 % / 0.592 | 13.6 % / 0.105 | 69.6 % / 0.640 | 8.6 % / 0.058 | 52.9 % |
+| (b) stopwords only, append | 0.0 % / 0.000 | 93.2 % / 0.863 | 84.1 % / 0.781 | 13.6 % / 0.083 | 29.1 % |
+| (b) full, append (= sparse) | 79.7 % / 0.582 | 96.3 % / 0.897 | 84.1 % / 0.781 | 18.5 % / 0.133 | 19.8 % |
+| (b) full, blend | 79.7 % / 0.647 | 95.7 % / 0.876 | 84.1 % / 0.789 | 18.5 % / 0.133 | 19.8 % |
+| (b) full without idioms, append | 58.0 % / 0.410 | 96.3 % / 0.897 | 84.1 % / 0.781 | 18.5 % / 0.133 | 21.6 % |
+| (b) full without idioms, blend | 58.0 % / 0.473 | 96.3 % / 0.883 | 84.1 % / 0.789 | 18.5 % / 0.133 | 21.6 % |
+| (b) full, tiered | 94.2 % / 0.665 | 98.8 % / 0.912 | 99.3 % / 0.905 | 45.7 % / 0.347 | 0.2 % |
+| (c4 = c1) a1k + (b) full, blend | 71.0 % / 0.521 | 87.7 % / 0.737 | 84.1 % / 0.789 | 18.5 % / 0.133 | 17.3 % |
+| (c5) a1k + (b) full, append | 71.0 % / 0.496 | 90.1 % / 0.774 | 84.1 % / 0.781 | 18.5 % / 0.133 | 17.3 % |
+| (c3) a3 + stopwords and stems, blend | 68.1 % / 0.635 | 20.4 % / 0.173 | 84.1 % / 0.789 | 18.5 % / 0.133 | 43.1 % |
+
+At 1,000 memories the shape is the same: current fork es→en 0.0 %, es→es
+73.5 % / 0.728, en→en 69.6 % / 0.685; (b) full append 79.7 % / 0.744, 96.3 % /
+0.957, 84.1 % / 0.826; (b) full blend 79.7 % / 0.761, 96.3 % / 0.960, 84.1 % /
+0.830; without idioms 58.0 % es→en; tiered 98.6 % / 0.900 es→en; a1k 97.1 % /
+0.816 es→en and 98.1 % / 0.941 es→es; a3 63.8 % / 0.630 es→en and 13.6 % es→es.
+Default `any` mode at 10,000: the current fork gives es→es 49.4 % / 0.448 and
+en→en 60.1 % / 0.536; (b) full blend gives 88.3 % / 0.749 and 99.3 % / 0.908,
+es→en 69.6 %; append and tiered change nothing there because the original
+query already fills ten slots.
+
+### Same-language check, query by query
+
+Counting, among the 300 same-language queries, how many the control found in
+the top 5 that a variant no longer does ("lost") and the reverse ("gained"),
+at 10,000, default mode:
+
+| Variant | Lost | Gained | Sub-groups worse than the control |
+| --- | --- | --- | --- |
+| (b) append, sparse | 0 | 57 | none (the original results are a prefix of the output) |
+| (b) tiered | 0 | 82 | none |
+| (b) blend | 1 | 57 | es `kw`: recall@5 100 % to 98.8 %, MRR 0.901 to 0.865 |
+| (a1) | 48 | 0 | es→es 73.5 % to 43.8 % |
+| (a1k) | not counted | not counted | es `kw`: recall@5 100 % to 87.7 %, MRR 0.901 to 0.745 (es `same` 46.9 % to 92.6 %) |
+| (a3) | 102 | 5 | es→es 73.5 % to 13.6 % |
+| (c4) blend | 18 | 61 | es→es 73.5 % to 87.7 % in aggregate, es `kw` as in a1k |
+
+### Findings behind the numbers
+
+- **Short words send the query to a different search.** `mem_search` runs a
+  `LIKE` scan ordered by recency, not FTS5 with bm25, when any word of the
+  query is shorter than three letters (`de`, `la`, `el`, `en`, `un`, `y`, and
+  English `we`, `in`, `of`). 536 of the 900 E2 query/mode pairs (59.6 %) take
+  that path: every natural Spanish sentence does. That is why a1 (the agent
+  keeps the Spanish sentence and adds English terms) scores 0.0 % es→en: its
+  query still carries `de la en el`.
+- **Function words also have to match.** With the default AND, `what did we
+  find about ...` requires `what` and `did` in the memory. Dropping function
+  words alone, with no translation, lifts same-language search at 10,000:
+  es→es 73.5 % to 93.2 % (MRR 0.672 to 0.863) and en→en 69.6 % to 84.1 % (MRR
+  0.640 to 0.781), 52 queries gained, none lost. It is the largest
+  same-language gain and has nothing to do with language.
+- **The trigram index already does most of what a stemmer would**, in one
+  direction: a query word matches any text that contains it, so a longer query
+  word misses a shorter memory word (`mensajes` against `mensaje`). The stemmer
+  shortens the query word; on top of stopwords it adds 0.6 points on es→es and
+  4.9 on en→es at 1,000, nothing on en→en.
+- **Protocol-only works only when the agent follows three instructions at
+  once** (keywords instead of a sentence, English terms added, `match_mode
+  "any"`): a1k 71.0 %, a1 0.0 %, a2 and a2k 0.0 %, a3 63.8 % but at the price
+  of Spanish memories (es→es 13.6 %). The result swings from 0 % to 71 % with
+  the agent's compliance, which this experiment can only simulate.
+- **Adding the agent to the server does not add recall at 10,000** (c4 71.0 %
+  against 79.7 % for (b) alone): the agent's English terms and synonyms make a
+  long OR that ranks noise ahead of the target. At 1,000 it does add (98.6 %
+  against 79.7 %).
+
+### S5: description tokens
+
+`tools/list` is 30,362 bytes for 23 tools; the `mem_search` definition is 1,743
+bytes. No Claude tokenizer is available offline: tokens below are characters
+divided by four, an estimate.
+
+| Description text | Chars | ≈ tokens | Description growth | `mem_search` tool growth | `tools/list` growth |
+| --- | --- | --- | --- | --- | --- |
+| Current | 171 | 43 | 0 % | 0 % | 0 % |
+| `expand`, appended sentence | 346 | 87 | +102.3 % | +10.0 % (10.04 %) | +0.58 % |
+| `expand`, tightened rewrite | 180 | 45 | +5.3 % | +0.5 % | +0.03 % |
+| `expand_keywords`, appended | 383 | 96 | +124.0 % | +12.2 % | +0.70 % |
+| `expand_keywords`, tightened rewrite | 185 | 46 | +8.2 % | +0.8 % | +0.05 % |
+| `translate`, appended | 250 | 63 | +46.2 % | +4.5 % | +0.26 % |
+| `translate`, tightened rewrite | 145 | 36 | -15.2 % | -1.5 % | -0.09 % |
+
+Read literally ("the description"), any appended sentence is far over 10 %,
+because the description is only about 43 tokens; only a rewrite that shortens
+the existing sentence stays under it, and then the agent behaviour measured
+above is an assumption about a shorter text. Read as the cost of the tool
+definition or of `tools/list`, every variant is at or under 10 % (the appended
+`expand` sentence by 0.04 points over). The exact texts are `DescCurrent`,
+`DescExpand*` and `DescTranslate*` in `m41_agent.go`.
+
+### S4: latency of `mem_search`, 10,000 memories, store level
+
+WSL2 Ubuntu on ext4, Go 1.26.11, FTS compacted as in M11 (26 to 3 segments),
+fork variants interleaved over 3 rounds after a warm-up, upstream run in the
+same session right after (Engram `11521f4`, its store call, no compaction).
+p95 in ms, the last of three sessions; the other two differ by 0.1 to 1 ms for
+every row (append on the M11 workload: 16.58, 17.13, 17.04; Engram 35.46,
+34.51, 35.08). "vs Engram" is the M11 gate: at least 50 % below.
+
+| Variant | M11 workload p95 (300 queries) | vs Engram | E2 workload p95 (450 queries) | vs Engram |
+| --- | --- | --- | --- | --- |
+| Engram `11521f4` | 35.08 | | 43.36 | |
+| Current fork | 12.43 | -64.6 % | 13.31 | -69.3 % |
+| (b) full, blend | 12.80 | -63.5 % | 18.97 | -56.2 % |
+| (b) full, append | 17.04 | -51.4 % | 29.07 | -32.9 % |
+| (b) full, sparse append | 15.54 | -55.7 % | 28.35 | -34.6 % |
+| (b) full, tiered | 17.18 | -51.0 % | 29.38 | -32.2 % |
+| (c4) a1k + blend | 12.53 | -64.3 % | 30.71 | -29.2 % |
+| (c5) a1k + append | 17.05 | -51.4 % | 42.72 | -1.5 % |
+| (a1k) store call only | 12.54 | -64.3 % | 42.11 | -2.9 % |
+
+The M11 workload is English one-to-three-word queries (a quarter in `any`
+mode), the one the gate was measured on. The E2 workload is not a gate: it is
+the realistic mix, 44 % of it Spanish or sentence queries that today return
+nothing quickly. Append pays for the second query; sparse append saves it when
+the first one already fills five slots. a1k alone costs 3.2 times the fork on
+the E2 workload because the agent's long OR queries are slow in the store
+itself: protocol-only is not free in latency either. On Windows (where the
+experiment was developed) the ratios are similar with larger absolute numbers
+(fork 35.4 ms p95 on the M11 workload). Through MCP and at 100,000 memories:
+not measured.
+
+### Verdict per option
+
+| Option | S2 (es→en at least 50 %) | S3 (same language not worse) | S4 (gate) | S5 (description) |
+| --- | --- | --- | --- | --- |
+| (a) a1, a2, a2k | No: 0.0 % | No: es→es 73.5 % to 43.8 / 8.0 / 9.3 % | Same as the fork on the M11 workload | Over 10 % unless rewritten shorter |
+| (a) a1k | Yes: 71.0 % (97.1 % at 1,000), only if the agent follows three hints | Aggregate yes (90.1 %); es `kw` MRR 0.901 to 0.745 | M11 yes; E2 workload -2.9 % | +8.2 % rewritten, +124 % appended |
+| (a) a3 | Yes: 63.8 % | No: es→es 13.6 % | M11 yes | -15.2 % rewritten |
+| (b) append, sparse | Yes: 79.7 % (58.0 % without idioms) | Yes, by construction and measured (0 lost; every same-language sub-group equal or better) | M11: -51.4 % / -55.7 % | 0 % (no change) |
+| (b) blend | Yes: 79.7 %, better MRR (0.647) | Aggregate yes; es `kw` MRR -0.036, 1 query lost | M11 -63.5 %, E2 -56.2 % | 0 % |
+| (b) tiered | Yes: 94.2 % | Yes (0 lost) | M11 -51.0 % | 0 %; but zero results fall from 44.0 % to 0.2 % |
+| (c) | Yes: 71.0 % at 10,000, less than (b) alone | As a1k | E2 workload -1.5 % to -29 % | As (a) |
+
+### Recommendation
+
+**(b), server side, with the sparse-append policy; no change to the `mem_search`
+description for now.** It is the only option that meets S2 to S5 without
+depending on the agent:
+
+- S2: es→en recall@5 goes from 0 % to 79.7 % (58.0 % with single-word entries
+  only).
+- S3: the original results stay a prefix of the output, so same-language
+  recall@5 and MRR cannot drop (measured: 0 lost, 57 gained). Dropping function
+  words alone adds 19.7 points es→es and 14.5 points en→en at 10,000.
+- S4: -55.7 % against Engram on the M11 workload where the gate is -50 %.
+- S5: the description does not grow.
+
+Protocol-only is cheaper to build but ranges from 0 % to 71 % with the agent's
+compliance, hurts Spanish memories when the agent writes English (a3), and
+fails S5 if the description is read literally. Both together is slower and, at
+10,000 memories, no better than (b) alone.
+
+Why not blend, which has the better MRR across (0.647 against 0.582 es→en) and
+the best latency: it can rank a table or stem alternative above the exact hit
+(es `kw` MRR 0.901 to 0.865), which S3 forbids for same-language queries. It is
+the fallback if the latency of append becomes a problem. Tiered adds 14.5
+points of es→en recall@5 over append and lifts en→es to 45.7 %, but it changes
+what a miss looks like (an agent that today reformulates after an empty result
+would now always receive something): it needs the user's decision, not a quiet
+default.
+
+Cheap and measured, worth doing first whatever else is chosen: apply the
+function-word removal and punctuation trimming to every query.
+
+### Not verified here
+
+- **The vocabulary is not held out.** It was written once, from general
+  software vocabulary, after the 231 Spanish queries had been read (to write the
+  agent expansions), and without opening the generator or its lexicon. The 218
+  entries cover 83.4 % of the Spanish content words of the E2 queries (946 of
+  1,134; the rest are mostly names spelled the same in both languages, plus
+  `gestión`, `ciclo`, `salud`, `política`, `invalidación`, `manejo`, which the
+  table lacks). Without the multi-word idioms the es→en score is 58.0 %, still
+  over the target but with 8 points of margin. The real recall on real Spanish
+  memories, and on vocabulary the table did not see, is unknown; the E2 corpus
+  is synthetic and uses a closed lexicon.
+- **The agent is simulated by the same model family that wrote the E2
+  fixture.** A real agent may ignore the hints (a2, a2k) or follow them better
+  or worse; no real agent was run.
+- **Only the store level was timed**, on one machine, for 10,000 memories; not
+  through MCP, not at 100,000, not on a real database. The gate comparison uses
+  Engram measured in a separate process a few minutes apart; run-to-run
+  variation is up to 10 %, so append at -51.4 % on the M11 workload is at the
+  edge of the gate, sparse append (-55.7 %) is less so.
+- **Tokens are characters divided by four**, not a tokenizer count.
+- The en→es direction was measured but not designed for: the table only goes
+  Spanish to English, and the gains there (8.6 % to 18.5 %) come from function
+  words and stems.
+- Eval and experiment code only: no test of the product binary, no MCP change.
+
+### Reproduce
+
+From the repository root, with `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR` and
+`PI_CODING_AGENT_DIR` pointing at a temporary directory and
+`QBIT_JAY_NO_IMPORT=1`:
+
+```sh
+go test -tags eval -run 'TestM41FixtureStable|TestM41Plan|TestM41RawEquivalence|TestM41Tokens|TestM41Coverage' -v ./internal/qbit/eval/
+QBIT_JAY_EVAL_SIZES=1000,10000 go test -tags eval -run 'TestM41Compare|TestM41Agent|TestM41Both|TestM41Lean' -v -timeout 6000s ./internal/qbit/eval/
+# latency, from WSL on the Linux filesystem (about 6 minutes at 10,000):
+QBIT_JAY_M41_LAT=1 go test -tags eval -run TestM41Latency -v ./internal/qbit/eval/
+```
+
+`TestM41Compare` at 10,000 takes about 30 minutes on Windows (the `LIKE` path
+is slow): start it with `nohup` and read the log. The upstream control and the
+upstream latency used the same eval files with the store import path rewritten
+and only `corpus.go`, `lexicon*.go`, `load.go`, `e2.go` plus a small test.
+
+### M4.1 gate: held-out validation of the vocabulary (2026-12-02)
+
+User condition: implement (b) only if it gives at least 50 % recall@5 on Spanish
+queries over English memories that the table had not seen. The set is
+`testdata/e2_heldout_queries.json` (commit `8e2d14f`, written by an independent
+worker without seeing the table: 150 es→en, 50 es→es, 50 en→en, memories
+outside the 150 of the E2 fixture, pinned by `TestHeldoutFixture`). The table
+and the expansion code are exactly those of `17d1f23` (`git diff` empty);
+measured once with `TestM41Heldout`, 10,000 memories, default match mode, same
+store ranking as the other M4.1 runs.
+
+| Variant | es→en recall@5 / MRR | es→es | en→en | Overall | Zero results |
+| --- | --- | --- | --- | --- | --- |
+| Current fork = upstream | 0.0 % / 0.000 | 40.0 % / 0.372 | 52.0 % / 0.520 | 18.4 % / 0.178 | 74.0 % |
+| (b) function words only, sparse append | 2.0 % / 0.017 | 58.0 % / 0.496 | 54.0 % / 0.540 | 23.6 % / 0.217 | 68.4 % |
+| **(b) full, sparse append** | **46.0 % / 0.402** | 74.0 % / 0.636 | 68.0 % / 0.670 | 56.0 % / 0.503 | 37.6 % |
+| (b) full, blend | 46.0 % / 0.418 | 80.0 % / 0.720 | 68.0 % / 0.660 | 57.2 % / 0.527 | 37.6 % |
+| (b) full, tiered | 84.7 % / 0.658 | 80.0 % / 0.700 | 98.0 % / 0.950 | 86.4 % / 0.725 | 1.2 % |
+
+**The gate fails: 46.0 % is under 50 %** (E2 had 79.7 %). No query lost its
+previous top-5 result in any variant. The upstream control was not re-run on
+this set; on E2 it is identical to the fork.
+
+Why: of the 666 Spanish content words in the 150 cross queries the table
+covers 340 (51.1 %). Part of the rest is not a gap (English loanwords such as
+`router`, `webhook`, `widget`, `cron`, `callback`, `tenant`, `oauth`, `sync`,
+which already match the English memory). The real gaps are everyday Spanish
+words and inflections the table had no entry for: `lenta/lento`, `muertos`,
+`rechazo`, `buscador`, `renderizador`, `credenciales`, `horario(s)/huso(s)`,
+`enmascarar`, `desactualizados/desincronizados`, `intermitentes`, `invalidar`,
+`limpiar`, `llave`, `montos`, `reseteo`, `rotar`, `rompen/roto`, `saturada`,
+`tope`, `transacciones`, `valores`, `viejos`, `ciclo`, `salud`, `política`,
+`manejar`, `recuperar`, `presión`, `optimista`, `suave`, `tiempo`, `dinero`,
+`cobro`, `cierre`, `vida`. Under AND one missing concept loses the query.
+
+Options (not implemented):
+
+1. Grow the table from these words and validate on a **new** held-out set
+   (this one becomes a development set once its words are used). Expect more
+   table, same maintenance cost, and a number that again has to be measured.
+2. Sparse append with the OR tier (tiered): **84.7 %** on the same set with the
+   same table, because one unknown word no longer kills the query. Cost: an
+   empty result becomes a filled one (zero results 74.0 % to 1.2 %); needs the
+   user's decision, recall@5 and MRR of same-language queries also rise (en→en
+   52.0 % to 98.0 %), no query lost its top 5.
+3. Protocol hint plus keywords (a1k): not measured on this set (it needs agent
+   expansions written for it, and the agent's compliance is the risk found at
+   T1).
+4. Embeddings (Fase 2 M4 option 2): out of scope for M4.1.
+5. Ship only the function-word fix (separate, measured commit the user already
+   approved): es→es 40.0 % to 58.0 %, en→en 52.0 % to 54.0 % on this set, but
+   es→en stays about 0 %.
+
+### M4.1 implemented: function words (A) and tiered expansion (B)
+
+User decision L5: tiered expansion with every appended result marked, together
+with the function-word fix, then measure speed and validate on a second
+held-out set (the parent runs it). Commits on `feat/m41-query-expansion`:
+`ac19ecf` (A), `cb0e527` and `b34ad72` (B). Vocabulary: exactly the table of
+`17d1f23` (`internal/qbit/queryexpand/vocab_es_en.txt`, hash pinned in
+`TestVocabIsTheMeasuredOne`; `TestM41ProductMatchesTheMeasuredExperiment`
+compares the product's expansion with the measured experiment on all 700 E2
+and held-out queries).
+
+What shipped:
+
+- **(A)** `queryexpand.Clean` drops Spanish and English function words and the
+  punctuation around words before the query is built, in `SearchContext` and
+  `SearchPreviewsContext`. A word under three letters that is not a function
+  word (`go`, `db`) still takes the substring fallback; a topic-key lookup keeps
+  the query as written; a query with nothing to clean is built exactly as before.
+- **(B)** `store.SearchExpandMode` (`QBIT_JAY_SEARCH_EXPAND=auto|off`,
+  `ENGRAM_SEARCH_EXPAND` fallback, default auto): when the query as written
+  returns no result or one, up to the limit: tier 2 `match: expanded` (only if
+  the vocabulary translated a word; all words stemmed and with their English
+  alternatives, required; with `match_mode any` the OR form), tier 3
+  `match: approximate` (any of those words; `all` mode only). Original results
+  first and untouched, appended ones never repeat them. Marker: `match` in the
+  HTTP search JSON (full and compact) and the structured MCP results, a
+  `| match: ...` suffix and a closing explanation in the MCP text, a suffix on
+  the CLI line. `off`: no appended result, no marker anywhere. Tool description
+  and input schema unchanged; the agent contract gained one guarantee line and
+  was regenerated.
+
+#### Before and after, 10,000 memories, `match_mode` all, recall@5 / MRR
+
+Fork before M4.1 = upstream (identical, T0.8/T1). Held-out set: `e2_heldout_queries.json`,
+150 es→en, 50 es→es, 50 en→en. "Zero" is the share of queries with no result.
+
+| Set / group | Before (upstream) | (A) function words | (A) + (B) |
+| --- | --- | --- | --- |
+| E2 es→en (69) | 0.0 % / 0.000 | 0.0 % / 0.000 | **78.3 % / 0.591** |
+| E2 es→es (162) | 73.5 % / 0.672 | 93.2 % / 0.869 | 98.8 % / 0.915 |
+| E2 en→en (138) | 69.6 % / 0.640 | 84.1 % / 0.785 | 99.3 % / 0.908 |
+| E2 en→es (81) | 8.6 % / 0.058 | 13.6 % / 0.083 | 45.7 % / 0.347 |
+| E2 overall (450) | 49.3 % / 0.449 | 61.8 % / 0.569 | 86.2 % / 0.761 |
+| E2 zero results | 44.0 % | 29.1 % | 0.2 % |
+| Held-out es→en (150) | 0.0 % / 0.000 | 2.0 % / 0.017 | **82.7 % / 0.642** |
+| Held-out es→es (50) | 40.0 % / 0.372 | 66.0 % / 0.620 | 88.0 % / 0.823 |
+| Held-out en→en (50) | 52.0 % / 0.520 | 54.0 % / 0.530 | 98.0 % / 0.940 |
+| Held-out overall (250) | 18.4 % / 0.178 | 25.2 % / 0.240 | 86.8 % / 0.738 |
+| Held-out zero results | 74.0 % | 68.0 % | 0.8 % |
+
+Both the E2 es→en (78.3 %) and the held-out es→en (82.7 %) clear the 50 % of
+S2. Share of the returned results that carry a marker (all queries of the set,
+`all` mode): E2 4.0 % expanded and 77.3 % approximate, held-out 10.1 % and
+82.4 %. Once the expansion runs it fills to the limit, so most of what it
+appends is the loose tier. `match_mode any`: E2 and held-out unchanged by (B)
+(the original `any` query already returns two or more results), (A) alone
+takes E2 from 37.1 % / 0.329 to 70.9 % / 0.643 and the held-out set from
+12.4 % / 0.119 to 51.6 % / 0.463.
+
+**No query lost its top-5 result**, per query, both modes: before to (A), 0 of
+450 E2 and 0 of 250 held-out queries, in `all` and in `any` mode; (A) to (A)+(B),
+0 of the same 1,400 query/mode pairs; before to (A)+(B), 0 (gained: E2 166
+`all` and 152 `any`, held-out 171 and 98). Dumps compared with
+`TestM41DumpRanks` on the tree before (A) (`2080842`) and after.
+
+#### Why the expansion runs only for 0 or 1 results
+
+First implementation (fill up to the limit whenever the original returned
+fewer results than the limit): **the S4 gate failed**. WSL, 10,000 memories,
+compacted, store level, M11 workload (300 queries), p95 in ms, Engram `11521f4`
+measured in the same session:
+
+| Tree | p95 | vs Engram |
+| --- | --- | --- |
+| Before M4.1 (`2080842`) | 13.61 / 13.43 | -64 % |
+| (A) only (`QBIT_JAY_SEARCH_EXPAND=off`) | 12.28 / 12.44 | -67 % |
+| (A) + (B), every search under the limit, first version | 25.44 / 24.74 | -33 % (fail) |
+| same, tier queries select ids only, no stem-only expanded tier, one bm25 | 18.41 / 18.20 | -46 % / -45 % (fail) |
+
+Profile (pprof, 2 rounds): 38.5 s of the 56 s spent in `SearchPreviewsContext`
+were the tier queries; inside them FTS5 iteration of the union of the loose
+terms (`_fts5ExprNodeNext`, 27 s) and `bm25` (22 s). A tier costs about as much
+as the query itself (compacted index, queries returning fewer than five
+results: original p50/p95 5.98 / 11.33 ms, AND tier 5.62 / 13.51, OR tier
+7.29 / 16.49); 21 % of the M11 queries return one to four results, so the
+slowest 5 % are all tiered. Tried and rejected: filtering by the FTS `project`
+column (slower, 17.5 / 18.7 ms), `ORDER BY bm25` only (-7 % on the OR tier),
+`ORDER BY rank` (-14 %), neither enough. The remaining lever is how often the
+tiers run, so the trigger was made a floor:
+
+| Expand when the original returned fewer than | M11 p95 (Engram 35.30) | vs Engram | E2 es→en / held-out es→en recall@5 | E2 / held-out overall |
+| --- | --- | --- | --- | --- |
+| 1 (none) | 12.09 | -65.8 % | 52.2 % / 76.7 % | 82.0 % / 82.8 % |
+| **2 (none or one), shipped** | 13.79 | -60.9 % | 78.3 % / 82.7 % | 86.2 % / 86.8 % |
+| 3 | 18.26 | -48.3 % (fail) | 85.5 % / 83.3 % | 87.3 % / 87.2 % |
+| 5 | 19.74 | -44.1 % (fail) | 92.8 % / 84.0 % | 88.4 % / 87.6 % |
+
+#### S4, final, shipped code
+
+WSL2 Ubuntu, ext4, Go 1.26.11, 10,000 memories, FTS compacted (26 to 3 segments),
+3 interleaved rounds after a warm-up, two sessions, upstream measured right
+after each (its own store call, no compaction). p95 in ms.
+
+| Workload | Session | Engram | (A) only | (A) + (B) | (A) + (B) vs Engram |
+| --- | --- | --- | --- | --- | --- |
+| M11 (300 queries; gate) | 1 | 33.81 | 11.86 | 13.53 | **-60.0 %** |
+| M11 | 2 | 37.62 | 13.31 | 15.51 | **-58.8 %** |
+| E2 (450 queries) | 1 | 41.62 | 13.15 | 54.90 | +31.9 % |
+| E2 | 2 | 44.41 | 13.50 | 59.77 | +34.6 % |
+
+The gate (M11 workload, at least 50 % below Engram) holds with 9 to 10 points
+of margin. The E2 workload is not a gate, but it is the realistic Spanish mix:
+many of its queries trigger the expansion (up to three queries each),
+so its p95 is above Engram's, whose search returns nothing quickly for them.
+That is the price of the 0.2 % zero-result rate; `QBIT_JAY_SEARCH_EXPAND=off`
+removes it (E2 p95 13.2 ms).
+
+#### Checks
+
+- `GOTOOLCHAIN=local go build ./...` and `go vet ./...`: clean (Windows and WSL).
+- WSL (Ubuntu, Linux-fs copy with a git repository): `internal/qbit/...`,
+  `internal/mcp`, `internal/server`: all pass. `internal/store`: all pass but
+  `TestStartupCancellationOwnedLockEOF`; `cmd/qbit-jay`: all pass but
+  `TestDoctorClosedSpaceSeverity`, `TestDoctorHostSessionLifecycle`,
+  `TestDoctorHostSessionLeavesUninitializedDirectoryUntouched`,
+  `TestHostBindingDataDirHonorsEnvOverride`,
+  `TestClaudeSessionContextConfirmedBinding` and
+  `TestClaudeSessionContextEscapesIdentityAndSkipsPi`. The same seven fail on
+  the tree before (A) in the same environment, so they are not caused by M4.1.
+- Deadcode ratchet (`scripts/deadcode-ratchet.sh`, WSL): no newly unreachable
+  functions.
+- Existing tests changed: the topic-key preview test queried `without topic`
+  (a function word); it now queries `nil topic`. `TestPiInputDependencyCopy`
+  copies the vocabulary file with the Go sources.
+
+#### Not verified
+
+- The second held-out set (`e2_heldout2_queries.json`) is not run here; the
+  vocabulary was not edited after the first one.
+- Store level only: not through the MCP handler, not at 100,000 memories, not
+  on a real database. One machine, two sessions.
+- Recall is measured for the target memory only; the precision of the
+  approximate results (what else is returned) is not measured. They are 77 to
+  82 % of the appended results.
+- Match mode `any` does not benefit: a Spanish query in `any` mode matches
+  something in nearly every memory, so the expansion rarely runs (es→en 1.4 %
+  E2, 24.0 % held-out).
+- The E2 workload p95 is 32 to 35 % above Engram's, as noted.
+- Pi plugin and HTTP clients were not run against the new field; it is additive
+  and absent when no result is marked.
+
+#### Reproduce
+
+```sh
+# before/after per group and marker share (QBIT_JAY_SEARCH_EXPAND=off|auto):
+QBIT_JAY_M41_PRODUCT=1 go test -tags eval -run 'TestM41Product$' -v ./internal/qbit/eval/
+# per-query ranks of two trees, then compare the files (no query may lose its top 5):
+QBIT_JAY_M41_RANKS=<file> go test -tags eval -run TestM41DumpRanks ./internal/qbit/eval/
+# latency, from WSL on the Linux filesystem; floor with QBIT_JAY_EVAL_EXPAND_BELOW:
+QBIT_JAY_M41_LAT=1 QBIT_JAY_M41_LAT_ONLY=product go test -tags eval -run TestM41Latency -v ./internal/qbit/eval/
+QBIT_JAY_M41_TIERCOST=1 go test -tags eval -run TestM41TierCost -v ./internal/qbit/eval/
+```
+
+### M4.1 second held-out set and precision of the appended results
+
+Final validation. `testdata/e2_heldout2_queries.json` (merge `722ec67`): written
+by an independent worker without the vocabulary or any earlier query, 150 es→en,
+50 en→en, 50 es→es, memories disjoint from the E2 fixture and from the first
+held-out set. Vocabulary and product code exactly as shipped (`1ced591`);
+nothing edited after seeing the numbers. 10,000 memories, store level, default
+match mode `all`, limit 10 (shipped trigger: the expansion runs when the query
+as written returns 0 or 1 results).
+
+#### Second held-out set: recall@5 / MRR (zero-result rate)
+
+| Group | Upstream (before M4.1) | (A) only (`QBIT_JAY_SEARCH_EXPAND=off`) | (A) + (B) |
+| --- | --- | --- | --- |
+| es→en (150) | 0.0 % / 0.000 | 0.7 % / 0.007 (84.7 %) | **65.3 % / 0.479** (0.0 %) |
+| es→es (50) | 4.0 % / 0.040 | 14.0 % / 0.140 (80.0 %) | 66.0 % / 0.525 (0.0 %) |
+| en→en (50) | 20.0 % / 0.185 | 24.0 % / 0.220 (74.0 %) | 94.0 % / 0.847 (4.0 %) |
+| Overall (250) | 4.8 % / 0.045 | 8.0 % / 0.076 (81.6 %) | 71.2 % / 0.562 (0.8 %) |
+
+The "before" column is computed from the per-query ranks of the tree before
+(A) (`2080842`); its zero-result rate was not recorded. Share of returned
+results that carry a marker, (A)+(B): 4.8 % `expanded` and 90.5 %
+`approximate` overall (es→en 7.1 % and 88.0 %, es→es 2.1 % and 95.1 %, en→en
+0.2 % and 93.3 %). `match_mode any`, overall: before 6.8 % / 0.061, (A) only
+44.4 % / 0.345, (A)+(B) 44.8 % / 0.346 (es→en 21.3 %, es→es 70.0 %, en→en
+90.0 %).
+
+**S2 holds on unseen queries: es→en 65.3 % (at least 50 %), the lowest of the
+three sets**:
+
+| Set | es→en recall@5 / MRR (A)+(B) |
+| --- | --- |
+| E2 (vocabulary written after reading it) | 78.3 % / 0.591 |
+| First held-out | 82.7 % / 0.642 |
+| Second held-out | 65.3 % / 0.479 |
+
+The vocabulary knows 49.1 % of the Spanish content words of this set's es→en
+queries (309 of 629; 51.1 % on the first set). Spanish words it lacks that
+recur here: `lento/lentas`, `reseteo`, `nombres`, `muertos`, `rotar/roto`,
+`intermitente(s)`, `interbloqueo`, `interruptor`, `sensible(s)`, `sanear/saneado`,
+`horario`, `huso`, `limpiar`, `montos`, `buscador`, `renderizador`,
+`pantalla(s)`, `salud`, `ciclo`, `manejar`, `invalidar`, `acceso`, `cobro`,
+`dinero`; English loanwords in the queries (`cron`, `router`, `callback`,
+`gateway`, `runner`, `oauth`, `flags`) match the English memory directly. The
+table was not edited.
+
+#### No query lost its top-5 result, second set
+
+| Step | `all` mode | `any` mode |
+| --- | --- | --- |
+| before M4.1 to (A) | 0 lost, 8 gained | **2 lost**, 96 gained |
+| (A) to (A)+(B) | 0 lost, 158 gained | 0 lost, 1 gained |
+| before M4.1 to (A)+(B) | 0 lost, 166 gained | 2 lost, 97 gained |
+
+The two `any`-mode losses come from (A), not from (B):
+`decisión sobre CORS en el pipeline de analítica` (es→en, rank 1 before, 9
+after) and `preferimos Nginx para restablecer contraseñas` (es→es, rank 4
+before, outside the top 10 after). With function words dropped, an `any`
+query is ranked by its content words only: before, the short words (`en`) sent
+the first query to the recency scan and `para` counted as a term. E2 and the first
+held-out set had 0 losses in `any` mode (0 of 700 pairs), so the total over the
+three sets is 2 of 1,900 query/mode pairs, both in `any` mode. Not fixed here (no product changes in this step).
+
+#### Precision of the appended results: a proxy, not relevance
+
+The generator knows every memory's topic. For each query whose results include
+an appended result, the test counts the appended results whose memory has the
+**same topic as the target** and compares with a random baseline: the share of
+the other memories of the same project (the search is project-scoped) that
+have the target's topic. **This is a proxy.** A same-topic result is not
+necessarily relevant to the query, a different-topic one is not necessarily
+wrong, and the target's topic is the only ground truth. It shows whether the
+appended results are better than a random pick, not how many are useful.
+`TestM41Precision`, 10,000 memories, `all` mode, limit 10, shipped trigger.
+
+| Set | Tier | Queries with appended results | Appended results | Same topic as target | Random baseline | Lift |
+| --- | --- | --- | --- | --- | --- | --- |
+| E2 | expanded | 67 | 140 | 46.4 % | 2.4 % | 19.1x |
+| E2 | approximate | 296 | 2,708 | 34.2 % | 2.5 % | 13.5x |
+| First held-out | expanded | 86 | 228 | 50.4 % | 2.5 % | 20.4x |
+| First held-out | approximate | 207 | 1,866 | 30.4 % | 2.4 % | 12.4x |
+| Second held-out | expanded | 48 | 111 | 55.9 % | 2.5 % | 22.2x |
+| Second held-out | approximate | 223 | 2,098 | 38.4 % | 2.5 % | 15.4x |
+
+Reading: both tiers are far better than random (12 to 22 times), the
+`expanded` tier clearly better than the `approximate` fill (46 to 56 % against
+30 to 38 % same topic). Even so, **60 to 70 % of the approximate results are of
+another topic than the target's**: the loose tier is mostly weak matches, and
+it is most of what is appended (90 % of the returned results on the second
+set), which is why the marker exists. Agents should read `match:
+approximate` as "maybe", and `expanded` as "probably a translation of your
+query".
+
+#### Not verified
+
+- The proxy above is the only precision measure; actual relevance of appended
+  results to the query text was not judged by anyone.
+- Latency was not re-measured (no product change since `1ced591`).
+- Store level, one machine; the Windows tree was used for these runs (recall
+  does not depend on the machine).
+
+#### Reproduce
+
+```sh
+# per group, markers, per-query ranks (QBIT_JAY_SEARCH_EXPAND=off|auto):
+QBIT_JAY_M41_PRODUCT=1 go test -tags eval -run 'TestM41Product$' -v ./internal/qbit/eval/
+QBIT_JAY_M41_RANKS=<file> QBIT_JAY_M41_RANKS_ONLY=heldout2 go test -tags eval -run TestM41DumpRanks ./internal/qbit/eval/
+QBIT_JAY_M41_PRECISION=1 go test -tags eval -run TestM41Precision -v ./internal/qbit/eval/
+go test -tags eval -run TestM41Heldout2Coverage -v ./internal/qbit/eval/
+```
+
+### M4.1 `any` mode: function-word fix (A) corrected (L8, L9)
+
+The second held-out set showed two queries that lost their top-5 result in
+`match_mode any` because of (A). User decision L8: fix (A) so `any` does not
+change the ranking of what it already found, and re-verify the 1,900
+query/mode pairs; and accept, document, the E2-workload latency.
+
+**Cause (reproduced first as two RED tests against the search before (A)):**
+
+- `decisión sobre CORS en el pipeline de analítica`: the short word `en` sent
+  the OR query to the recency-ordered `LIKE` scan, where the newest memory is
+  rank 1. Without the function words it is an FTS5 query ranked by bm25, which
+  does not reproduce that order (rank 1 became rank 9).
+- `preferimos Nginx para restablecer contraseñas`: no short word, but `para` was
+  one of the OR terms and ranked the memories that contain it; without it the
+  target went from rank 4 to outside the top 10 (in the test, rank 1 to 9).
+
+**Fix (`13159b4`, `searchTextFor` in `internal/store/search_expand.go`):** in
+`match_mode any` the query is built exactly as before M4.1; in `all` (the
+default) the function words and the punctuation around words are still
+dropped. Why this and not the narrower options: keeping the cleaning when it
+"does not change the execution path" fixes the first query but not the second
+(both are FTS5 before and after). An OR query returns the limit almost always,
+so removing a word from it can only re-rank results it already had, never add
+one: no variant of the cleaning can promise "no loss" except not applying it.
+In `all` mode removing a required word only widens the set, and every pair
+measured kept its top 5 (0 of 950 pairs).
+
+**Cost of the fix, stated plainly:** (A) had also lifted `any` mode (E2 any
+37.1 % to 70.9 %). That gain is gone; `any` is again what upstream returns.
+(B) does not change it either (the original `any` query already returns
+two or more results).
+
+#### No-loss check, 1,900 query/mode pairs
+
+E2 (450 queries) and both held-out sets (250 each), both modes, per-query ranks
+of the tree before (A) (`2080842`) against the shipped tree:
+
+| Set | `all`: lost / gained | `any`: lost / gained |
+| --- | --- | --- |
+| E2 | 0 / 166 | 0 / 0 |
+| First held-out | 0 / 171 | 0 / 0 |
+| Second held-out | 0 / 166 | 0 / 0 |
+
+**0 of 1,900 lost** (the two earlier losses are gone). `any` is identical to
+upstream.
+
+#### Recall@5 / MRR per group, 10,000 memories (shipped code)
+
+`all` mode (unchanged by the fix; zero-result rate in brackets):
+
+| Group | E2 | First held-out | Second held-out |
+| --- | --- | --- | --- |
+| es→en | 78.3 % / 0.591 (0.0 %) | 82.7 % / 0.642 (0.0 %) | 65.3 % / 0.479 (0.0 %) |
+| es→es | 98.8 % / 0.915 (0.0 %) | 88.0 % / 0.823 (2.0 %) | 66.0 % / 0.525 (0.0 %) |
+| en→en | 99.3 % / 0.908 (0.7 %) | 98.0 % / 0.940 (2.0 %) | 94.0 % / 0.847 (4.0 %) |
+| en→es | 45.7 % / 0.347 (0.0 %) | n/a | n/a |
+| Overall | 86.2 % / 0.761 (0.2 %) | 86.8 % / 0.738 (0.8 %) | 71.2 % / 0.562 (0.8 %) |
+| Marked: expanded / approximate | 4.0 % / 77.3 % | 10.1 % / 82.4 % | 4.8 % / 90.5 % |
+
+`any` mode (now identical to upstream; in brackets what (A) gave before this fix):
+
+| Group | E2 | First held-out | Second held-out |
+| --- | --- | --- | --- |
+| es→en | 0.0 % / 0.000 | 1.3 % / 0.015 | 1.3 % / 0.010 |
+| es→es | 49.4 % / 0.448 | 0.0 % / 0.000 | 2.0 % / 0.005 |
+| en→en | 60.1 % / 0.536 | 58.0 % / 0.552 | 28.0 % / 0.270 |
+| Overall | 37.1 % / 0.329 (was 70.9 % / 0.643) | 12.4 % / 0.119 (was 51.6 % / 0.463) | 6.8 % / 0.061 (was 44.8 % / 0.346) |
+
+#### S4: latency of `mem_search`, 10,000 memories, store level
+
+WSL2 Ubuntu, ext4, Go 1.26.11, compacted, 3 interleaved rounds after a warm-up,
+two sessions, Engram `11521f4` right after each. p95 in ms.
+
+| Workload | Session | Engram | (A) only (`off`) | (A) + (B) | (A) + (B) vs Engram |
+| --- | --- | --- | --- | --- | --- |
+| M11 (300 queries; the gate) | 1 | 36.82 | 12.96 | 14.89 | **-59.6 %** |
+| M11 | 2 | 34.88 | 12.70 | 14.55 | **-58.3 %** |
+| E2 (450 queries) | 1 | 43.90 | 13.83 | 57.01 | +29.9 % |
+| E2 | 2 | 45.05 | 13.38 | 58.59 | +30.0 % |
+
+The gate (M11 workload, at least 50 % below Engram) holds with 8 to 10 points
+of margin. **Accepted and documented (L8): on the E2 workload, a mostly
+Spanish mix of sentence queries where many searches trigger the expansion, the
+p95 is about 30 % above Engram's** (it was 32 to 35 % before the fix; the `any`
+queries no longer take the cleaned path). The mitigation is
+`QBIT_JAY_SEARCH_EXPAND=off` (E2 workload p95 13.4 to 13.8 ms). DOCS.md says so
+next to the variable.
+
+#### Checks
+
+- `GOTOOLCHAIN=local go build ./...`, `go vet ./...`: clean.
+- WSL (Linux-fs copy with a git repository): `internal/qbit/...`, `internal/mcp`,
+  `internal/server` pass; `internal/store` passes but
+  `TestStartupCancellationOwnedLockEOF`; `cmd/qbit-jay` passes but the six tests
+  listed under "M4.1 implemented". The same seven fail on the tree before (A)
+  in this environment.
+- Deadcode ratchet: no newly unreachable functions.
+- New tests: `TestSearchAnyModeKeepsTheTop5WhenAShortWordChangedThePath`,
+  `TestSearchAnyModeKeepsTheTop5WhenAFunctionWordWasATerm` (RED before the fix,
+  rank 1 to rank 9 each) and `TestSearchAllModeKeepsTheTop5OfTheQueryAsWritten`,
+  all against a reference implementation of the pre-(A) search. The `any` case
+  of `TestSearchDropsFunctionWords` was removed (it asserted the cleaning).
+
+#### Not verified
+
+- `all` mode has no proof of "no loss", only 0 of 950 measured pairs: removing a
+  required word widens the set but can re-rank old results.
+- The precision of the appended results is still the topic proxy of the previous
+  section; latency was measured at the store level only.
+
+### M4.1 PR review and CI follow-ups (L10)
+
+PR #42. CI fixes (`6295a32` lint QF1002, `fc149ad` the embedded vocabulary
+pinned to `eol=lf` in `.gitattributes`; the file's content and pinned hash are
+unchanged) and the review and verifier follow-ups (`621f75c`, `182f94a`).
+
+#### What changed
+
+| Item | Change |
+| --- | --- |
+| R3-002 function-word list | Only articles, prepositions, conjunctions, pronouns, interrogatives and tense auxiliaries are dropped. Removed from the list: `no, not, without, can, could, should, would, will, shall, may, might, do, does, have, has, had, having, over, under, before, after, i` and Spanish `sin, bajo, ni, ya, mas, más, decidimos, descubrimos, encontramos, hicimos, fuimos`. `not found` stays `not found`. `TestClean` and `TestIsFunctionWord` pin what is dropped and what is kept |
+| R3-001 comment | `Clean` returns the words in order joined by single spaces; the comment and the test label say so |
+| R3-003 brackets | A closing bracket that has its opener in the word stays (`f()`, `arr[0]`, `map[k]`; `(foo())` becomes `foo()`); before, `f()` became `f(`. Store tests: `f()`, `foo()`, `(foo())`, `the f() call?` in `all`, the first two and `call f()` in `any` |
+| Tier failure | A failing expansion tier is logged once per error kind (`logTierFailure`), not swallowed; the search keeps the original results |
+| Cancelled context | `TestRunExpansionTiersReturnsACancelledContext` |
+| Oversized queries | The 768-term cap of the substring scan applies to the query as written whenever it has a word under three letters, in `SearchContext` and `SearchPreviewsContext`: `"tiempo de espera " × 3000` is `ErrFTSQueryTooLarge` again in every match mode, expansion on or off. A query over 768 words is never expanded |
+| HTTP `rank` | DOCS.md says the full-format `rank` is now a real bm25 value for queries that used to fall to the substring scan (`0`, newest first) |
+
+The experiment list of T1 (`stopwordText` in the eval package) is unchanged;
+`TestM41ProductMatchesTheMeasuredExperiment` now requires the product list to
+be a subset of it and the expansion expression to be identical for every query
+without a removed word (912 of the 950 queries of the three sets).
+
+#### Re-measured, shipped code, 10,000 memories
+
+**No-loss check, 1,900 query/mode pairs** (E2 and both held-out sets, both modes,
+against the tree before M4.1): **0 lost** (gained in `all` mode: 164 E2, 171
+first held-out, 165 second; `any` is identical to upstream).
+
+`all` mode, recall@5 / MRR, zero-result rate in brackets; the change against the
+previous list in the last column:
+
+| Group | E2 | First held-out | Second held-out | Change |
+| --- | --- | --- | --- | --- |
+| es→en | 78.3 % / 0.588 (0.0 %) | 82.7 % / 0.642 (0.0 %) | 65.3 % / 0.474 (0.7 %) | none |
+| es→es | 98.8 % / 0.913 (0.6 %) | 88.0 % / 0.823 (2.0 %) | 66.0 % / 0.525 (0.0 %) | none |
+| en→en | 97.8 % / 0.901 (2.2 %) | 98.0 % / 0.940 (2.0 %) | 92.0 % / 0.827 (6.0 %) | E2 -1.5 pt, second -2.0 pt |
+| en→es | 45.7 % / 0.347 (0.0 %) | n/a | n/a | none |
+| Overall | 85.8 % / 0.757 (0.9 %) | 86.8 % / 0.738 (0.8 %) | 70.8 % / 0.555 (1.6 %) | E2 -0.4, second -0.4 pt |
+
+Previous list (L9): overall 86.2 % / 0.761, 86.8 % / 0.738 and 71.2 % / 0.562.
+Against the previous list five queries lost their top-5 result (three on E2,
+two on the second set) and two gained it; the five held a word that is now
+kept and must match (`not`, `can`, `will`, ...). They are not losses against
+upstream (0 of 1,900). The zero-result rate rises 0.2 to 0.9 % on E2 for the
+same reason. Marked share: E2 4.0 % expanded and 77.4 %
+approximate, first held-out 9.9 % and 82.6 %, second 4.6 % and 90.7 %.
+
+#### S4: `mem_search` p95 at 10,000 memories, store level
+
+WSL2 Ubuntu, ext4, Go 1.26.11, compacted, 3 interleaved rounds after a warm-up,
+two sessions, Engram `11521f4` right after each. p95 in ms.
+
+| Workload | Session | Engram | (A) only (`off`) | (A) + (B) | (A) + (B) vs Engram |
+| --- | --- | --- | --- | --- | --- |
+| M11 (the gate) | 1 | 38.28 | 13.46 | 14.63 | **-61.8 %** |
+| M11 | 2 | 35.55 | 13.12 | 14.93 | **-58.0 %** |
+| E2 | 1 | 46.86 | 14.45 | 58.00 | +23.8 % |
+| E2 | 2 | 45.23 | 13.98 | 57.73 | +27.6 % |
+
+The gate holds. The E2 workload (accepted at L8, documented in DOCS.md next to
+`QBIT_JAY_SEARCH_EXPAND=off`) is 24 to 28 % above Engram in these two sessions
+(it was about 30 % before this round; Engram's own p95 varied 42 to 47 ms
+between sessions).
+
+#### Checks
+
+- `go build ./...`, `go vet ./...`: clean (Windows and WSL).
+- WSL Linux-fs copy: `internal/qbit/...`, `internal/mcp`, `internal/server` pass;
+  `internal/store` passes but `TestStartupCancellationOwnedLockEOF`, and
+  `cmd/qbit-jay` but six tests, the seven that fail on the tree before M4.1 in
+  this environment. The vocabulary hash test passes on both platforms with
+  `eol=lf`.
+- Deadcode ratchet: no newly unreachable functions.
+- `golangci-lint run ./...` (the binary in the WSL `~/go/bin`): 88 findings, none in a file or
+  line this branch changed (they are `errcheck`, `staticcheck` and `unused`
+  findings in `internal/cloud`, `internal/server/server.go`, `plugin`, `cmd`
+  `main.go:203` and `store_test.go:11385`); the QF1002 finding of CI is gone. I
+  did not run the CI lint job itself (its `new-from-rev` setting).
+
+#### Not verified
+
+- `golangci-lint` here reports pre-existing findings; whether CI's lint job
+  passes now depends on its configuration, not run.
+- Windows CI after `eol=lf`: the hash test passes locally on Windows and Linux;
+  a fresh Windows checkout was not made.
+- The earlier limits stand: store-level latency on one machine, topic-proxy
+  precision, `all`-mode "no loss" measured (0 of 950 pairs), not proved.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |

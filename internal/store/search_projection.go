@@ -43,6 +43,9 @@ func CompactSearchProjection(results []SearchPreviewResult, relations map[string
 		if r.ReviewAfter != nil {
 			entry["review_after"] = *r.ReviewAfter
 		}
+		if r.Match != "" {
+			entry["match"] = r.Match
+		}
 		if rels, ok := relations[r.SyncID]; ok {
 			entry["relations"] = map[string]any{"as_source": rels.AsSource, "as_target": rels.AsTarget}
 		}

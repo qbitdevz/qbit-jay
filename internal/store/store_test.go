@@ -19219,7 +19219,7 @@ func TestSearchPreviewsContextIncludesTopicKey(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add observation without topic key: %v", err)
 	}
-	results, err := s.SearchPreviewsContext(context.Background(), "without topic", SearchOptions{Project: project, Limit: 10})
+	results, err := s.SearchPreviewsContext(context.Background(), "nil topic", SearchOptions{Project: project, Limit: 10})
 	if err != nil {
 		t.Fatalf("search previews without topic key: %v", err)
 	}
@@ -21012,6 +21012,113 @@ func TestListProjectsWithStats_OrgFilterExcludesSessionAndPromptOnlyProjects(t *
 	for _, want := range []string{"session-only-proj", "prompt-only-proj", "org-proj"} {
 		if !names[want] {
 			t.Fatalf("expected %q present without an org filter, got %#v", want, unfiltered)
+		}
+	}
+}
+
+// ─── M4.1 (A): function words and short words ────────────────────────────────
+
+func seedM41Fixture(t *testing.T, s *Store) {
+	t.Helper()
+	if err := s.CreateSession("s-m41", "demo", "/tmp"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	for _, p := range []AddObservationParams{
+		{SessionID: "s-m41", Type: "decision", Title: "Exponential backoff for retries", Content: "The search index retries failed writes with exponential backoff", Project: "demo", Scope: "project"},
+		{SessionID: "s-m41", Type: "decision", Title: "Backoff of the queue", Content: "Queue workers wait between attempts", Project: "demo", Scope: "project"},
+		{SessionID: "s-m41", Type: "pattern", Title: "Reintentos con espera exponencial", Content: "El índice de búsqueda reintenta con espera exponencial", Project: "demo", Scope: "project"},
+		{SessionID: "s-m41", Type: "pattern", Title: "Go db pool", Content: "go db pool sizing", Project: "demo", Scope: "project"},
+	} {
+		if _, err := s.AddObservation(p); err != nil {
+			t.Fatalf("seed %q: %v", p.Title, err)
+		}
+	}
+}
+
+func m41Titles(t *testing.T, s *Store, q, mode string) []string {
+	t.Helper()
+	res, err := s.SearchPreviewsContext(context.Background(), q, SearchOptions{Project: "demo", Limit: 10, MatchMode: mode})
+	if err != nil {
+		t.Fatalf("search %q: %v", q, err)
+	}
+	full, err := s.SearchContext(context.Background(), q, SearchOptions{Project: "demo", Limit: 10, MatchMode: mode})
+	if err != nil {
+		t.Fatalf("full search %q: %v", q, err)
+	}
+	if len(full) != len(res) {
+		t.Fatalf("%q: previews %d results, full search %d", q, len(res), len(full))
+	}
+	out := make([]string, len(res))
+	for i, r := range res {
+		out[i] = r.Title
+	}
+	return out
+}
+
+func TestSearchDropsFunctionWords(t *testing.T) {
+	s := newTestStore(t)
+	seedM41Fixture(t, s)
+	for _, c := range []struct{ q, mode, want string }{
+		// English: "what", "is", "the" are no longer required to match.
+		{"what is the exponential backoff", "", "Exponential backoff for retries"},
+		// match_mode any keeps the query as written (searchTextFor): see TestSearchAnyMode*.
+		// Spanish: "de", "la", "con", "el" used to send the query to the recency LIKE scan.
+		{"reintentos con espera exponencial en el índice de búsqueda", "", "Reintentos con espera exponencial"},
+		// Punctuation around words.
+		{"¿Cómo son los reintentos con espera exponencial?", "", "Reintentos con espera exponencial"},
+	} {
+		got := m41Titles(t, s, c.q, c.mode)
+		if len(got) == 0 || got[0] != c.want {
+			t.Errorf("Search(%q, %q) = %v, want first %q", c.q, c.mode, got, c.want)
+		}
+	}
+}
+
+func TestSearchShortNonFunctionWordsKeepTheLikeFallback(t *testing.T) {
+	s := newTestStore(t)
+	seedM41Fixture(t, s)
+	// "go" and "db" are not function words: the store still answers with its
+	// substring fallback, now without the function words around them.
+	got := m41Titles(t, s, "the go db pool of the app", "")
+	if len(got) != 0 {
+		// "app" is in no memory; AND semantics keep the result empty.
+		t.Fatalf("got %v, want none", got)
+	}
+	got = m41Titles(t, s, "the go db pool", "")
+	if len(got) != 1 || got[0] != "Go db pool" {
+		t.Fatalf("got %v, want [Go db pool]", got)
+	}
+}
+
+func TestSearchUnchangedQueriesKeepTheirResults(t *testing.T) {
+	s := newTestStore(t)
+	seedM41Fixture(t, s)
+	// No function word, no punctuation: the same ids in the same order as the
+	// FTS5 query the store always built.
+	res, err := s.SearchPreviewsContext(context.Background(), "exponential backoff", SearchOptions{Project: "demo", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlQ, args := buildSearchPreviewFTSQuery(sanitizeFTS("exponential backoff"), SearchOptions{Project: "demo"}, 10)
+	rows, err := s.db.Query(sqlQ, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var want []int64
+	for rows.Next() {
+		var r SearchPreviewResult
+		if err := scanSearchPreviewRow(rows, &r, true); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, r.ID)
+	}
+	if len(res) != len(want) || len(want) == 0 {
+		t.Fatalf("got %d results, want %d", len(res), len(want))
+	}
+	for i := range want {
+		if res[i].ID != want[i] {
+			t.Fatalf("result %d: id %d, want %d", i, res[i].ID, want[i])
 		}
 	}
 }

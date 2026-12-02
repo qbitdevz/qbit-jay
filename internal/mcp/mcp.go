@@ -1451,6 +1451,7 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 			fmt.Fprintf(&b, "Found %d memories:\n\n", len(results))
 		}
 		anyTruncated := false
+		anyMatched := false
 		structuredResults := make([]map[string]any, 0, len(results))
 		for i, r := range results {
 			projectDisplay := ""
@@ -1466,11 +1467,16 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 			if r.State() == store.ObservationStateNeedsReview {
 				stateDisplay = " | state: needs_review"
 			}
+			matchDisplay := ""
+			if r.Match != "" {
+				anyMatched = true
+				matchDisplay = " | match: " + r.Match
+			}
 			if !compact {
-				fmt.Fprintf(&b, "[%d] #%d (%s) — %s\n    %s\n    %s%s | scope: %s%s\n",
+				fmt.Fprintf(&b, "[%d] #%d (%s) — %s\n    %s\n    %s%s | scope: %s%s%s\n",
 					i+1, r.ID, r.Type, r.Title,
 					preview,
-					timeutil.FormatLocal(r.CreatedAt), projectDisplay, r.Scope, stateDisplay)
+					timeutil.FormatLocal(r.CreatedAt), projectDisplay, r.Scope, stateDisplay, matchDisplay)
 			}
 			entry := map[string]any{
 				"id":      r.ID,
@@ -1492,6 +1498,9 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 			}
 			if r.ReviewAfter != nil {
 				entry["review_after"] = *r.ReviewAfter
+			}
+			if r.Match != "" {
+				entry["match"] = r.Match
 			}
 			structuredResults = append(structuredResults, entry)
 
@@ -1545,6 +1554,9 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 			if !compact {
 				b.WriteString("\n")
 			}
+		}
+		if !compact && anyMatched {
+			b.WriteString("---\nResults marked match: expanded or match: approximate were not found with your exact words: expanded ones come from translating or stemming the query, approximate ones match only some of its words. Unmarked results come first and are exact matches.\n")
 		}
 		if !compact && anyTruncated {
 			fmt.Fprintf(&b, "---\nResults above are previews (300 chars). To read the full content of a specific memory, call mem_get_observation(id: <ID>).\n")

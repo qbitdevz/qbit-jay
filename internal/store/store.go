@@ -236,6 +236,9 @@ type ObservationVersion struct {
 type SearchResult struct {
 	Observation
 	Rank float64 `json:"rank"`
+	// Match is empty for a result of the query as written, "expanded" or
+	// "approximate" for one that only the query expansion found (M4.1).
+	Match string `json:"match,omitempty"`
 }
 
 // SearchPreviewResult is the bounded result shape used by preview-only callers.
@@ -255,6 +258,9 @@ type SearchPreviewResult struct {
 	Pinned      bool    `json:"-"`
 	CreatedAt   string  `json:"created_at"`
 	Rank        float64 `json:"rank"`
+	// Match is empty for a result of the query as written, "expanded" or
+	// "approximate" for one that only the query expansion found (M4.1).
+	Match string `json:"match,omitempty"`
 }
 
 // State returns the virtual lifecycle state derived from review_after.
@@ -894,6 +900,13 @@ type Config struct {
 	// index (see fts_compact.go). The zero value is off; qbit-jay's commands
 	// select auto unless QBIT_JAY_FTS_COMPACT=off.
 	FTSCompact FTSCompactMode
+	// SearchExpand selects the tiered query expansion of mem_search (see
+	// search_expand.go). The zero value is off; qbit-jay's commands select
+	// auto unless QBIT_JAY_SEARCH_EXPAND=off.
+	SearchExpand SearchExpandMode
+	// SearchExpandBelow is how few original results trigger the expansion;
+	// zero selects the default (2). Only tests and the evaluators set it.
+	SearchExpandBelow int
 }
 
 func DefaultConfig() (Config, error) {
@@ -952,8 +965,9 @@ type Store struct {
 	hooks                   storeHooks
 	readinessDB             *sql.DB
 
-	dbPath string        // the exact database file this store opened; the compactor opens the same one
-	fts    *ftsCompactor // always set by New; schedules runs only when cfg.FTSCompact is auto
+	dbPath  string         // the exact database file this store opened; the compactor opens the same one
+	tierLog tierFailureLog // failing expansion tiers, logged once per class and interval (search_expand_log.go)
+	fts     *ftsCompactor  // always set by New; schedules runs only when cfg.FTSCompact is auto
 
 	repairMu        sync.Mutex
 	repairDone      bool
@@ -6426,19 +6440,32 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 
 	var sqlQ string
 	var args []any
+	// M4.1: function words and the punctuation around words are not part of
+	// the question; the topic-key lookup above keeps the query as written.
+	searchText := searchTextFor(query, opts.MatchMode)
+	// The term cap of the LIKE fallback applies to the query as written: a
+	// query whose short words are function words used to take that path, and
+	// dropping them must not let a 9,000-term query through to FTS5.
 	if hasShortFTSTerm(query) {
 		if err := validateShortTermFTSQuery(query); err != nil {
 			return nil, err
 		}
-		sqlQ, args = buildSearchLIKEQuery(query, opts, limit)
+	}
+	var originalFTS string // empty when the LIKE fallback answers (no expansion)
+	if hasShortFTSTerm(searchText) {
+		if err := validateShortTermFTSQuery(searchText); err != nil {
+			return nil, err
+		}
+		sqlQ, args = buildSearchLIKEQuery(searchText, opts, limit)
 	} else {
 		// Build FTS5 query: "all" (default) uses AND semantics; "any" uses OR for broader recall.
 		var ftsQuery string
 		if opts.MatchMode == "any" {
-			ftsQuery = sanitizeFTSCandidates(query)
+			ftsQuery = sanitizeFTSCandidates(searchText)
 		} else {
-			ftsQuery = sanitizeFTS(query)
+			ftsQuery = sanitizeFTS(searchText)
 		}
+		originalFTS = ftsQuery
 		sqlQ, args = buildSearchFTSQuery(ftsQuery, opts, limit)
 	}
 	rows, err := s.queryItContextHook(ctx, sqlQ, args...)
@@ -6492,6 +6519,19 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 
 	if len(results) > limit {
 		results = results[:limit]
+	}
+	if len(directResults) == 0 && len(results) < min(limit, s.expandBelow()) {
+		if tiers := s.expansionTiers(query, originalFTS, opts); len(tiers) > 0 {
+			var err error
+			results, err = runExpansionTiers(ctx, tiers, results, limit,
+				func(r SearchResult) int64 { return r.ID },
+				func(r *SearchResult, m string) { r.Match = m },
+				func(t expansionTier) ([]SearchResult, error) { return s.fetchObservationTier(ctx, t, opts, limit) },
+				s.tierLog.record)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	return results, nil
 }
@@ -6575,16 +6615,25 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 
 	var sqlQ string
 	var args []any
+	searchText := searchTextFor(query, opts.MatchMode) // M4.1 (A), as in SearchContext
+	// The term cap applies to the query as written, as in SearchContext.
 	if hasShortFTSTerm(query) {
 		if err := validateShortTermFTSQuery(query); err != nil {
 			return nil, err
 		}
-		sqlQ, args = buildSearchPreviewLIKEQuery(query, opts, limit)
-	} else {
-		ftsQuery := sanitizeFTS(query)
-		if opts.MatchMode == "any" {
-			ftsQuery = sanitizeFTSCandidates(query)
+	}
+	var originalFTS string // empty when the LIKE fallback answers (no expansion)
+	if hasShortFTSTerm(searchText) {
+		if err := validateShortTermFTSQuery(searchText); err != nil {
+			return nil, err
 		}
+		sqlQ, args = buildSearchPreviewLIKEQuery(searchText, opts, limit)
+	} else {
+		ftsQuery := sanitizeFTS(searchText)
+		if opts.MatchMode == "any" {
+			ftsQuery = sanitizeFTSCandidates(searchText)
+		}
+		originalFTS = ftsQuery
 		sqlQ, args = buildSearchPreviewFTSQuery(ftsQuery, opts, limit)
 	}
 	rows, err := s.queryItContextHook(ctx, sqlQ, args...)
@@ -6628,6 +6677,19 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 	if len(results) > limit {
 		results = results[:limit]
 	}
+	if len(directResults) == 0 && len(results) < min(limit, s.expandBelow()) {
+		if tiers := s.expansionTiers(query, originalFTS, opts); len(tiers) > 0 {
+			var err error
+			results, err = runExpansionTiers(ctx, tiers, results, limit,
+				func(r SearchPreviewResult) int64 { return r.ID },
+				func(r *SearchPreviewResult, m string) { r.Match = m },
+				func(t expansionTier) ([]SearchPreviewResult, error) { return s.fetchPreviewTier(ctx, t, opts, limit) },
+				s.tierLog.record)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	return results, nil
 }
 
@@ -6661,6 +6723,14 @@ func buildSearchPreviewFTSQuery(ftsQuery string, opts SearchOptions, limit int) 
 }
 
 func buildSearchFTSQueryWithColumns(columns, ftsQuery string, opts SearchOptions, limit int) (string, []any) {
+	return buildSearchFTSQuery2(columns, ftsQuery, opts, limit, true)
+}
+
+// buildSearchFTSQuery2 is buildSearchFTSQueryWithColumns with the choice of
+// selecting the bm25 rank. Without it the rank is computed once per matching
+// row (for the ordering) instead of twice, which the expansion tiers, whose
+// loose queries match many rows, use.
+func buildSearchFTSQuery2(columns, ftsQuery string, opts SearchOptions, limit int, withRank bool) (string, []any) {
 	rawRank := fmt.Sprintf(
 		"bm25(observations_fts, %.1f, %.1f, 0.0, 0.0, 0.0, %.1f)",
 		searchFTSTitleWeight,
@@ -6681,9 +6751,13 @@ func buildSearchFTSQueryWithColumns(columns, ftsQuery string, opts SearchOptions
 		searchStabilityBoost,
 		searchStabilityDiminishingScale,
 	)
+	selected := columns + `,
+		       ` + rawRank + ` AS rank`
+	if !withRank {
+		selected = columns
+	}
 	sqlQ := `
-		SELECT ` + columns + `,
-		       ` + rawRank + ` AS rank
+		SELECT ` + selected + `
 		FROM observations_fts fts
 		CROSS JOIN observations o ON o.id = fts.rowid
 		WHERE observations_fts MATCH ? AND o.deleted_at IS NULL

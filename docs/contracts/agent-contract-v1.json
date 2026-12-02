@@ -1,6 +1,6 @@
 {
   "contract_id": "engram.agent-contract/v1",
-  "digest": "467e7d559a5df4cfe1f970faf8a8b9af05d2daf2f72168f426b53e99ab735991",
+  "digest": "768e35dc48c57f4c24207eb940cd8b399f8e804c52f7ea4d51c28e22d9317be9",
   "operations": {
     "mem_capture_passive": {
       "annotations": {
@@ -822,7 +822,8 @@
           "all_projects=true ignores project selection",
           "match_mode is all by default or any; other values are rejected",
           "personal scope without explicit project searches across projects",
-          "default limit is 10"
+          "default limit is 10",
+          "results the query as written did not return carry match=expanded or match=approximate and come after the unmarked ones; QBIT_JAY_SEARCH_EXPAND=off removes them"
         ],
         "pi_differences": [
           "Pi sends its resolved project to HTTP, while MCP clears the project filter for implicit personal scope",
