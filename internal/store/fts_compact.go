@@ -181,8 +181,9 @@ func (c *ftsCompactor) kick() {
 		c.last.Store(ftsClock().UnixNano())
 		switch {
 		case err != nil && c.ctx.Err() == nil:
+			// Not re-armed: a persistent failure must not log every two
+			// minutes. The next batch of writes tries again.
 			ftsLogf("[store] fts compaction failed: %v", err)
-			c.arm(ftsRetryDelay)
 		case res.Truncated || res.Skipped == "contention":
 			c.arm(ftsRetryDelay)
 		}

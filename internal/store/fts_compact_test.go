@@ -461,3 +461,29 @@ func TestFTSCompactOffNeverStartsAndModeParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestAFailingRunIsLoggedOnceAndNotRearmed(t *testing.T) {
+	var runs, logs atomic.Int32
+	ftsTestTunables(t, func() {
+		ftsWritesTrigger = 1 << 40
+		ftsRetryDelay = 5 * time.Millisecond
+		ftsRunHook = func(started bool) {
+			if started {
+				runs.Add(1)
+			}
+		}
+	})
+	prevLog := ftsLogf
+	ftsLogf = func(string, ...any) { logs.Add(1) }
+	t.Cleanup(func() { ftsLogf = prevLog })
+	s := newCompactStore(t, FTSCompactAuto)
+	orig := openDB
+	openDB = func(string, *databaseGeneration) (*sql.DB, error) { return nil, errors.New("disk on fire") }
+	t.Cleanup(func() { openDB = orig })
+	s.fts.kick()
+	eventually(t, "the failing run", func() bool { return logs.Load() == 1 })
+	time.Sleep(100 * time.Millisecond) // many retry delays
+	if runs.Load() != 1 || logs.Load() != 1 {
+		t.Fatalf("a failed run was retried by itself: %d runs, %d log lines", runs.Load(), logs.Load())
+	}
+}
