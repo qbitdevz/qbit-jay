@@ -112,3 +112,40 @@ QBIT_JAY_HELDOUT_BUILD=/tmp/heldout_queries.txt \
   go test -tags eval -run TestHeldoutBuild ./internal/qbit/eval/
 # then pin the printed fingerprint in e2_heldout_test.go
 ```
+
+## e2_heldout2_queries.json (second held-out set, final validation)
+
+250 more queries with the same schema, groups and counts as
+`e2_heldout_queries.json` (150 cross es→en, 50 same-en, 50 same-es), written to
+validate the finished Spanish→English vocabulary once. The first held-out set was
+available while the table was tuned; this one is not to be used for tuning at all.
+
+Procedure (same as the first set, with these differences):
+
+1. Population: `Generate(DefaultSeed, 10000)` minus the first 150 memories (the
+   E2 fixture), minus ODD mirrors, and minus all 250 memories of the first
+   held-out set (`heldoutSample` is reused to exclude them).
+2. Sample: English and Spanish memories shuffled separately with PCG, sampling
+   seed **82082** (`heldout2Seed`); same slicing as the first set.
+3. Queries: written once by an LLM (Claude, task M4.1 S2 held-out 2) after
+   reading only the sampled memories (`TestHeldout2Dump`), without the
+   vocabulary table, any M4.1 file, the E2 Spanish queries, the queries of the
+   first held-out set or any search result. Everyday developer Spanish with
+   synonyms, inflections and anglicisms where natural, 2-8 words, not
+   word-by-word title translations. Not measured before being committed.
+4. Fingerprint: `queries_sha256` (`heldout2Hash`, domain-separated from the first
+   set) pinned as `heldout2Fingerprint` in `e2_heldout2_test.go`, which also checks
+   counts, that the sample is reproducible from the seed, and that no memory is in
+   the E2 fixture, an ODD mirror or the first held-out set.
+
+Rules as for the first set: never tune against it, never rewrite a query after
+measuring; if the generator changes, draw and write a new set.
+
+```sh
+QBIT_JAY_HELDOUT2_DUMP=/tmp/heldout2_memories.txt \
+  go test -tags eval -run TestHeldout2Dump ./internal/qbit/eval/
+# write /tmp/heldout2_queries.txt: one line per sampled memory, "key|query"
+QBIT_JAY_HELDOUT2_BUILD=/tmp/heldout2_queries.txt \
+  go test -tags eval -run TestHeldout2Build ./internal/qbit/eval/
+# then pin the printed fingerprint in e2_heldout2_test.go
+```
