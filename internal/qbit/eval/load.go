@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/qbitdevz/qbit-jay/internal/qbit/env"
 	"github.com/qbitdevz/qbit-jay/internal/store"
 )
 
@@ -38,6 +39,9 @@ func Open(dir string) (*Loaded, error) {
 		MaxContextResults:    20,
 		MaxSearchResults:     20,
 		DedupeWindow:         15 * time.Minute,
+		// The product default; QBIT_JAY_SEARCH_EXPAND=off measures the search
+		// without the M4.1 expansion.
+		SearchExpand: store.ParseSearchExpandMode(env.Get("SEARCH_EXPAND")),
 	}
 	s, err := store.New(cfg)
 	if err != nil {

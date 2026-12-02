@@ -237,6 +237,9 @@ type ObservationVersion struct {
 type SearchResult struct {
 	Observation
 	Rank float64 `json:"rank"`
+	// Match is empty for a result of the query as written, "expanded" or
+	// "approximate" for one that only the query expansion found (M4.1).
+	Match string `json:"match,omitempty"`
 }
 
 // SearchPreviewResult is the bounded result shape used by preview-only callers.
@@ -256,6 +259,9 @@ type SearchPreviewResult struct {
 	Pinned      bool    `json:"-"`
 	CreatedAt   string  `json:"created_at"`
 	Rank        float64 `json:"rank"`
+	// Match is empty for a result of the query as written, "expanded" or
+	// "approximate" for one that only the query expansion found (M4.1).
+	Match string `json:"match,omitempty"`
 }
 
 // State returns the virtual lifecycle state derived from review_after.
@@ -895,6 +901,10 @@ type Config struct {
 	// index (see fts_compact.go). The zero value is off; qbit-jay's commands
 	// select auto unless QBIT_JAY_FTS_COMPACT=off.
 	FTSCompact FTSCompactMode
+	// SearchExpand selects the tiered query expansion of mem_search (see
+	// search_expand.go). The zero value is off; qbit-jay's commands select
+	// auto unless QBIT_JAY_SEARCH_EXPAND=off.
+	SearchExpand SearchExpandMode
 }
 
 func DefaultConfig() (Config, error) {
@@ -6430,6 +6440,7 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 	// M4.1: function words and the punctuation around words are not part of
 	// the question; the topic-key lookup above keeps the query as written.
 	searchText := queryexpand.Clean(query)
+	var originalFTS string // empty when the LIKE fallback answers (no expansion)
 	if hasShortFTSTerm(searchText) {
 		if err := validateShortTermFTSQuery(searchText); err != nil {
 			return nil, err
@@ -6443,6 +6454,7 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 		} else {
 			ftsQuery = sanitizeFTS(searchText)
 		}
+		originalFTS = ftsQuery
 		sqlQ, args = buildSearchFTSQuery(ftsQuery, opts, limit)
 	}
 	rows, err := s.queryItContextHook(ctx, sqlQ, args...)
@@ -6496,6 +6508,18 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 
 	if len(results) > limit {
 		results = results[:limit]
+	}
+	if len(directResults) == 0 && len(results) < limit {
+		if tiers := s.expansionTiers(query, originalFTS, opts); len(tiers) > 0 {
+			var err error
+			results, err = runExpansionTiers(ctx, tiers, results, limit,
+				func(r SearchResult) int64 { return r.ID },
+				func(r *SearchResult, m string) { r.Match = m },
+				func(t expansionTier) ([]SearchResult, error) { return s.fetchObservationTier(ctx, t, opts, limit) })
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	return results, nil
 }
@@ -6580,6 +6604,7 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 	var sqlQ string
 	var args []any
 	searchText := queryexpand.Clean(query) // M4.1 (A), as in SearchContext
+	var originalFTS string                 // empty when the LIKE fallback answers (no expansion)
 	if hasShortFTSTerm(searchText) {
 		if err := validateShortTermFTSQuery(searchText); err != nil {
 			return nil, err
@@ -6590,6 +6615,7 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 		if opts.MatchMode == "any" {
 			ftsQuery = sanitizeFTSCandidates(searchText)
 		}
+		originalFTS = ftsQuery
 		sqlQ, args = buildSearchPreviewFTSQuery(ftsQuery, opts, limit)
 	}
 	rows, err := s.queryItContextHook(ctx, sqlQ, args...)
@@ -6632,6 +6658,18 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 	}
 	if len(results) > limit {
 		results = results[:limit]
+	}
+	if len(directResults) == 0 && len(results) < limit {
+		if tiers := s.expansionTiers(query, originalFTS, opts); len(tiers) > 0 {
+			var err error
+			results, err = runExpansionTiers(ctx, tiers, results, limit,
+				func(r SearchPreviewResult) int64 { return r.ID },
+				func(r *SearchPreviewResult, m string) { r.Match = m },
+				func(t expansionTier) ([]SearchPreviewResult, error) { return s.fetchPreviewTier(ctx, t, opts, limit) })
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	return results, nil
 }

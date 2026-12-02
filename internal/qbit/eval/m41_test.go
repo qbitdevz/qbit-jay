@@ -378,6 +378,9 @@ func TestM41Latency(t *testing.T) {
 		{Name: "(c5) a1k + server full, append", Prep: AgentPrep(a, "expand-any-kw"), Search: ExpandSearch(Full, Append)},
 		{Name: "(a1k) agent keywords + English, store call", Prep: AgentPrep(a, "expand-any-kw"), Search: StoreSearch},
 	}
+	if os.Getenv("QBIT_JAY_M41_LAT_ONLY") == "product" {
+		vs = vs[:1] // only the product's own search
+	}
 	// Workload 1: the M11 mem_search workload (English words of titles, a quarter
 	// match_mode any). Workload 2: the 450 E2 queries (Spanish and English).
 	w1 := SearchWorkload(e.c, 300)

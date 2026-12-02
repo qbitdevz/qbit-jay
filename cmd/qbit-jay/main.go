@@ -817,6 +817,7 @@ func main() {
 	}
 	cfg = applyDocumentEnv(cfg)
 	cfg = applyFTSCompactEnv(cfg, os.Args[1])
+	cfg = applySearchExpandEnv(cfg)
 
 	if os.Args[1] == "instance-id" {
 		id, err := store.EnsureInstanceID(cfg.DataDir)
@@ -1612,10 +1613,14 @@ func cmdSearch(cfg store.Config) {
 		if r.Org != nil {
 			org = fmt.Sprintf(" | org: %s", *r.Org)
 		}
-		fmt.Printf("[%d] #%d (%s) — %s\n    %s\n    %s%s | scope: %s%s\n\n",
+		match := ""
+		if r.Match != "" {
+			match = " | match: " + r.Match
+		}
+		fmt.Printf("[%d] #%d (%s) — %s\n    %s\n    %s%s | scope: %s%s%s\n\n",
 			i+1, r.ID, r.Type, r.Title,
 			truncate(r.Content, 300),
-			timeutil.FormatLocal(r.CreatedAt), project, r.Scope, org)
+			timeutil.FormatLocal(r.CreatedAt), project, r.Scope, org, match)
 	}
 }
 
