@@ -85,7 +85,7 @@ def main():
     for path in sorted(glob.glob(os.path.join(out, "m11-startup-*.json"))):
         with open(path) as f:
             d = json.load(f)
-        m = re.search(r"startup-(\w+)-n(\d+)-r", path)
+        m = re.search(r"startup-([\w-]+?)-n(\d+)-r", path)
         st.setdefault((m.group(1), int(m.group(2))), []).append(d)
     if st:
         print("\n### startup (30 starts per run, ms)\n")
