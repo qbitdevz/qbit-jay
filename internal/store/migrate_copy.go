@@ -435,6 +435,17 @@ func copyValidateDB(db *sql.DB, diagnoseV340 bool) error {
 		o.SQL = copyNormalizeDDL(o.SQL)
 		current[name] = o
 	}
+	// The M11 context-path indexes are additive and derived: a database from
+	// before M11 lacks them and the next open builds them, so their absence is
+	// not a different catalog. When present they must be exactly ours. Compare
+	// every other object as before.
+	for _, idx := range contextIndexes {
+		if got, ok := actual[idx.name]; ok && got != current[idx.name] {
+			return errors.New("unsupported database catalog; use a core supporting this store's exact shape")
+		}
+		delete(actual, idx.name)
+		delete(current, idx.name)
+	}
 	if reflect.DeepEqual(actual, current) {
 		return nil
 	}
@@ -442,6 +453,9 @@ func copyValidateDB(db *sql.DB, diagnoseV340 bool) error {
 		for name, object := range profile {
 			object.SQL = copyNormalizeDDL(object.SQL)
 			profile[name] = object
+		}
+		for _, idx := range contextIndexes {
+			delete(profile, idx.name)
 		}
 		if profile != nil && reflect.DeepEqual(actual, profile) {
 			return nil

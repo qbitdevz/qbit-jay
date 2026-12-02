@@ -2158,7 +2158,8 @@ func (s *Store) migrateWithObservationCheck(ctx context.Context, checked *observ
 		return err
 	}
 
-	return nil
+	// ── qbit-jay M11: context-path indexes (additive, no data rewrite) ──────
+	return s.ensureContextIndexes()
 }
 
 // normalizeLegacyObservations preserves the ordered repair statements, while

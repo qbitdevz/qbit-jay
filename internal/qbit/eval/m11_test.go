@@ -256,3 +256,84 @@ func startCPUProfile(t *testing.T, path string) func() {
 	}
 	return func() { pprof.StopCPUProfile(); _ = f.Close() }
 }
+
+// TestM11Migrate measures what the first open of an existing database pays for
+// the M11 context-path indexes (store.New creates the missing ones), against a
+// second open that finds them, and the size they add. The database is a copy
+// of the built size; nothing else is changed.
+func TestM11Migrate(t *testing.T) {
+	root := m11DB(t)
+	for _, size := range sizesFromEnv(t) {
+		src := filepath.Join(root, fmt.Sprintf("%s%d", m11Prefix(), size))
+		if _, err := os.Stat(filepath.Join(src, "DONE")); err != nil {
+			t.Fatalf("n=%d is not built in %s (run TestM11Build)", size, root)
+		}
+		dst := filepath.Join(t.TempDir(), "db")
+		if err := CopyDir(src, dst); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(dst, "DONE"))
+		checkpoint := func() int64 {
+			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dst, "qbit-jay.db")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(filepath.Join(dst, "qbit-jay.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fi.Size()
+		}
+		before := checkpoint()
+		var firstMs, secondMs []float64
+		timeOpen := func() float64 {
+			start := time.Now()
+			l, err := Open(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ms := float64(time.Since(start).Microseconds()) / 1000
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return ms
+		}
+		firstMs = append(firstMs, timeOpen())
+		for i := 0; i < 5; i++ {
+			secondMs = append(secondMs, timeOpen())
+		}
+		after := checkpoint()
+		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dst, "qbit-jay.db"))+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.Query(`SELECT name, SUM(pgsize) FROM dbstat WHERE name LIKE 'idx_obs_ctx_%' GROUP BY name ORDER BY name`)
+		var per []string
+		if err == nil {
+			for rows.Next() {
+				var n string
+				var b int64
+				if rows.Scan(&n, &b) == nil {
+					per = append(per, fmt.Sprintf("%s %.2f MiB", n, float64(b)/(1<<20)))
+				}
+			}
+			_ = rows.Close()
+		}
+		_ = db.Close()
+		fmt.Printf("\nM11 migrate n=%d (%s): first open %.0f ms (creates the indexes), later opens p50 %.1f ms; database %.2f MiB -> %.2f MiB (+%.2f MiB, +%.1f %%); %s\n",
+			size, m11Prefix(), firstMs[0], percentile(durations(secondMs), 0.5), float64(before)/(1<<20), float64(after)/(1<<20),
+			float64(after-before)/(1<<20), 100*float64(after-before)/float64(before), strings.Join(per, ", "))
+	}
+}
+
+func durations(ms []float64) []time.Duration {
+	out := make([]time.Duration, len(ms))
+	for i, m := range ms {
+		out[i] = time.Duration(m * float64(time.Millisecond))
+	}
+	return out
+}
