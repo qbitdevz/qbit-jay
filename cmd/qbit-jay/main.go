@@ -816,6 +816,7 @@ func main() {
 		cfg.DataDir = dir
 	}
 	cfg = applyDocumentEnv(cfg)
+	cfg = applyFTSCompactEnv(cfg, os.Args[1])
 
 	if os.Args[1] == "instance-id" {
 		id, err := store.EnsureInstanceID(cfg.DataDir)

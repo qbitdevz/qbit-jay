@@ -831,6 +831,340 @@ is about 11 minutes per round and tree. `QBIT_JAY_M11_DDL` adds scratch indexes
 or the FTS merge to each copy, `QBIT_JAY_M11_TAG` labels a variant. Start long
 phases with `nohup` and read their log: one tool call must not wait for them.
 
+## M11: speed after the indexes and the FTS compaction (T2, T3)
+
+2026-12-02, same machine, toolchain and databases as the profile above (WSL2
+Ubuntu, ext4, 16 threads, `go1.26.11`, `GOTOOLCHAIN=local`; the databases of the
+profile, built by the pre-M11 fork `ec68056`, were copied per run). Trees: the
+fork with the M11 changes (`31d2025`: indexes `74dce38` and `af8515d`,
+compaction `50e41b8`), the fork before M11 (`ec68056`, "pre-M11") and upstream
+`11521f4`. (The startup section was re-run on `204e088`, which differs from `31d2025`
+only by the failure-path fix of the compaction.) Every binary and test binary ran with a temporary HOME,
+`QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR` and `QBIT_JAY_NO_IMPORT=1`; nothing
+touched the real `~/.engram`, `~/.qbit-jay` or `~/.pi`. One machine, one
+session: the numbers show size and direction, not a guarantee elsewhere.
+
+What was measured:
+
+- `fork-c`: the fork **with the indexes and the FTS index compacted**, the state
+  a long-running process reaches a few seconds after it starts
+  (`QBIT_JAY_M11_COMPACT=1`: the copy is compacted by `CompactFTS`, closed and
+  reopened cold). This is what S3 compares with Engram.
+- `fork-i`: the fork with the indexes only (the state of a process in its first
+  seconds, or with `QBIT_JAY_FTS_COMPACT=off`).
+- `upstream`: Engram unchanged.
+
+Three rounds, interleaved fork-c, fork-i, upstream, on a fresh copy of the
+database per run; MCP rows are the in-process handler (`HandleMessage`: decode,
+project resolution, handler, formatting, response JSON). The aggregate is the
+median of the three rounds, the lowest and highest round in brackets. The
+harness now counts a failed call from the encoded response (R3-001 of the T1
+review); every run had 0 errors.
+
+### Result against Engram, p95 (ms), flat corpus
+
+10,000 memories (database 40.0 MiB against 38.4):
+
+| Operation | fork-c p95 | upstream p95 | diff | fork-i p95 | diff |
+| --- | --- | --- | --- | --- | --- |
+| MCP `mem_save` | 101.75 (94.61-105.78) | 127.49 (106.06-136.06) | **-20.2 %** | 109.36 (105.94-143.53) | -14.2 % |
+| MCP `mem_search` | 14.55 (12.84-17.26) | 42.26 (41.96-51.15) | **-65.6 %** | 39.17 (37.99-41.47) | -7.3 % |
+| MCP `mem_context` | 12.93 (11.65-13.70) | 35.49 (35.45-39.34) | **-63.6 %** | 12.84 (12.07-14.62) | -63.8 % |
+| store `mem_save` | 11.37 (9.17-12.88) | 9.03 (8.68-15.24) | +26.0 % (p50 +8.9 %) | 9.14 (8.98-9.60) | +1.3 % (p50 +11.2 %) |
+| store `mem_search` | 13.73 (13.56-13.99) | 39.87 (39.61-50.98) | -65.6 % | 40.01 (39.34-40.98) | +0.4 % |
+| store `mem_context` | 9.66 (8.86-10.44) | 22.55 (21.97-26.67) | -57.1 % | 10.12 (10.04-11.05) | -55.1 % |
+
+p50, same order: MCP `mem_save` 59.05 / 74.43 (-20.7 %), `mem_search` 7.36 /
+22.08 (-66.7 %), `mem_context` 8.46 / 24.22 (-65.1 %).
+
+100,000 memories (database 410.8 MiB against 391.6; not gated):
+
+| Operation | fork-c p95 | upstream p95 | diff | fork-i p95 | diff |
+| --- | --- | --- | --- | --- | --- |
+| MCP `mem_save` | 356.27 (323.81-358.70) | 558.01 (549.96-583.12) | -36.2 % | 569.09 (561.18-726.30) | +2.0 % |
+| MCP `mem_search` | 102.51 (95.39-107.66) | 194.24 (182.84-195.16) | -47.2 % | 189.31 (186.38-257.13) | -2.5 % |
+| MCP `mem_context` | 113.99 (105.33-114.44) | 331.01 (317.02-340.88) | -65.6 % | 120.07 (118.19-165.64) | -63.7 % |
+| store `mem_search` | 103.62 (90.62-105.03) | 205.25 (201.16-211.65) | -49.5 % | 191.87 (183.68-194.07) | -6.5 % |
+| store `mem_context` | 90.69 (85.53-95.26) | 212.64 (208.18-225.83) | -57.4 % | 97.17 (96.92-98.28) | -54.3 % |
+
+Reading:
+
+- `mem_context` is the indexes (fork-i and fork-c are the same); `mem_search`
+  and the candidate search inside `mem_save` are the compaction (fork-i is the
+  same as upstream there, within noise).
+- The store-level `mem_save` is a little slower with the indexes: the insert
+  maintains four more indexes (p50 +0.15 to +0.2 ms at 10,000, +5 % at 100,000);
+  the p95 gaps in that row are inside the round spread (upstream alone ranges
+  8.7-15.2). Through MCP the save is dominated by the candidate search, so the
+  net effect is the gain above.
+- `mem_save` at 10,000 has the thinnest margin and a noisy upstream (its
+  round p95 ranged 106-136 ms, 111.7 in the profile). Five more interleaved
+  rounds with 500 saves each (fork-c against upstream, 10,000 only): fork-c p95
+  100.91 (91.1-116.6) against 120.11 (111.7-124.1), **-16.0 %**, p50 -16.5 %;
+  fork-c was lower in four of the five paired rounds. Pooling all eight rounds:
+  101.3 against 120.3, -15.8 %. The p50 is lower in every round (58-66 against
+  72-77 ms).
+- E1-style database (many sessions and prompts), MCP `mem_context` p95 at
+  100,000 was 440 ms in the profile; with the three observation indexes 162.6 ms
+  (rounds 162.6, 163.2, 162.1) and with the prompts index too 145.8 ms (140.8,
+  145.8, 172.2: one slow round), medians of three interleaved rounds of 300
+  calls, -10 %; at 10,000, 17.0 to 15.6 ms (-8 %). Store level -17 % and -15 %.
+
+### S3 verdict
+
+| Target (p95, 10,000, MCP handler, median of 3 interleaved rounds) | Result | Met |
+| --- | --- | --- |
+| `mem_context` at least 40 % below Engram | -63.6 % | yes |
+| `mem_search` at least 50 % below Engram | -65.6 % (with the compaction done; -7.3 % before it) | yes |
+| `mem_save` at least 15 % below Engram | -20.2 % (3 rounds); -16.0 % (5 more rounds, 500 saves); -15.8 % pooled | yes, by about one point against a noisy upstream |
+| E1 and E2 unchanged | byte-identical (below) | yes |
+| Startup and binary size not worse than before M11, within +10 % of Engram | binary +24,576 B (+0.10 %) over pre-M11 and +3.7 % over Engram; MCP start p50 +5.7 % (10,000) and +1.7 % (100,000) over pre-M11, +9.7 % and +2.9 % over Engram (8 rounds, below) | partly: inside +10 % of Engram (10,000 by 0.3 point), but "not worse than before M11" is not shown (+2 to +6 %, 0.5-1.4 ms, near the noise) |
+
+The `mem_search` and `mem_save` gains exist only after the compaction has run
+(below); `QBIT_JAY_FTS_COMPACT=off` keeps them at the fork-i column.
+
+**A workload where the compaction does not help.** The stdio `e3latency`
+(10,000 memories saved one by one through MCP, content drawn from a small
+vocabulary, so every query word matches thousands of memories; one run per
+tree, fork then upstream, the fork with the automatic compaction on):
+
+| Measure | Fork | Upstream | Diff |
+| --- | --- | --- | --- |
+| `mem_save` p50 / p95 (ms) | 117.1 / 199.9 | 116.9 / 202.4 | +0.2 % / -1.2 % |
+| `mem_search` p50 / p95 (ms) | 97.5 / 137.2 | 97.0 / 139.1 | +0.5 % / -1.4 % |
+| `mem_context` p50 / p95 (ms) | 64.0 / 71.6 | 213.1 / 261.6 | -70.0 % / -72.6 % |
+| MCP startup p50 / p95 (ms, 10 starts) | 32.3 / 38.3 | 37.8 / 43.8 | single sample |
+| Peak RSS after `initialize` / after the workload | 22.5 / 44.8 MB | 19.9 / 37.2 MB | +13 % / +20 % |
+| Data directory | 118,816,801 B | 114,118,689 B | +4.1 % |
+
+The signs agree with the handler-level numbers (lower or equal in all three),
+but the search and save gains do not appear here: with thousands of matches per
+query the cost is ranking the matches, not merging segments, and the compaction
+does not change that. The database was compacted during the run (a separate
+1,600-save run through the same binary ended with 9 segments and `usermerge`
+2). The gain of `mem_search` and `mem_save` therefore depends on how many
+memories a query matches: the E3 corpus (a few dozen matches per query) is the
+favourable case and this vocabulary the unfavourable one. Real databases were
+not measured. The RSS after the workload is higher (+7.6 MB): not isolated
+(second connection, FTS pages, or the larger heap of a longer run); it is a cost
+to know about.
+
+### Indexes: migration cost and plans
+
+`CREATE INDEX IF NOT EXISTS` in `migrate()`, no `user_version` change, no data
+rewritten. First open of an existing database (`TestM11Migrate`, a copy of the
+profile databases, two runs each; a background evaluation was running during
+these runs, so the 100,000 times are an upper bound; 2.1 s was seen once):
+
+| Database | First open (includes the normal open of 16-20 ms, 90-120 ms at 100,000) | Added size |
+| --- | --- | --- |
+| flat 10,000 | 102 and 165 ms | +1.42 MiB (+3.7 %) |
+| flat 100,000 | 5.0 and 5.7 s | +18.52 MiB (+4.7 %) |
+| E1-style 10,000 | 103 and 137 ms | +0.45 MiB (+1.4 %) |
+| E1-style 100,000 | 4.9 and 5.1 s | +19.59 MiB (+6.3 %) |
+
+At 100,000: `idx_obs_ctx_cand` 10.40 MiB, `idx_obs_ctx_recent` 4.23,
+`idx_obs_ctx_stats` 4.91, `idx_prompts_ctx_recent` 1.19 (E1-style; a flat
+corpus has almost no prompts). The first start of an upgraded 100,000-memory
+database therefore takes about 5 s longer, once, while holding the migration
+lock. Later opens: traced at 100,000, `store.New` took 91 ms with the indexes
+and 100 ms without (p50 of 15 opens); the one statement that dominates both,
+upstream's `SELECT EXISTS(... scope IS NULL OR ...)` full scan, took 85 and
+94 ms, and the new indexes add no per-open statement of note.
+
+`EXPLAIN QUERY PLAN` of the statements the store really runs (asserted by
+`TestContextPathStatementsUseTheIndexes`): the recent window and the pinned
+lookup `SEARCH o USING INDEX idx_obs_ctx_recent (<expr>=? AND pinned=?)` with
+no `USE TEMP B-TREE FOR ORDER BY`; the context footer's project list
+`idx_obs_ctx_stats`; the M3 candidate window `idx_obs_ctx_cand`; the recent
+prompts `idx_prompts_ctx_recent`. The catalog check of database copies treats
+these indexes as optional but exact.
+
+### FTS5 compaction: cost, persistence, interference
+
+`CompactFTS` as `auto` runs it: 64-page `merge` steps with a pause as long as
+each step, own connection, 100 ms busy timeout. `TestM11CompactPersist` (MCP
+search p95 on the same 300 queries, one run per size):
+
+| Database | Segments | Duration | Database size | MCP `mem_search` p95 |
+| --- | --- | --- | --- | --- |
+| 10,000, fresh | 26 | - | 39.76 MiB | 39.7 ms |
+| 10,000, compacted | 3 | 3.6 s (100 steps) | 40.02 MiB (+0.7 %) | 15.3 ms (-61 %) |
+| + 500 saves | 10 | - | 40.02 MiB | 19.5 ms |
+| + 1,000 saves | 10 | - | 40.02 MiB | 20.3 ms (-49 % from fresh) |
+| second compaction | 10 to 3 | 0.49 s (15 steps) | 40.02 MiB | 17.3 ms |
+| 100,000, fresh | 24 | - | 410.20 MiB | 174.1 ms |
+| 100,000, compacted | 4 | 32.2 s (715 steps) | 410.82 MiB (+0.15 %) | 98.0 ms (-44 %) |
+| + 500 saves | 9 | - | 410.82 MiB | 108.3 ms |
+| + 1,000 saves | 15 | - | 410.82 MiB | 108.1 ms (-38 % from fresh) |
+| second compaction | 15 to 2 | 0.95 s (27 steps) | 410.82 MiB | 98.2 ms |
+
+The gain persists with continued writes (1,000 saves give back about 5 ms at
+10,000 and 10 ms at 100,000) and a new run after every 500 saves costs half a
+second to one second. For comparison, `optimize` (one transaction, scratch copy,
+Python SQLite 3.46) took 0.63 s at 10,000 and 9.07 s at 100,000, longer than
+the 5 s busy timeout, which is why the compaction is stepped; the stepped merge
+leaves 3-4 segments instead of 1.
+
+Interference (`TestM11CompactInterfere`, one MCP client doing saves and
+searches back to back, p95 ms and the worst call; "during" is the whole
+compaction, 39 and 61 rounds):
+
+| Database | Phase | `mem_save` p95 (max) | `mem_search` p95 (max) |
+| --- | --- | --- | --- |
+| 10,000 | before | 101.1 (244.6) | 30.6 (43.9) |
+| 10,000 | during (3.5 s) | 108.5 (126.1) | 20.8 (27.0) |
+| 10,000 | after | 107.6 (205.1) | 21.6 (29.5) |
+| 100,000 | before | 461.3 (666.6) | 166.5 (261.6) |
+| 100,000 | during (28.5 s) | 563.8 (645.5) | 155.5 (315.3) |
+| 100,000 | after | 372.7 (519.4) | 89.4 (195.6) |
+
+A save during the compaction waits for a merge step (p50 +17 % at 10,000 and
++16 % at 100,000; no errors, the worst save 645 ms); searches are not blocked
+(WAL readers). The automatic mode starts after every 500 saves, so at 100,000
+the first run is a 30 s window of about +17 % on saves, then about 1 s each
+time. Tests (store package, `-race` clean on Linux): no overlapping runs, saves
+and searches during a run, a held write lock ends the run as contention,
+`Close` during a run returns and leaves a sound index, no run after `Close`.
+
+### Results unchanged
+
+`TestM11OutputDigest` hashes, for a fixed workload on a copy of the database
+(500 `mem_search` cases, the context of every project, the full MCP responses of
+both tools), the search ids, the search ids and ranks at full precision, the
+contexts, and the MCP `mem_search` and `mem_context` responses:
+
+| Build | Digests at 10,000 and 100,000 (first 8 hex digits) |
+| --- | --- |
+| fork before M11 (`ec68056`) | `5fa467dc 8e22afc9 8e2bc1b1 63a00f61 bf128eb6` and `52fdb357 d54733e4 70d1583f 1fa1dec9 eebb519e` |
+| fork with the indexes | identical in all ten |
+| fork with the indexes and the compaction | identical in all ten |
+| upstream | search ids and ranks identical; the context and MCP digests differ, as they do for the pre-M11 fork, so the cause is not M11 (not investigated) |
+
+E1 and E2 (`TestEval`, 1,000 and 10,000; `scripts/qbit/m11/diffe12.py`): the
+reports of the pre-M11 fork and of the fork with the M11 changes are
+**IDENTICAL** (E1: 2 results, 6 rows; E2: 4 results; only timings differ). The
+E1 and E2 runs use the store without the compaction (library default off); the
+digests above cover the compacted state.
+
+### Startup and size
+
+Release binaries (`-trimpath -ldflags '-s -w'`, `CGO_ENABLED=0`), 8 interleaved
+rounds of 30 cold starts each against a fresh copy of the database (the first
+start of the fork's copy creates the indexes; median of the round values, range
+in brackets):
+
+| Tree | Size | MCP start p50 | MCP start p95 | CLI `version` p50 | RSS after `initialize` |
+| --- | --- | --- | --- | --- | --- |
+| fork (M11) | 10,000 | 26.02 (24.35-28.09) | 30.85 | 4.91 (4.49-5.51) | 22,168 kB |
+| fork before M11 | 10,000 | 24.61 (23.46-25.73) | 28.24 | 4.69 (4.56-6.34) | 22,212 kB |
+| upstream | 10,000 | 23.72 (22.33-25.50) | 27.53 | 4.48 (4.03-5.05) | 19,862 kB |
+| fork (M11) | 100,000 | 99.56 (94.10-108.95) | 121.77 | 4.67 (4.24-5.97) | 22,274 kB |
+| fork before M11 | 100,000 | 97.89 (95.56-105.72) | 110.46 | 5.03 (4.50-5.44) | 22,334 kB |
+| upstream | 100,000 | 96.79 (90.58-98.58) | 106.49 | 4.65 (4.09-5.26) | 19,842 kB |
+
+| Binary | Bytes | Against pre-M11 | Against Engram |
+| --- | --- | --- | --- |
+| fork (M11) | 23,806,114 | +24,576 (+0.10 %) | +843,776 (+3.7 %) |
+| fork before M11 | 23,781,538 | - | +819,200 (+3.6 %) |
+| upstream | 22,962,338 | - | - |
+
+The fork's MCP start is 1.4 ms (+5.7 %) over the pre-M11 fork at 10,000 and
+1.7 ms (+1.7 %) at 100,000; the first measurement of this session (3 rounds)
+gave +4.9 % and +4.2 %, and a finer check at 10,000 on a copy that already has
+the indexes (6 rounds, fork with the compaction on / off / pre-M11: 24.57 /
+25.07 / 24.1 ms) gave +2 % and +4 %. So the cost is real but small, of the
+order of a millisecond, and not caused by the compaction timer (off is not
+faster). `store.New` itself traced no slower (previous section). The CLI
+`version` does not open the store; its spread is noise. RSS after `initialize`
+is unchanged from before M11 (22.2 MB) and still +12 % over Engram.
+
+### S4: the opt-in relevance ranker with the new indexes
+
+The M3 spec's S8 asks for three things: at least +10 points of E1 hit rate over
+recency, injected bytes not above recency's, and `mem_context` p95 at most
+Engram's +5 %. Re-measured with the indexes (`TestEvalM3` for hit rate, bytes
+and the latency of its own harness; `TestM11Relevance` for the latency against
+Engram, as in the profile).
+
+**Hit rate and bytes: unchanged, as expected (the indexes return the same rows).**
+Realistic world, 16,384-byte budget, same corpus and signals as M3 L12:
+
+| Memories | Sessions | Git signals | Git signals + query | `query` only | Bytes above recency |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 83 | +18.1 points | +14.5 | +1.2 | 0 |
+| 10,000 | 842 | **+6.8** | **+4.6** | -4.3 | 0 |
+
+Ideal world at 10,000: +19.6 and +16.0. The numbers equal L12's to the decimal.
+The 10,000 hit-rate gate (+10) **still fails** in the realistic world; it holds
+at 1,000.
+
+**Latency against Engram: now met.** Store level, 16,384 bytes, signals injected
+(no `git` run), p95 ms, median of 3 runs x 3 rounds x 100 calls; upstream
+recency is the `store mem_context` p95 of the matrix above (22.55 at 10,000,
+212.64 at 100,000):
+
+| Strategy | 10,000 | against Engram | 100,000 | against Engram |
+| --- | --- | --- | --- | --- |
+| fork, recency | 10.50 | -53.4 % | 98.75 | -53.6 % |
+| relevance, signals removed | 11.15 | -50.6 % | 101.77 | -52.1 % |
+| relevance, git signals | 14.60 | -35.3 % | 103.44 | -51.4 % |
+| relevance, git signals + query | 16.50 | **-26.8 %** | 103.92 | **-51.1 %** |
+
+The `TestEvalM3` harness (its own run, same store level) gives at 10,000: recency
+11.61, signals removed 13.07, git signals 16.01, git signals + query 18.70, i.e.
+-17 % against Engram's 22.55 for the heaviest strategy. Against the fork's own
+recency the ratios are worse than in L12 (+12.5 %, +37.9 %, +61 % at 10,000; L12:
++4.1 %, +24.4 %, +42.6 %) because the recency path itself became twice as fast
+while the candidate lookup (6 ms) did not; against Engram they are all negative.
+One caveat the injected signals hide: the real `git status` collection costs
+6.0 ms p50 and 7.5 ms p95 on a 300-file repository on this machine (cached for
+5 s, 0.001 ms) and about 100 ms on the Windows development machine (M3 L7). Added
+to the 16.50 ms above it puts the heaviest strategy at about 24 ms on a cold
+cache at 10,000, +6 % over Engram's 22.55, so the "+5 %" bound holds with
+signals injected and is borderline when git collection is on the request.
+MCP-level `mem_context` with the ranker on, and git on a large repository, were
+not measured.
+
+**S4 verdict: the relevance ranker is not ready to be the default.** The latency
+obstacle recorded in M3 L12 is gone (the covering index and the context indexes
+removed it), but the hit-rate gate at 10,000 memories is not met (+6.8 and +4.6
+points against +10), and nothing in M11 changes what the ranker selects: M3 L12
+ties the shortfall to recall (the bounded 500-row candidate window) and to the
+evidence rules, not to speed. By M3's own rule (an improvement that does not beat Engram stays
+opt-in) it stays opt-in; the default was not changed. Open questions for the
+parent: a wider candidate window now that rows are cheaper (hit rate at other
+window sizes was never measured), and whether to accept the 1,000-memory result
+plus the latency as sufficient.
+
+### Not verified here
+
+- Real databases: every number is on the synthetic corpus; the compaction gain
+  depends on matches per query (see the stdio run), and the first-open
+  migration was measured on the profile databases only.
+- Windows and macOS: not run for the measurements; the FTS5 step cost and
+  `busy_timeout` behaviour are Linux numbers. The store tests of the compaction
+  ran on Windows and the race detector on Linux.
+- The write cost of the four indexes on a database written for years (the
+  store-level save above is on a fresh corpus).
+- RSS after a long workload (+7.6 MB against upstream in the stdio run) was not
+  attributed to a cause.
+- One stdio round per tree; no stdio run at 100,000 memories.
+- The pre-M11 fork was not run through the latency matrix (it equals upstream
+  within noise in the profile above); the comparisons with it are the digests,
+  E1/E2, startup and binary size.
+
+### Reproduce
+
+From WSL on the Linux filesystem, work directory outside the repository:
+`scripts/qbit/m11-profile.sh setup|setuppre|digest|e12|measure|rel|startup|stdio`
+(`QBIT_JAY_M11_COMPACT=1` for the compacted state, `QBIT_JAY_M11_TAG` to label
+a variant, `QBIT_JAY_M11_ROUND_OFFSET` to interleave variants), then
+`python3 -I scripts/qbit/m11/aggregate.py <work>/out fork-c upstream`;
+`TestM11Migrate`, `TestM11CompactPersist`, `TestM11CompactInterfere` and
+`TestM11Open` through the eval test binary with `QBIT_JAY_M11_DB` set. Start
+long phases with `nohup` and poll them from short calls.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |

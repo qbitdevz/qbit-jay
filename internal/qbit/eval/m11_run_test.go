@@ -28,21 +28,40 @@ func TestM11Measure(t *testing.T) {
 		l, c, openMs, prepMs := m11Copy(t, root, size)
 		res := M11Result{Label: label, Commit: os.Getenv("QBIT_JAY_EVAL_COMMIT"), Size: size, Round: round, OpenMs: openMs,
 			DBBytes: l.DBBytes(), Counters: map[string]float64{"prepare_ms": prepMs}}
+		if cs := m11LastCompaction; cs.Steps > 0 {
+			res.Counters["compact_ms"] = cs.ElapsedMs
+			res.Counters["segments_before"] = float64(cs.SegmentsBefore)
+			res.Counters["segments_after"] = float64(cs.SegmentsAfter)
+			res.Counters["compact_steps"] = float64(cs.Steps)
+		}
+		m11LastCompaction = compactStats{}
 		ops, err := RunM11(l, c, m11SizesFromEnv(t), profiler(t, os.Getenv("QBIT_JAY_M11_PROF"), fmt.Sprintf("%s-n%d", label, size)))
 		res.Ops = ops
 		printOps(t, label, size, ops)
-		if err != nil {
-			t.Fatal(err)
-		}
+		// The result is written even when a call failed (it carries the error
+		// counts), and a failed size does not skip the next ones; the test
+		// still fails.
 		if out := os.Getenv("QBIT_JAY_M11_OUT"); out != "" {
-			ext := filepath.Ext(out)
-			path := strings.TrimSuffix(out, ext) + fmt.Sprintf("-n%d", size) + ext
-			data, _ := json.MarshalIndent(res, "", "  ")
-			if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
-				t.Fatal(err)
+			if werr := writeM11Result(out, res); werr != nil {
+				t.Errorf("n=%d: %v", size, werr)
 			}
 		}
+		if err != nil {
+			t.Errorf("n=%d: %v", size, err)
+		}
 	}
+}
+
+// writeM11Result writes res to the file named by out, with the size before the
+// extension.
+func writeM11Result(out string, res M11Result) error {
+	ext := filepath.Ext(out)
+	path := strings.TrimSuffix(out, ext) + fmt.Sprintf("-n%d", res.Size) + ext
+	data, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
 // explain returns EXPLAIN QUERY PLAN of a traced statement, with the arguments

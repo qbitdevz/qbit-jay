@@ -890,6 +890,10 @@ type Config struct {
 	MaxContextResults     int
 	MaxSearchResults      int
 	DedupeWindow          time.Duration
+	// FTSCompact selects the automatic background compaction of the FTS5
+	// index (see fts_compact.go). The zero value is off; qbit-jay's commands
+	// select auto unless QBIT_JAY_FTS_COMPACT=off.
+	FTSCompact FTSCompactMode
 }
 
 func DefaultConfig() (Config, error) {
@@ -947,6 +951,9 @@ type Store struct {
 	generation              *databaseGeneration
 	hooks                   storeHooks
 	readinessDB             *sql.DB
+
+	dbPath string        // the exact database file this store opened; the compactor opens the same one
+	fts    *ftsCompactor // always set by New; schedules runs only when cfg.FTSCompact is auto
 
 	repairMu        sync.Mutex
 	repairDone      bool
@@ -1207,7 +1214,7 @@ func newStoreWithStartupContext(ctx context.Context, cfg Config, ownedStartup bo
 			_ = readinessDB.Close()
 		}
 	}()
-	s := &Store{db: db, cfg: cfg, instanceID: instanceID, generation: generation, readinessDB: readinessDB, hooks: defaultStoreHooks()}
+	s := &Store{db: db, cfg: cfg, dbPath: dbPath, instanceID: instanceID, generation: generation, readinessDB: readinessDB, hooks: defaultStoreHooks()}
 	trace.Mark("startup-migrations")
 	err = s.runStartupMigrations(ctx, ownedStartup)
 	if err != nil {
@@ -1226,10 +1233,12 @@ func newStoreWithStartupContext(ctx context.Context, cfg Config, ownedStartup bo
 	}
 	succeeded = true
 	trace.Mark("store-ready")
+	s.startFTSCompaction()
 	return s, nil
 }
 
 func (s *Store) Close() error {
+	s.stopFTSCompaction()
 	s.compatibilityClosed.Store(true)
 	if s.readinessDB != nil {
 		return errors.Join(s.readinessDB.Close(), s.db.Close())
@@ -2158,7 +2167,8 @@ func (s *Store) migrateWithObservationCheck(ctx context.Context, checked *observ
 		return err
 	}
 
-	return nil
+	// ── qbit-jay M11: context-path indexes (additive, no data rewrite) ──────
+	return s.ensureContextIndexes()
 }
 
 // normalizeLegacyObservations preserves the ordered repair statements, while
@@ -4891,6 +4901,9 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	})
 	if err != nil {
 		return AddObservationResult{}, err
+	}
+	if !replayed {
+		s.noteObservationWrites(1)
 	}
 	return AddObservationResult{ID: observationID, Replayed: replayed}, nil
 }
@@ -8066,6 +8079,7 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 	if err := s.commitHook(tx); err != nil {
 		return nil, fmt.Errorf("import: commit: %w", err)
 	}
+	s.noteObservationWrites(int64(result.ObservationsImported))
 
 	return result, nil
 }
@@ -9228,7 +9242,9 @@ func (s *Store) ApplyPulledMutationPreservingSyncState(targetKey string, mutatio
 
 func (s *Store) applyPulledMutation(targetKey string, mutation SyncMutation, preserveSyncState bool) error {
 	targetKey = normalizeSyncTargetKey(targetKey)
-	return s.withTx(func(tx *sql.Tx) error {
+	var applied bool
+	err := s.withTx(func(tx *sql.Tx) error {
+		applied = false
 		state, err := s.getSyncStateTx(tx, targetKey)
 		if err != nil {
 			return err
@@ -9236,6 +9252,7 @@ func (s *Store) applyPulledMutation(targetKey string, mutation SyncMutation, pre
 		if mutation.Seq <= state.LastPulledSeq {
 			return nil
 		}
+		applied = true
 
 		applyErr := s.applyCloudPulledMutationTx(tx, targetKey, mutation)
 		if applyErr != nil {
@@ -9272,6 +9289,15 @@ func (s *Store) applyPulledMutation(targetKey string, mutation SyncMutation, pre
 		)
 		return err
 	})
+	if err == nil && applied && isObservationUpsert(mutation) {
+		s.noteObservationWrites(1)
+	}
+	return err
+}
+
+// isObservationUpsert reports whether a sync mutation writes an observation row.
+func isObservationUpsert(m SyncMutation) bool {
+	return m.Entity == SyncEntityObservation && m.Op == SyncOpUpsert
 }
 
 // relationApplyFailureSyncID derives the sync_apply_deferred key for a failed
@@ -9575,7 +9601,9 @@ func (s *Store) applyPulledChunkForDomain(targetKey, chunkID string, mutations [
 		return fmt.Errorf("chunk id is required")
 	}
 
-	return s.withTx(func(tx *sql.Tx) error {
+	var observationWrites int64
+	err := s.withTx(func(tx *sql.Tx) error {
+		observationWrites = 0
 		if _, err := s.getSyncStateTx(tx, targetKey); err != nil {
 			return err
 		}
@@ -9639,8 +9667,19 @@ func (s *Store) applyPulledChunkForDomain(targetKey, chunkID string, mutations [
 			 WHERE target_key = ?`,
 			seq, SyncLifecycleHealthy, targetKey,
 		)
+		if err == nil {
+			for _, m := range mutations {
+				if isObservationUpsert(m) {
+					observationWrites++
+				}
+			}
+		}
 		return err
 	})
+	if err == nil {
+		s.noteObservationWrites(observationWrites)
+	}
+	return err
 }
 
 func (s *Store) GetObservationBySyncID(syncID string) (*Observation, error) {

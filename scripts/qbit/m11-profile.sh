@@ -17,7 +17,15 @@
 #            EXPLAIN QUERY PLAN (fork and upstream), and the M3 relevance
 #            path (fork)
 #   startup  release binaries: size, MCP and CLI startup against a 10k/100k
-#            database copy, interleaved
+#            database copy, interleaved (QBIT_JAY_M11_STARTUP_TREES adds fork-pre)
+#   setuppre the fork before M11 (QBIT_JAY_PRE_SRC, a checkout of that commit)
+#            with the eval files of this one that it can compile, as tree fork-pre
+#   digest   TestM11OutputDigest on QBIT_JAY_M11_TREES: hashes of search, context
+#            and MCP outputs for a fixed workload, to compare builds byte for byte
+#   e12      TestEval (E1, E2, E3) of QBIT_JAY_M11_TREES to <out>/e12-<tree>.json;
+#            scripts/qbit/m11/diffe12.py compares two of them
+#   stdio    scripts/qbit/e3latency through MCP stdio (QBIT_JAY_M11_STDIO_MEMORIES
+#            saves, then searches and contexts) on QBIT_JAY_M11_TREES, interleaved
 #
 # Upstream does not contain the eval package, so a temporary clone receives a
 # copy of it with the same two mechanical adaptations as eval-baseline.sh,
@@ -32,12 +40,14 @@
 #   QBIT_JAY_M11_TAG       label suffix and output prefix, for variants
 #   QBIT_JAY_M11_ROUND_OFFSET  added to the round number (interleave variants by calling a phase once per round)
 #   QBIT_JAY_M11_LOAD      "sessions": the E1-style database instead of the flat one (m11_test.go)
+#   QBIT_JAY_M11_COMPACT   1: merge the FTS5 segments of each copy first (fork only; the state a
+#                          long-running process reaches), then reopen it cold
 #   QBIT_JAY_M11_ANALYZE, QBIT_JAY_M11_DDL, QBIT_JAY_M11_SAMPLES, QBIT_JAY_M11_REL
 #                          passed through to the eval tests (see m11_test.go)
 set -uo pipefail
 export LC_ALL=C
 
-phase="${1:?phase: setup|build|measure|rel|prof|trace|startup}"
+phase="${1:?phase: setup|build|measure|rel|prof|trace|startup|setuppre|digest|e12|stdio}"
 up_src="${2:?upstream repository path or URL}"
 up_ref="${3:?upstream git ref}"
 fork_src="${4:?fork checkout}"
@@ -68,7 +78,7 @@ iso() {
 fork_commit="${QBIT_JAY_EVAL_COMMIT:-$(git_ -C "${fork_src}" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 
 # Files of the eval package that need fork-only code.
-fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go)
+fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go)
 
 adapt_upstream_eval() { # <tree-root>
 	local root="$1"
@@ -97,8 +107,21 @@ add_shim() { # <tree-root>
 	fi
 }
 
-tree_dir() { if [ "$1" = upstream ]; then echo "${work}/upstream"; else echo "${work}/fork"; fi; }
-tree_commit() { if [ "$1" = upstream ]; then git_ -C "${work}/upstream" rev-parse --short HEAD; else echo "${fork_commit}"; fi; }
+tree_dir() {
+	case "$1" in
+	upstream) echo "${work}/upstream" ;;
+	fork-pre) echo "${work}/fork-pre" ;;
+	*) echo "${work}/fork" ;;
+	esac
+}
+db_tree() { echo "${1%-pre}"; } # fork-pre measures the databases built by the fork
+tree_commit() {
+	case "$1" in
+	upstream) git_ -C "${work}/upstream" rev-parse --short HEAD ;;
+	fork-pre) echo "${QBIT_JAY_PRE_COMMIT:-pre-m11}" ;;
+	*) echo "${fork_commit}" ;;
+	esac
+}
 eval_bin() { echo "${work}/bin/$1${2:-}.eval.test"; }
 
 case "${phase}" in
@@ -194,23 +217,24 @@ trace)
 
 startup)
 	# Release binaries, as the baseline builds them.
-	for tree in fork upstream; do
+	st_trees="${QBIT_JAY_M11_STARTUP_TREES:-fork upstream}"
+	for tree in ${st_trees}; do
 		dir="$(tree_dir "${tree}")"
-		cmd=cmd/engram
-		[ "${tree}" = fork ] && cmd=cmd/qbit-jay
+		cmd=cmd/qbit-jay
+		[ "${tree}" = upstream ] && cmd=cmd/engram
 		(cd "${dir}" && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "${work}/bin/${tree}-release" "./${cmd}") || exit 1
 		ls -l "${work}/bin/${tree}-release" | awk '{print $5, $9}'
 	done
 	(cd "${work}/fork" && go build -o "${work}/bin/e3latency" ./scripts/qbit/e3latency) || exit 1
 	n=0
 	for r in $(seq "${rounds}"); do
-		for tree in fork upstream; do
+		for tree in ${st_trees}; do
 			prefix=QBIT_JAY
 			[ "${tree}" = upstream ] && prefix=ENGRAM
 			for size in ${sizes//,/ }; do
 				n=$((n + 1))
 				scratch="$(mktemp -d "${work}/tmp/startup-XXXXXX")"
-				cp -r "${work}/db/${tree}/n${size}" "${scratch}/data" && rm -f "${scratch}/data/DONE"
+				cp -r "${work}/db/$(db_tree "${tree}")/n${size}" "${scratch}/data" && rm -f "${scratch}/data/DONE"
 				home="$(mktemp -d "${work}/tmp/home-XXXXXX")"
 				mkdir -p "${home}/pi"
 				HOME="${home}" USERPROFILE="${home}" PI_CODING_AGENT_DIR="${home}/pi" QBIT_JAY_DATA_DIR="${scratch}/data" \
@@ -220,6 +244,57 @@ startup)
 				echo "startup ${tree} n=${size} round ${r}: exit $?"
 				rm -rf "${scratch}" "${home}"
 			done
+		done
+	done
+	;;
+
+setuppre)
+	pre_src="${QBIT_JAY_PRE_SRC:?QBIT_JAY_PRE_SRC: checkout of the fork before M11}"
+	rm -rf "${work}/fork-pre"
+	mkdir -p "${work}/fork-pre"
+	(cd "${pre_src}" && tar --exclude=.git -cf - .) | tar -xf - -C "${work}/fork-pre" || exit 1
+	# Eval files of this tree that compile against the old store: the output digest.
+	cp "${work}/fork/internal/qbit/eval/m11digest_test.go" "${work}/fork-pre/internal/qbit/eval/" || exit 1
+	(cd "${work}/fork-pre" && go vet -tags eval ./internal/qbit/eval/ && go test -c -tags eval -o "$(eval_bin fork-pre)" ./internal/qbit/eval/) || exit 1
+	(cd "${work}/fork-pre" && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "${work}/bin/fork-pre-release" ./cmd/qbit-jay) || exit 1
+	echo "setuppre ok: ${QBIT_JAY_PRE_COMMIT:-pre-m11}"
+	;;
+
+digest)
+	for tree in ${QBIT_JAY_M11_TREES:-fork upstream}; do
+		label="${tree}${tag:+-${tag}}"
+		(cd "$(tree_dir "${tree}")/internal/qbit/eval" && QBIT_JAY_M11_DB="${work}/db/$(db_tree "${tree}")" QBIT_JAY_EVAL_SIZES="${sizes}" 			iso "$(eval_bin "${tree}")" -test.run '^TestM11OutputDigest$' -test.v -test.timeout 240m) >"${out}/digest-${label}.log" 2>&1
+		echo "digest ${label}: exit $?"
+		grep '^DIGEST' "${out}/digest-${label}.log"
+	done
+	;;
+
+e12)
+	for tree in ${QBIT_JAY_M11_TREES:-fork upstream}; do
+		label="${tree}${tag:+-${tag}}"
+		(cd "$(tree_dir "${tree}")/internal/qbit/eval" && QBIT_JAY_EVAL_LABEL="${label}" QBIT_JAY_EVAL_COMMIT="$(tree_commit "${tree}")" 			QBIT_JAY_EVAL_JSON="${out}/e12-${label}.json" QBIT_JAY_EVAL_SIZES="${QBIT_JAY_E12_SIZES:-1000,10000}" 			iso "$(eval_bin "${tree}")" -test.run '^TestEval$' -test.v -test.timeout 240m) >"${out}/e12-${label}.log" 2>&1
+		echo "e12 ${label}: exit $?"
+	done
+	;;
+
+stdio)
+	for tree in fork upstream; do
+		dir="$(tree_dir "${tree}")"
+		cmd=cmd/qbit-jay
+		[ "${tree}" = upstream ] && cmd=cmd/engram
+		(cd "${dir}" && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "${work}/bin/${tree}-release" "./${cmd}") || exit 1
+	done
+	(cd "${work}/fork" && go build -o "${work}/bin/e3latency" ./scripts/qbit/e3latency) || exit 1
+	for r in $(seq "${rounds}"); do
+		for tree in ${QBIT_JAY_M11_TREES:-fork upstream}; do
+			prefix=QBIT_JAY
+			[ "${tree}" = upstream ] && prefix=ENGRAM
+			home="$(mktemp -d "${work}/tmp/home-XXXXXX")"
+			mkdir -p "${home}/pi"
+			label="${tree}${tag:+-${tag}}"
+			HOME="${home}" USERPROFILE="${home}" PI_CODING_AGENT_DIR="${home}/pi" QBIT_JAY_DATA_DIR="${home}/unused" QBIT_JAY_NO_IMPORT=1 				"${work}/bin/e3latency" -bin "${work}/bin/${tree}-release" -env-prefix "${prefix}" 				-memories "${QBIT_JAY_M11_STDIO_MEMORIES:-10000}" -startups 10 -json "${out}/stdio-${label}-r${r}.json" >"${out}/stdio-${label}-r${r}.log" 2>&1
+			echo "stdio ${label} round ${r}: exit $?"
+			rm -rf "${home}"
 		done
 	done
 	;;

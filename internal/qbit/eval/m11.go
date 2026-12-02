@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"time"
 
-	mcppkg "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/qbitdevz/qbit-jay/internal/mcp"
@@ -162,21 +161,39 @@ func (h *m11Handler) call(raw []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	switch r := msg.(type) {
-	case mcppkg.JSONRPCError:
-		return len(out), fmt.Errorf("rpc error: %s", r.Error.Message)
-	case mcppkg.JSONRPCResponse:
-		if res, ok := r.Result.(*mcppkg.CallToolResult); ok && res.IsError {
-			text := ""
-			if len(res.Content) > 0 {
-				if t, ok := res.Content[0].(mcppkg.TextContent); ok {
-					text = t.Text
-				}
-			}
-			return len(out), fmt.Errorf("tool error: %s", text)
-		}
+	return len(out), callError(out)
+}
+
+// callError reads the encoded JSON-RPC response, which is what the client sees,
+// so a failure is found whatever Go type (value or pointer) the handler used
+// for the result: a JSON-RPC error, a tool result with isError, or a response
+// that is neither of those.
+func callError(encoded []byte) error {
+	var resp struct {
+		Error  *struct{ Message string } `json:"error"`
+		Result *struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
 	}
-	return len(out), nil
+	if err := json.Unmarshal(encoded, &resp); err != nil {
+		return fmt.Errorf("undecodable response: %w", err)
+	}
+	switch {
+	case resp.Error != nil:
+		return fmt.Errorf("rpc error: %s", resp.Error.Message)
+	case resp.Result == nil:
+		return fmt.Errorf("response has neither result nor error")
+	case resp.Result.IsError:
+		text := ""
+		if len(resp.Result.Content) > 0 {
+			text = resp.Result.Content[0].Text
+		}
+		return fmt.Errorf("tool error: %s", text)
+	}
+	return nil
 }
 
 func m11Request(id int, tool string, args map[string]any) []byte {
@@ -202,8 +219,10 @@ func RunM11(l *Loaded, c *Corpus, sz M11Sizes, phase func(op M11Op, start bool))
 		var ds []time.Duration
 		bytes, errs := 0, 0
 		var first error
+		started := false
 		for i := 0; i < total; i++ {
 			if i == sz.Warmup && phase != nil {
+				started = true
 				phase(op, true)
 			}
 			t := time.Now()
@@ -222,7 +241,7 @@ func RunM11(l *Loaded, c *Corpus, sz M11Sizes, phase func(op M11Op, start bool))
 			ds = append(ds, d)
 			bytes += n
 		}
-		if phase != nil {
+		if phase != nil && started {
 			phase(op, false)
 		}
 		out[op] = summarizeOp(ds, bytes, errs)
