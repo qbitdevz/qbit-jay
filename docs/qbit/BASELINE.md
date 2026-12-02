@@ -1971,6 +1971,95 @@ next to the variable.
 - The precision of the appended results is still the topic proxy of the previous
   section; latency was measured at the store level only.
 
+### M4.1 PR review and CI follow-ups (L10)
+
+PR #42. CI fixes (`6295a32` lint QF1002, `fc149ad` the embedded vocabulary
+pinned to `eol=lf` in `.gitattributes`; the file's content and pinned hash are
+unchanged) and the review and verifier follow-ups (`621f75c`, `182f94a`).
+
+#### What changed
+
+| Item | Change |
+| --- | --- |
+| R3-002 function-word list | Only articles, prepositions, conjunctions, pronouns, interrogatives and tense auxiliaries are dropped. Removed from the list: `no, not, without, can, could, should, would, will, shall, may, might, do, does, have, has, had, having, over, under, before, after, i` and Spanish `sin, bajo, ni, ya, mas, más, decidimos, descubrimos, encontramos, hicimos, fuimos`. `not found` stays `not found`. `TestClean` and `TestIsFunctionWord` pin what is dropped and what is kept |
+| R3-001 comment | `Clean` returns the words in order joined by single spaces; the comment and the test label say so |
+| R3-003 brackets | A closing bracket that has its opener in the word stays (`f()`, `arr[0]`, `map[k]`; `(foo())` becomes `foo()`); before, `f()` became `f(`. Store tests: `f()`, `foo()`, `(foo())`, `the f() call?` in `all`, the first two and `call f()` in `any` |
+| Tier failure | A failing expansion tier is logged once per error kind (`logTierFailure`), not swallowed; the search keeps the original results |
+| Cancelled context | `TestRunExpansionTiersReturnsACancelledContext` |
+| Oversized queries | The 768-term cap of the substring scan applies to the query as written whenever it has a word under three letters, in `SearchContext` and `SearchPreviewsContext`: `"tiempo de espera " × 3000` is `ErrFTSQueryTooLarge` again in every match mode, expansion on or off. A query over 768 words is never expanded |
+| HTTP `rank` | DOCS.md says the full-format `rank` is now a real bm25 value for queries that used to fall to the substring scan (`0`, newest first) |
+
+The experiment list of T1 (`stopwordText` in the eval package) is unchanged;
+`TestM41ProductMatchesTheMeasuredExperiment` now requires the product list to
+be a subset of it and the expansion expression to be identical for every query
+without a removed word (912 of the 950 queries of the three sets).
+
+#### Re-measured, shipped code, 10,000 memories
+
+**No-loss check, 1,900 query/mode pairs** (E2 and both held-out sets, both modes,
+against the tree before M4.1): **0 lost** (gained in `all` mode: 164 E2, 171
+first held-out, 165 second; `any` is identical to upstream).
+
+`all` mode, recall@5 / MRR, zero-result rate in brackets; the change against the
+previous list in the last column:
+
+| Group | E2 | First held-out | Second held-out | Change |
+| --- | --- | --- | --- | --- |
+| es→en | 78.3 % / 0.588 (0.0 %) | 82.7 % / 0.642 (0.0 %) | 65.3 % / 0.474 (0.7 %) | none |
+| es→es | 98.8 % / 0.913 (0.6 %) | 88.0 % / 0.823 (2.0 %) | 66.0 % / 0.525 (0.0 %) | none |
+| en→en | 97.8 % / 0.901 (2.2 %) | 98.0 % / 0.940 (2.0 %) | 92.0 % / 0.827 (6.0 %) | E2 -1.5 pt, second -2.0 pt |
+| en→es | 45.7 % / 0.347 (0.0 %) | n/a | n/a | none |
+| Overall | 85.8 % / 0.757 (0.9 %) | 86.8 % / 0.738 (0.8 %) | 70.8 % / 0.555 (1.6 %) | E2 -0.4, second -0.4 pt |
+
+Previous list (L9): overall 86.2 % / 0.761, 86.8 % / 0.738 and 71.2 % / 0.562.
+Against the previous list five queries lost their top-5 result (three on E2,
+two on the second set) and two gained it; the five held a word that is now
+kept and must match (`not`, `can`, `will`, ...). They are not losses against
+upstream (0 of 1,900). The zero-result rate rises 0.2 to 0.9 % on E2 for the
+same reason. Marked share: E2 4.0 % expanded and 77.4 %
+approximate, first held-out 9.9 % and 82.6 %, second 4.6 % and 90.7 %.
+
+#### S4: `mem_search` p95 at 10,000 memories, store level
+
+WSL2 Ubuntu, ext4, Go 1.26.11, compacted, 3 interleaved rounds after a warm-up,
+two sessions, Engram `11521f4` right after each. p95 in ms.
+
+| Workload | Session | Engram | (A) only (`off`) | (A) + (B) | (A) + (B) vs Engram |
+| --- | --- | --- | --- | --- | --- |
+| M11 (the gate) | 1 | 38.28 | 13.46 | 14.63 | **-61.8 %** |
+| M11 | 2 | 35.55 | 13.12 | 14.93 | **-58.0 %** |
+| E2 | 1 | 46.86 | 14.45 | 58.00 | +23.8 % |
+| E2 | 2 | 45.23 | 13.98 | 57.73 | +27.6 % |
+
+The gate holds. The E2 workload (accepted at L8, documented in DOCS.md next to
+`QBIT_JAY_SEARCH_EXPAND=off`) is 24 to 28 % above Engram in these two sessions
+(it was about 30 % before this round; Engram's own p95 varied 42 to 47 ms
+between sessions).
+
+#### Checks
+
+- `go build ./...`, `go vet ./...`: clean (Windows and WSL).
+- WSL Linux-fs copy: `internal/qbit/...`, `internal/mcp`, `internal/server` pass;
+  `internal/store` passes but `TestStartupCancellationOwnedLockEOF`, and
+  `cmd/qbit-jay` but six tests, the seven that fail on the tree before M4.1 in
+  this environment. The vocabulary hash test passes on both platforms with
+  `eol=lf`.
+- Deadcode ratchet: no newly unreachable functions.
+- `golangci-lint run ./...` (the binary in the WSL `~/go/bin`): 88 findings, none in a file or
+  line this branch changed (they are `errcheck`, `staticcheck` and `unused`
+  findings in `internal/cloud`, `internal/server/server.go`, `plugin`, `cmd`
+  `main.go:203` and `store_test.go:11385`); the QF1002 finding of CI is gone. I
+  did not run the CI lint job itself (its `new-from-rev` setting).
+
+#### Not verified
+
+- `golangci-lint` here reports pre-existing findings; whether CI's lint job
+  passes now depends on its configuration, not run.
+- Windows CI after `eol=lf`: the hash test passes locally on Windows and Linux;
+  a fresh Windows checkout was not made.
+- The earlier limits stand: store-level latency on one machine, topic-proxy
+  precision, `all`-mode "no loss" measured (0 of 950 pairs), not proved.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
