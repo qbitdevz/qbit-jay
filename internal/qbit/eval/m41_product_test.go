@@ -36,7 +36,7 @@ func TestM41Product(t *testing.T) {
 	for _, set := range []struct {
 		name string
 		f    *Fixture
-	}{{"e2", e2}, {"heldout", loadHeldout(t)}} {
+	}{{"e2", e2}, {"heldout", loadHeldout(t)}, {"heldout2", loadHeldout2(t)}} {
 		for _, mode := range []string{"all", "any"} {
 			type acc struct {
 				n, r5, zero, exp, appx, total int

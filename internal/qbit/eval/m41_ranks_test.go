@@ -29,7 +29,10 @@ func TestM41DumpRanks(t *testing.T) {
 	for _, set := range []struct {
 		name string
 		f    *Fixture
-	}{{"e2", f}, {"heldout", loadHeldout(t)}} {
+	}{{"e2", f}, {"heldout", loadHeldout(t)}, {"heldout2", loadHeldout2(t)}} {
+		if only := os.Getenv("QBIT_JAY_M41_RANKS_ONLY"); only != "" && only != set.name {
+			continue
+		}
 		for _, mode := range []string{"all", "any"} {
 			r, err := RunM41(e.l, e.c, set.f, Variant{Name: "product", Search: StoreSearch}, mode)
 			if err != nil {

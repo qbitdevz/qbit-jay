@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,19 @@ import (
 func loadHeldout(t testing.TB) *Fixture {
 	t.Helper()
 	data, err := os.ReadFile(heldoutPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h HeldoutFixture
+	if err := json.Unmarshal(data, &h); err != nil {
+		t.Fatal(err)
+	}
+	return &Fixture{Seed: h.Seed, Memories: h.Memories, Fingerprint: h.Fingerprint, Queries: h.Queries}
+}
+
+func loadHeldout2(t testing.TB) *Fixture {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "e2_heldout2_queries.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

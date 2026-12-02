@@ -85,3 +85,16 @@ M4 context (verbatim, for option 1 and the constraints):
   | Zero results, E2 / held-out | 44.0 % / 74.0 % | 0.2 % / 0.8 % |
 
   No query lost its top-5 result (0 of 1,400 query/mode pairs). Marked share of returned results: E2 4.0 % expanded, 77.3 % approximate; held-out 10.1 % and 82.4 %. S4: the first version (expand whenever under the limit) failed the gate (M11 workload p95 -33 %, -46 % after cheaper queries, gate -50 %); profile: the tier queries are about a third of the search each. Shipped trigger 0 or 1 results: **-60.0 % / -58.8 %** against Engram in two sessions (13.5 / 15.5 ms against 33.8 / 37.6); on the E2 workload (not a gate) p95 is 32-35 % above Engram's (54.9-59.8 ms against 41.6-44.4), `off` removes it. Checks: build, vet, `internal/qbit`, `internal/mcp`, `internal/server` pass; `internal/store` and `cmd/qbit-jay` have 1 and 6 failures that also occur on the tree before (A) in the same WSL environment; deadcode ratchet: no new unreachable functions. Not verified: the second held-out set (the parent runs it), MCP-level latency, 100,000 memories, a real database, the precision of the approximate results (77-82 % of what is appended).
+- L7 (final validation, 2026-12-02, measured; tables in `docs/qbit/BASELINE.md`, "M4.1 second held-out set and precision of the appended results"). Second independent held-out set (`e2_heldout2_queries.json`, `722ec67`; 150 es→en, 50 es→es, 50 en→en), vocabulary and product exactly as shipped. Recall@5 / MRR (zero results), 10,000 memories, `all` mode:
+
+  | Group | Upstream | (A) only | (A)+(B) |
+  | --- | --- | --- | --- |
+  | es→en | 0.0 % / 0.000 | 0.7 % / 0.007 (84.7 %) | **65.3 % / 0.479** (0.0 %) |
+  | es→es | 4.0 % / 0.040 | 14.0 % / 0.140 (80.0 %) | 66.0 % / 0.525 (0.0 %) |
+  | en→en | 20.0 % / 0.185 | 24.0 % / 0.220 (74.0 %) | 94.0 % / 0.847 (4.0 %) |
+  | Overall | 4.8 % / 0.045 | 8.0 % / 0.076 (81.6 %) | 71.2 % / 0.562 (0.8 %) |
+
+  **S2 holds on unseen queries (65.3 % ≥ 50 %), but lower than E2 (78.3 %) and the first held-out set (82.7 %)**: the vocabulary covers 49.1 % of this set's Spanish content words. Marked share of returned results: 4.8 % expanded, 90.5 % approximate. No-loss: `all` mode 0 lost in every step; **`any` mode: 2 queries lost their top-5 result in (A)** (`decisión sobre CORS en el pipeline de analítica` rank 1 to 9; `preferimos Nginx para restablecer contraseñas` rank 4 to outside the top 10; caused by dropping function words from an OR query, not by (B)); 2 of 1,900 query/mode pairs over the three sets, none in `all` mode. Not fixed (no product change in this step); an owner decision if `any` mode must have no loss at all.
+
+  Precision of appended results, **proxy** (share sharing the target memory's generator topic; random baseline = same-project share, about 2.5 %): `expanded` 46.4 % / 50.4 % / 55.9 % (E2 / first / second held-out), 19-22x the baseline; `approximate` 34.2 % / 30.4 % / 38.4 %, 12-15x. So both tiers beat a random pick by an order of magnitude, `expanded` clearly better than `approximate`, but 60-70 % of the approximate results (90 % of what is appended on the second set) are of another topic: treat `approximate` as "maybe". Relevance to the query text was not judged by anyone; latency not re-measured (no product change since `1ced591`).
+

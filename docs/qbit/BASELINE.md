@@ -1749,6 +1749,117 @@ QBIT_JAY_M41_LAT=1 QBIT_JAY_M41_LAT_ONLY=product go test -tags eval -run TestM41
 QBIT_JAY_M41_TIERCOST=1 go test -tags eval -run TestM41TierCost -v ./internal/qbit/eval/
 ```
 
+### M4.1 second held-out set and precision of the appended results
+
+Final validation. `testdata/e2_heldout2_queries.json` (merge `722ec67`): written
+by an independent worker without the vocabulary or any earlier query, 150 es→en,
+50 en→en, 50 es→es, memories disjoint from the E2 fixture and from the first
+held-out set. Vocabulary and product code exactly as shipped (`1ced591`);
+nothing edited after seeing the numbers. 10,000 memories, store level, default
+match mode `all`, limit 10 (shipped trigger: the expansion runs when the query
+as written returns 0 or 1 results).
+
+#### Second held-out set: recall@5 / MRR (zero-result rate)
+
+| Group | Upstream (before M4.1) | (A) only (`QBIT_JAY_SEARCH_EXPAND=off`) | (A) + (B) |
+| --- | --- | --- | --- |
+| es→en (150) | 0.0 % / 0.000 | 0.7 % / 0.007 (84.7 %) | **65.3 % / 0.479** (0.0 %) |
+| es→es (50) | 4.0 % / 0.040 | 14.0 % / 0.140 (80.0 %) | 66.0 % / 0.525 (0.0 %) |
+| en→en (50) | 20.0 % / 0.185 | 24.0 % / 0.220 (74.0 %) | 94.0 % / 0.847 (4.0 %) |
+| Overall (250) | 4.8 % / 0.045 | 8.0 % / 0.076 (81.6 %) | 71.2 % / 0.562 (0.8 %) |
+
+The "before" column is computed from the per-query ranks of the tree before
+(A) (`2080842`); its zero-result rate was not recorded. Share of returned
+results that carry a marker, (A)+(B): 4.8 % `expanded` and 90.5 %
+`approximate` overall (es→en 7.1 % and 88.0 %, es→es 2.1 % and 95.1 %, en→en
+0.2 % and 93.3 %). `match_mode any`, overall: before 6.8 % / 0.061, (A) only
+44.4 % / 0.345, (A)+(B) 44.8 % / 0.346 (es→en 21.3 %, es→es 70.0 %, en→en
+90.0 %).
+
+**S2 holds on unseen queries: es→en 65.3 % (at least 50 %), the lowest of the
+three sets**:
+
+| Set | es→en recall@5 / MRR (A)+(B) |
+| --- | --- |
+| E2 (vocabulary written after reading it) | 78.3 % / 0.591 |
+| First held-out | 82.7 % / 0.642 |
+| Second held-out | 65.3 % / 0.479 |
+
+The vocabulary knows 49.1 % of the Spanish content words of this set's es→en
+queries (309 of 629; 51.1 % on the first set). Spanish words it lacks that
+recur here: `lento/lentas`, `reseteo`, `nombres`, `muertos`, `rotar/roto`,
+`intermitente(s)`, `interbloqueo`, `interruptor`, `sensible(s)`, `sanear/saneado`,
+`horario`, `huso`, `limpiar`, `montos`, `buscador`, `renderizador`,
+`pantalla(s)`, `salud`, `ciclo`, `manejar`, `invalidar`, `acceso`, `cobro`,
+`dinero`; English loanwords in the queries (`cron`, `router`, `callback`,
+`gateway`, `runner`, `oauth`, `flags`) match the English memory directly. The
+table was not edited.
+
+#### No query lost its top-5 result, second set
+
+| Step | `all` mode | `any` mode |
+| --- | --- | --- |
+| before M4.1 to (A) | 0 lost, 8 gained | **2 lost**, 96 gained |
+| (A) to (A)+(B) | 0 lost, 158 gained | 0 lost, 1 gained |
+| before M4.1 to (A)+(B) | 0 lost, 166 gained | 2 lost, 97 gained |
+
+The two `any`-mode losses come from (A), not from (B):
+`decisión sobre CORS en el pipeline de analítica` (es→en, rank 1 before, 9
+after) and `preferimos Nginx para restablecer contraseñas` (es→es, rank 4
+before, outside the top 10 after). With function words dropped, an `any`
+query is ranked by its content words only: before, the short words (`en`) sent
+the first query to the recency scan and `para` counted as a term. E2 and the first
+held-out set had 0 losses in `any` mode (0 of 700 pairs), so the total over the
+three sets is 2 of 1,900 query/mode pairs, both in `any` mode. Not fixed here (no product changes in this step).
+
+#### Precision of the appended results: a proxy, not relevance
+
+The generator knows every memory's topic. For each query whose results include
+an appended result, the test counts the appended results whose memory has the
+**same topic as the target** and compares with a random baseline: the share of
+the other memories of the same project (the search is project-scoped) that
+have the target's topic. **This is a proxy.** A same-topic result is not
+necessarily relevant to the query, a different-topic one is not necessarily
+wrong, and the target's topic is the only ground truth. It shows whether the
+appended results are better than a random pick, not how many are useful.
+`TestM41Precision`, 10,000 memories, `all` mode, limit 10, shipped trigger.
+
+| Set | Tier | Queries with appended results | Appended results | Same topic as target | Random baseline | Lift |
+| --- | --- | --- | --- | --- | --- | --- |
+| E2 | expanded | 67 | 140 | 46.4 % | 2.4 % | 19.1x |
+| E2 | approximate | 296 | 2,708 | 34.2 % | 2.5 % | 13.5x |
+| First held-out | expanded | 86 | 228 | 50.4 % | 2.5 % | 20.4x |
+| First held-out | approximate | 207 | 1,866 | 30.4 % | 2.4 % | 12.4x |
+| Second held-out | expanded | 48 | 111 | 55.9 % | 2.5 % | 22.2x |
+| Second held-out | approximate | 223 | 2,098 | 38.4 % | 2.5 % | 15.4x |
+
+Reading: both tiers are far better than random (12 to 22 times), the
+`expanded` tier clearly better than the `approximate` fill (46 to 56 % against
+30 to 38 % same topic). Even so, **60 to 70 % of the approximate results are of
+another topic than the target's**: the loose tier is mostly weak matches, and
+it is most of what is appended (90 % of the returned results on the second
+set), which is why the marker exists. Agents should read `match:
+approximate` as "maybe", and `expanded` as "probably a translation of your
+query".
+
+#### Not verified
+
+- The proxy above is the only precision measure; actual relevance of appended
+  results to the query text was not judged by anyone.
+- Latency was not re-measured (no product change since `1ced591`).
+- Store level, one machine; the Windows tree was used for these runs (recall
+  does not depend on the machine).
+
+#### Reproduce
+
+```sh
+# per group, markers, per-query ranks (QBIT_JAY_SEARCH_EXPAND=off|auto):
+QBIT_JAY_M41_PRODUCT=1 go test -tags eval -run 'TestM41Product$' -v ./internal/qbit/eval/
+QBIT_JAY_M41_RANKS=<file> QBIT_JAY_M41_RANKS_ONLY=heldout2 go test -tags eval -run TestM41DumpRanks ./internal/qbit/eval/
+QBIT_JAY_M41_PRECISION=1 go test -tags eval -run TestM41Precision -v ./internal/qbit/eval/
+go test -tags eval -run TestM41Heldout2Coverage -v ./internal/qbit/eval/
+```
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
