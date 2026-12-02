@@ -87,13 +87,6 @@ type tierFailureLog struct {
 	state map[string]*tierClassState
 }
 
-// classes is the number of classes seen so far.
-func (l *tierFailureLog) classes() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.state)
-}
-
 // record logs err unless its class was logged less than tierLogInterval ago.
 func (l *tierFailureLog) record(err error) {
 	class := classifyTierError(err)

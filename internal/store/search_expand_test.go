@@ -427,7 +427,10 @@ func TestSearchExpandLogNeverHoldsQueryTextNorGrows(t *testing.T) {
 	if got := strings.Count(buf.String(), "search expansion tier failed"); got != 1 {
 		t.Fatalf("logged %d times for one class, want 1:\n%s", got, buf.String())
 	}
-	if n := s.tierLog.classes(); n > 5 {
+	s.tierLog.mu.Lock()
+	n := len(s.tierLog.state)
+	s.tierLog.mu.Unlock()
+	if n > 5 {
 		t.Fatalf("%d classes tracked, want at most 5", n)
 	}
 }
