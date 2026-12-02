@@ -37,10 +37,26 @@ M4 context (verbatim, for option 1 and the constraints):
 
 ## Tasks
 
-- [ ] T1 (S1-S5) Design and measure options on E2 before choosing: (a) protocol-only expansion (agent adds English terms; simulated in E2 by an expansion step), (b) local server expansion (bilingual dev-vocabulary table, stemming/accent folding), (c) both. Route: worker. Commit: —
+- [x] T1 (S1-S5) Design and measure options on E2 before choosing: (a) protocol-only expansion (agent adds English terms; simulated in E2 by an expansion step), (b) local server expansion (bilingual dev-vocabulary table, stemming/accent folding), (c) both. Route: worker. Commit: `test(eval): measure M4.1 query-expansion options on E2` (this commit; measurement only, results in L2 and `docs/qbit/BASELINE.md`, section "M4.1: query expansion, options measured")
 - [ ] T2 Implement the chosen option with tests (E2 fixture unchanged), docs, agent/tool contract update if the description changes. Route: worker. Commit: —
 - [ ] T3 Evidence (E2 before/after vs Engram, E3), review, PR. Route: inline. Commit: —
 
 ## Log
 
 - L1 (user, 2026-12-02): chose «M4.1 Búsqueda en español (recomendado)» — "Hoy las búsquedas en español sobre memorias en inglés recuperan 0 %. Meta: al menos 50 % de recall@5 sin empeorar el mismo idioma. Es la mejora de precisión más grande que tenemos medida".
+- L2 (T1 result, 2026-12-02, measured; details and tables in `docs/qbit/BASELINE.md`, section "M4.1: query expansion, options measured"). E2 at 10,000 memories, default match mode, recall@5 / MRR. The same-language rows of upstream and the current fork are identical (upstream `11521f4` re-run).
+
+  | Option | es→en | es→es | en→en | S2 | S3 | S4 (p95 vs Engram, M11 workload, gate -50 %) | S5 |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Current fork = upstream | 0.0 % / 0.000 | 73.5 % / 0.672 | 69.6 % / 0.640 | no | n/a | -64.6 % | n/a |
+  | (a) protocol, description as drafted (a1) | 0.0 % / 0.000 | 43.8 % / 0.372 | 69.6 % / 0.640 | no | no | same as fork | +102 % appended, +5.3 % rewritten |
+  | (a) protocol, agent also uses keywords (a1k) | 71.0 % / 0.496 | 90.1 % / 0.774 | 69.6 % / 0.640 | yes, if the agent follows three hints | aggregate yes; es keywords MRR 0.901 to 0.745 | same; E2 mix -2.9 % | +124 % appended, +8.2 % rewritten |
+  | (a) protocol, English only (a3) | 63.8 % / 0.592 | 13.6 % / 0.105 | 69.6 % / 0.640 | yes | no | same | -15.2 % rewritten |
+  | (b) server, sparse append | 79.7 % / 0.582 | 96.3 % / 0.897 | 84.1 % / 0.781 | yes | yes, 0 lost | -55.7 % | 0 % |
+  | (b) server, blend | 79.7 % / 0.647 | 95.7 % / 0.876 | 84.1 % / 0.789 | yes | es keywords MRR -0.036 | -63.5 % | 0 % |
+  | (b) server, tiered | 94.2 % / 0.665 | 98.8 % / 0.912 | 99.3 % / 0.905 | yes | yes | -51.0 % | 0 %; zero results 44.0 % to 0.2 % |
+  | (c) both (a1k + b) | 71.0 % / 0.496 | 90.1 % / 0.774 | 84.1 % / 0.781 | yes | as a1k | -51.4 %; E2 mix -1.5 % | as (a) |
+
+  Recommendation: **(b), server side, sparse-append policy** (the store's own results first and untouched, expansion-only hits after, only when fewer than five were found): it meets S2-S5 without depending on the agent, same-language results cannot get worse (the original results are a prefix; measured 0 lost, 57 gained), the description does not change (S5 = 0 %), and the M11 latency gate holds (-55.7 % against Engram, gate -50 %). Protocol-only swings from 0 % to 71 % with agent compliance (it must use keywords, add English terms and set `match_mode any`), breaks Spanish memories when the agent writes English, and fails S5 if "the description" is read literally (+102 % appended; only a rewrite shorter than today's text stays under 10 %). (c) is slower and, at 10,000, no better than (b). Blend is the fallback if latency becomes a problem; tiered needs the user's decision because empty results become filled results.
+  Two findings that shape T2: (1) any query word under three letters (`de`, `la`, `we`, `in`) sends `mem_search` to a recency-ordered `LIKE` scan instead of bm25 (59.6 % of E2 queries), and function words must all match under AND; dropping them alone lifts es→es from 73.5 % to 93.2 % and en→en from 69.6 % to 84.1 %. (2) The trigram index already folds accents.
+  Not verified: the vocabulary (218 entries) was written after reading the Spanish E2 queries, so 79.7 % is not held out (58.0 % without idioms; 83.4 % of the Spanish content words are covered); the agent step is simulated by the same model family that wrote the fixture; latency is store level, 10,000 memories, one machine (not MCP, not 100,000, not a real database), with append at the edge of the gate in one session (-50.4 %); tokens are characters divided by four, no tokenizer. Fixture `internal/qbit/eval/testdata/m41_agent_expansions.json` (fingerprinted); E2 fixture and fingerprint untouched.

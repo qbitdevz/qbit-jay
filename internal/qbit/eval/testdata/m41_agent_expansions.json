@@ -1,0 +1,1324 @@
+{
+  "procedure": "One pass by an LLM (Claude, the coding agent of task M4.1-T1) over the 231 Spanish queries of the E2 fixture, acting as an agent that has just read DescExpand: for each query it wrote the English equivalents of the key terms ('english', faithful translation, no invented content) and, when natural, one to three synonyms ('synonyms'). It saw only the query text. It had not read any memory text, the corpus generator or its lexicon, and did not look at any search result. Not regenerated or tuned afterwards.",
+  "descriptions": {
+    "current": "Search your persistent memory across all sessions. Use this to find past decisions, bugs fixed, patterns used, files changed, or any context from previous coding sessions.",
+    "expand": "Search your persistent memory across all sessions. Use this to find past decisions, bugs fixed, patterns used, files changed, or any context from previous coding sessions. Memories are mostly written in English. If your query is in another language, also add the English equivalents and a few synonyms of its key terms, and pass match_mode \"any\".",
+    "expand_compact": "Search persistent memory for past decisions, bugs, patterns, files, context. Memories are in English: if your query is not, add English terms and synonyms and use match_mode \"any\".",
+    "expand_keywords": "Search your persistent memory across all sessions. Use this to find past decisions, bugs fixed, patterns used, files changed, or any context from previous coding sessions. Memories are mostly written in English. Search with keywords, not sentences. If your query is in another language, also add the English equivalents and a few synonyms of its key terms, and pass match_mode \"any\".",
+    "expand_keywords_compact": "Search persistent memory for past decisions, bugs, patterns, files. Use keywords. Memories are in English: if your query is not, add English terms and synonyms and use match_mode \"any\".",
+    "translate": "Search your persistent memory across all sessions. Use this to find past decisions, bugs fixed, patterns used, files changed, or any context from previous coding sessions. Memories are in English: write the query in English (translate its key terms).",
+    "translate_compact": "Search persistent memory across sessions for past decisions, bugs, patterns, files, context. Memories are in English: write the query in English."
+  },
+  "e2_queries_sha256": "eda6c8db66d764db78b874fba23ead9496755534b1eed117377e40ca9532739f",
+  "fingerprint": "4fefacd848adba9a1dfe7f660f4c650b29d838d0305412ac57a16de7e5ec038c",
+  "expansions": [
+    {
+      "mem": "m00000",
+      "kind": "cross",
+      "english": "finding failed messages handling metrics exporter",
+      "synonyms": "dead letter DLQ"
+    },
+    {
+      "mem": "m00001",
+      "kind": "cross",
+      "english": "fix failed messages handling file uploader",
+      "synonyms": "dead letter DLQ"
+    },
+    {
+      "mem": "m00002",
+      "kind": "same",
+      "english": "how fixed retries exponential backoff search index",
+      "synonyms": "retry backoff problem"
+    },
+    {
+      "mem": "m00002",
+      "kind": "kw",
+      "english": "search index retries exponential backoff",
+      "synonyms": "retry"
+    },
+    {
+      "mem": "m00003",
+      "kind": "cross",
+      "english": "gRPC configuration shopping cart",
+      "synonyms": "config cart"
+    },
+    {
+      "mem": "m00004",
+      "kind": "same",
+      "english": "pattern tune batch size user profile page",
+      "synonyms": "batching"
+    },
+    {
+      "mem": "m00004",
+      "kind": "kw",
+      "english": "batch size user profile"
+    },
+    {
+      "mem": "m00005",
+      "kind": "same",
+      "english": "fix pagination cursor admin panel",
+      "synonyms": "dashboard paging"
+    },
+    {
+      "mem": "m00005",
+      "kind": "kw",
+      "english": "pagination cursor admin panel",
+      "synonyms": "dashboard"
+    },
+    {
+      "mem": "m00006",
+      "kind": "cross",
+      "english": "fix dark mode contrast geolocation search",
+      "synonyms": "geolocation lookup theme"
+    },
+    {
+      "mem": "m00007",
+      "kind": "cross",
+      "english": "timezone offset error content moderation",
+      "synonyms": "time zone mismatch"
+    },
+    {
+      "mem": "m00008",
+      "kind": "same",
+      "english": "idempotency key pattern notification service",
+      "synonyms": "dedup"
+    },
+    {
+      "mem": "m00008",
+      "kind": "kw",
+      "english": "idempotency notifications Elasticsearch",
+      "synonyms": "idempotent"
+    },
+    {
+      "mem": "m00009",
+      "kind": "cross",
+      "english": "connection pool exhaustion calendar sync",
+      "synonyms": "pool exhausted"
+    },
+    {
+      "mem": "m00010",
+      "kind": "same",
+      "english": "ODD task order tracking",
+      "synonyms": "order status"
+    },
+    {
+      "mem": "m00010",
+      "kind": "kw",
+      "english": "ODD order tracking"
+    },
+    {
+      "mem": "m00011",
+      "kind": "same",
+      "english": "finding slow query without index geolocation search",
+      "synonyms": "missing index"
+    },
+    {
+      "mem": "m00011",
+      "kind": "kw",
+      "english": "slow query geolocation",
+      "synonyms": "missing index"
+    },
+    {
+      "mem": "m00012",
+      "kind": "same",
+      "english": "discovered secret rotation problem calendar sync",
+      "synonyms": "credentials rotate"
+    },
+    {
+      "mem": "m00012",
+      "kind": "kw",
+      "english": "secret rotation calendar sync",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00013",
+      "kind": "cross",
+      "english": "decision gradual rollout percentage data import task",
+      "synonyms": "canary staged rollout"
+    },
+    {
+      "mem": "m00014",
+      "kind": "cross",
+      "english": "FastAPI preference API gateway",
+      "synonyms": "choice"
+    },
+    {
+      "mem": "m00015",
+      "kind": "cross",
+      "english": "duplicate events after timeout scheduled job runner",
+      "synonyms": "retry duplicate"
+    },
+    {
+      "mem": "m00016",
+      "kind": "same",
+      "english": "what decided secret rotation payments webhook",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00016",
+      "kind": "kw",
+      "english": "payments webhook secret rotation",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00017",
+      "kind": "same",
+      "english": "ODD document feature flags",
+      "synonyms": "feature toggles"
+    },
+    {
+      "mem": "m00017",
+      "kind": "kw",
+      "english": "ODD feature flags",
+      "synonyms": "toggles"
+    },
+    {
+      "mem": "m00018",
+      "kind": "same",
+      "english": "finding data masking logs audit log",
+      "synonyms": "redaction"
+    },
+    {
+      "mem": "m00018",
+      "kind": "kw",
+      "english": "masking logs audit log",
+      "synonyms": "redaction"
+    },
+    {
+      "mem": "m00019",
+      "kind": "cross",
+      "english": "session cache architecture Django",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00020",
+      "kind": "cross",
+      "english": "ODD task report scheduler"
+    },
+    {
+      "mem": "m00021",
+      "kind": "cross",
+      "english": "content moderation architecture gRPC",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00022",
+      "kind": "cross",
+      "english": "fix graceful shutdown invoice export",
+      "synonyms": "clean shutdown"
+    },
+    {
+      "mem": "m00023",
+      "kind": "same",
+      "english": "reusable pattern secret rotation geolocation search",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00023",
+      "kind": "kw",
+      "english": "pattern secret rotation geolocation",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00024",
+      "kind": "same",
+      "english": "fix unicode normalization difference audit log"
+    },
+    {
+      "mem": "m00024",
+      "kind": "kw",
+      "english": "unicode normalization audit log"
+    },
+    {
+      "mem": "m00025",
+      "kind": "same",
+      "english": "token expiry error onboarding wizard already resolved",
+      "synonyms": "expiration welcome"
+    },
+    {
+      "mem": "m00025",
+      "kind": "kw",
+      "english": "token expiry onboarding wizard",
+      "synonyms": "expiration welcome"
+    },
+    {
+      "mem": "m00026",
+      "kind": "cross",
+      "english": "decision clock skew between servers inventory sync",
+      "synonyms": "clock drift"
+    },
+    {
+      "mem": "m00027",
+      "kind": "same",
+      "english": "websocket channel architecture RabbitMQ",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00027",
+      "kind": "kw",
+      "english": "websocket channel RabbitMQ architecture"
+    },
+    {
+      "mem": "m00028",
+      "kind": "same",
+      "english": "fix data masking logs PDF generator",
+      "synonyms": "redaction"
+    },
+    {
+      "mem": "m00028",
+      "kind": "kw",
+      "english": "masking logs PDF generator",
+      "synonyms": "redaction"
+    },
+    {
+      "mem": "m00029",
+      "kind": "same",
+      "english": "pattern graceful shutdown data import task",
+      "synonyms": "clean shutdown"
+    },
+    {
+      "mem": "m00029",
+      "kind": "kw",
+      "english": "graceful shutdown data import",
+      "synonyms": "clean shutdown"
+    },
+    {
+      "mem": "m00030",
+      "kind": "same",
+      "english": "ODD task password reset"
+    },
+    {
+      "mem": "m00030",
+      "kind": "kw",
+      "english": "ODD password reset"
+    },
+    {
+      "mem": "m00031",
+      "kind": "same",
+      "english": "gradual rollout percentage pattern notification service",
+      "synonyms": "canary staged"
+    },
+    {
+      "mem": "m00031",
+      "kind": "kw",
+      "english": "gradual rollout notifications",
+      "synonyms": "canary"
+    },
+    {
+      "mem": "m00032",
+      "kind": "cross",
+      "english": "decision webhook signature verification data import task"
+    },
+    {
+      "mem": "m00033",
+      "kind": "cross",
+      "english": "scheduled job runner architecture Stripe",
+      "synonyms": "cron design"
+    },
+    {
+      "mem": "m00034",
+      "kind": "cross",
+      "english": "CORS preflight failure found geolocation search"
+    },
+    {
+      "mem": "m00035",
+      "kind": "same",
+      "english": "ODD task user profile page"
+    },
+    {
+      "mem": "m00035",
+      "kind": "kw",
+      "english": "ODD user profile"
+    },
+    {
+      "mem": "m00036",
+      "kind": "same",
+      "english": "fix batch size tuning email queue",
+      "synonyms": "mail"
+    },
+    {
+      "mem": "m00036",
+      "kind": "kw",
+      "english": "batch size email queue",
+      "synonyms": "mail"
+    },
+    {
+      "mem": "m00037",
+      "kind": "same",
+      "english": "secret rotation error billing cycle fixed",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00037",
+      "kind": "kw",
+      "english": "secret rotation billing cycle",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00038",
+      "kind": "same",
+      "english": "decision secret rotation billing cycle",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00038",
+      "kind": "kw",
+      "english": "decision secret rotation billing",
+      "synonyms": "credentials"
+    },
+    {
+      "mem": "m00039",
+      "kind": "cross",
+      "english": "style preference websocket channel Kubernetes",
+      "synonyms": "code style"
+    },
+    {
+      "mem": "m00040",
+      "kind": "same",
+      "english": "fix graceful shutdown OAuth callback",
+      "synonyms": "clean shutdown redirect"
+    },
+    {
+      "mem": "m00040",
+      "kind": "kw",
+      "english": "graceful shutdown OAuth callback",
+      "synonyms": "redirect"
+    },
+    {
+      "mem": "m00041",
+      "kind": "same",
+      "english": "fix dark mode contrast permissions matrix"
+    },
+    {
+      "mem": "m00041",
+      "kind": "kw",
+      "english": "dark mode contrast permissions matrix"
+    },
+    {
+      "mem": "m00042",
+      "kind": "same",
+      "english": "fix duplicate events after timeout shopping cart"
+    },
+    {
+      "mem": "m00042",
+      "kind": "kw",
+      "english": "duplicate events shopping cart"
+    },
+    {
+      "mem": "m00043",
+      "kind": "same",
+      "english": "fix failed messages handling shopping cart",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00043",
+      "kind": "kw",
+      "english": "failed messages cart Nginx",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00044",
+      "kind": "same",
+      "english": "clock skew between servers problem shopping cart",
+      "synonyms": "clock drift"
+    },
+    {
+      "mem": "m00044",
+      "kind": "kw",
+      "english": "clock skew servers cart",
+      "synonyms": "clock drift"
+    },
+    {
+      "mem": "m00045",
+      "kind": "same",
+      "english": "fix clock skew between servers metrics exporter",
+      "synonyms": "clock drift"
+    },
+    {
+      "mem": "m00045",
+      "kind": "kw",
+      "english": "clock skew metrics exporter",
+      "synonyms": "clock drift"
+    },
+    {
+      "mem": "m00046",
+      "kind": "cross",
+      "english": "ODD task calendar sync"
+    },
+    {
+      "mem": "m00047",
+      "kind": "same",
+      "english": "preference translation catalog Elasticsearch",
+      "synonyms": "i18n"
+    },
+    {
+      "mem": "m00047",
+      "kind": "kw",
+      "english": "translation catalog Elasticsearch preference",
+      "synonyms": "i18n"
+    },
+    {
+      "mem": "m00048",
+      "kind": "cross",
+      "english": "finding webhook signature verification backup job"
+    },
+    {
+      "mem": "m00049",
+      "kind": "cross",
+      "english": "stale data after deploy login form",
+      "synonyms": "cache"
+    },
+    {
+      "mem": "m00050",
+      "kind": "cross",
+      "english": "schema migration rollback onboarding wizard",
+      "synonyms": "revert"
+    },
+    {
+      "mem": "m00051",
+      "kind": "same",
+      "english": "decision token expiry handling user profile page",
+      "synonyms": "expiration"
+    },
+    {
+      "mem": "m00051",
+      "kind": "kw",
+      "english": "token expiry user profile decision",
+      "synonyms": "expiration"
+    },
+    {
+      "mem": "m00052",
+      "kind": "cross",
+      "english": "style preference notification service Django",
+      "synonyms": "code style"
+    },
+    {
+      "mem": "m00053",
+      "kind": "cross",
+      "english": "finding dark mode contrast data import task"
+    },
+    {
+      "mem": "m00054",
+      "kind": "same",
+      "english": "finding gradual rollout percentage health endpoint",
+      "synonyms": "canary staged"
+    },
+    {
+      "mem": "m00054",
+      "kind": "kw",
+      "english": "gradual rollout health endpoint",
+      "synonyms": "canary healthcheck"
+    },
+    {
+      "mem": "m00055",
+      "kind": "cross",
+      "english": "Stripe configuration coupon engine",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00056",
+      "kind": "same",
+      "english": "ODD task chat widget"
+    },
+    {
+      "mem": "m00056",
+      "kind": "kw",
+      "english": "ODD chat widget"
+    },
+    {
+      "mem": "m00057",
+      "kind": "same",
+      "english": "decision cold start latency chat widget",
+      "synonyms": "startup"
+    },
+    {
+      "mem": "m00057",
+      "kind": "kw",
+      "english": "cold start latency chat widget",
+      "synonyms": "startup"
+    },
+    {
+      "mem": "m00058",
+      "kind": "cross",
+      "english": "fix cold start latency data import task",
+      "synonyms": "startup"
+    },
+    {
+      "mem": "m00059",
+      "kind": "cross",
+      "english": "feature flags architecture FastAPI",
+      "synonyms": "feature toggles design"
+    },
+    {
+      "mem": "m00060",
+      "kind": "cross",
+      "english": "connection pool exhaustion report scheduler",
+      "synonyms": "pool exhausted"
+    },
+    {
+      "mem": "m00061",
+      "kind": "same",
+      "english": "decision per-tenant concurrency limit admin panel",
+      "synonyms": "rate limit"
+    },
+    {
+      "mem": "m00061",
+      "kind": "kw",
+      "english": "tenant concurrency limit admin panel",
+      "synonyms": "rate limit"
+    },
+    {
+      "mem": "m00062",
+      "kind": "cross",
+      "english": "decision race condition concurrent writes admin panel"
+    },
+    {
+      "mem": "m00063",
+      "kind": "cross",
+      "english": "inventory sync architecture PostgreSQL",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00064",
+      "kind": "cross",
+      "english": "content moderation architecture Django",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00065",
+      "kind": "cross",
+      "english": "Vue configuration inventory sync",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00066",
+      "kind": "cross",
+      "english": "per-tenant concurrency limit websocket channel",
+      "synonyms": "rate limit"
+    },
+    {
+      "mem": "m00067",
+      "kind": "same",
+      "english": "Prometheus options read by notification service at startup",
+      "synonyms": "config settings"
+    },
+    {
+      "mem": "m00067",
+      "kind": "kw",
+      "english": "notification service Prometheus configuration",
+      "synonyms": "settings"
+    },
+    {
+      "mem": "m00068",
+      "kind": "cross",
+      "english": "queue backpressure backup job"
+    },
+    {
+      "mem": "m00069",
+      "kind": "cross",
+      "english": "webhook signature verification pattern health endpoint"
+    },
+    {
+      "mem": "m00070",
+      "kind": "same",
+      "english": "decision idempotency key audit log"
+    },
+    {
+      "mem": "m00070",
+      "kind": "kw",
+      "english": "idempotency key audit log decision"
+    },
+    {
+      "mem": "m00071",
+      "kind": "same",
+      "english": "finding constant changes snapshot tests report scheduler",
+      "synonyms": "flaky churn"
+    },
+    {
+      "mem": "m00071",
+      "kind": "kw",
+      "english": "snapshot tests report scheduler",
+      "synonyms": "flaky"
+    },
+    {
+      "mem": "m00072",
+      "kind": "cross",
+      "english": "decision race condition billing cycle"
+    },
+    {
+      "mem": "m00073",
+      "kind": "cross",
+      "english": "decision failed messages handling permissions matrix",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00074",
+      "kind": "same",
+      "english": "Elasticsearch settings push notification gateway",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00074",
+      "kind": "kw",
+      "english": "push gateway Elasticsearch configuration",
+      "synonyms": "config settings"
+    },
+    {
+      "mem": "m00075",
+      "kind": "same",
+      "english": "fix stale data after deploy onboarding wizard",
+      "synonyms": "cache"
+    },
+    {
+      "mem": "m00075",
+      "kind": "kw",
+      "english": "stale data deploy onboarding wizard",
+      "synonyms": "cache"
+    },
+    {
+      "mem": "m00076",
+      "kind": "same",
+      "english": "fix retries exponential backoff thumbnail generator",
+      "synonyms": "retry"
+    },
+    {
+      "mem": "m00076",
+      "kind": "kw",
+      "english": "retries exponential backoff thumbnails",
+      "synonyms": "retry"
+    },
+    {
+      "mem": "m00077",
+      "kind": "same",
+      "english": "fix pagination cursor health endpoint",
+      "synonyms": "paging"
+    },
+    {
+      "mem": "m00077",
+      "kind": "kw",
+      "english": "pagination cursor health endpoint",
+      "synonyms": "paging"
+    },
+    {
+      "mem": "m00078",
+      "kind": "same",
+      "english": "Kafka configuration notification service",
+      "synonyms": "config settings"
+    },
+    {
+      "mem": "m00078",
+      "kind": "kw",
+      "english": "Kafka notifications configuration",
+      "synonyms": "settings"
+    },
+    {
+      "mem": "m00079",
+      "kind": "cross",
+      "english": "FastAPI configuration data import task",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00080",
+      "kind": "cross",
+      "english": "schema migration rollback inventory sync",
+      "synonyms": "revert"
+    },
+    {
+      "mem": "m00081",
+      "kind": "same",
+      "english": "payments webhook architecture PostgreSQL",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00081",
+      "kind": "kw",
+      "english": "payments webhook PostgreSQL architecture"
+    },
+    {
+      "mem": "m00082",
+      "kind": "cross",
+      "english": "GraphQL settings payments webhook",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00083",
+      "kind": "same",
+      "english": "fix failed messages handling invoice export",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00083",
+      "kind": "kw",
+      "english": "failed messages invoice export",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00084",
+      "kind": "same",
+      "english": "GraphQL settings search index",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00084",
+      "kind": "kw",
+      "english": "search index GraphQL configuration",
+      "synonyms": "settings"
+    },
+    {
+      "mem": "m00085",
+      "kind": "same",
+      "english": "fix duplicate events after timeout tenant router"
+    },
+    {
+      "mem": "m00085",
+      "kind": "kw",
+      "english": "duplicate events tenant router"
+    },
+    {
+      "mem": "m00086",
+      "kind": "same",
+      "english": "decision idempotency key report scheduler"
+    },
+    {
+      "mem": "m00086",
+      "kind": "kw",
+      "english": "idempotency report scheduler decision"
+    },
+    {
+      "mem": "m00087",
+      "kind": "same",
+      "english": "ODD task scheduled job runner",
+      "synonyms": "cron"
+    },
+    {
+      "mem": "m00087",
+      "kind": "kw",
+      "english": "ODD scheduled job runner tasks",
+      "synonyms": "cron"
+    },
+    {
+      "mem": "m00088",
+      "kind": "cross",
+      "english": "billing cycle architecture Elasticsearch",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00089",
+      "kind": "same",
+      "english": "fix idempotency key chat widget"
+    },
+    {
+      "mem": "m00089",
+      "kind": "kw",
+      "english": "idempotency key chat widget"
+    },
+    {
+      "mem": "m00090",
+      "kind": "same",
+      "english": "fix circuit breaker geolocation search"
+    },
+    {
+      "mem": "m00090",
+      "kind": "kw",
+      "english": "circuit breaker geolocation search"
+    },
+    {
+      "mem": "m00091",
+      "kind": "cross",
+      "english": "dark mode contrast chat widget"
+    },
+    {
+      "mem": "m00092",
+      "kind": "same",
+      "english": "fix pagination cursor thumbnail generator",
+      "synonyms": "paging"
+    },
+    {
+      "mem": "m00092",
+      "kind": "kw",
+      "english": "pagination cursor thumbnail generator",
+      "synonyms": "paging"
+    },
+    {
+      "mem": "m00093",
+      "kind": "cross",
+      "english": "secret rotation pattern email queue",
+      "synonyms": "credentials mail"
+    },
+    {
+      "mem": "m00094",
+      "kind": "same",
+      "english": "search index architecture gRPC",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00094",
+      "kind": "kw",
+      "english": "search index gRPC architecture"
+    },
+    {
+      "mem": "m00095",
+      "kind": "same",
+      "english": "decision failed messages handling data import task",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00095",
+      "kind": "kw",
+      "english": "failed messages data import decision",
+      "synonyms": "dead letter"
+    },
+    {
+      "mem": "m00096",
+      "kind": "cross",
+      "english": "pattern N+1 queries problem order tracking"
+    },
+    {
+      "mem": "m00097",
+      "kind": "cross",
+      "english": "ODD task analytics pipeline"
+    },
+    {
+      "mem": "m00098",
+      "kind": "cross",
+      "english": "flaky integration test coupon engine",
+      "synonyms": "unstable"
+    },
+    {
+      "mem": "m00099",
+      "kind": "same",
+      "english": "decision backpressure queue tenant router"
+    },
+    {
+      "mem": "m00099",
+      "kind": "kw",
+      "english": "backpressure queue tenant router"
+    },
+    {
+      "mem": "m00100",
+      "kind": "same",
+      "english": "fix constant changes snapshot tests OAuth callback",
+      "synonyms": "flaky churn"
+    },
+    {
+      "mem": "m00100",
+      "kind": "kw",
+      "english": "snapshot tests OAuth callback",
+      "synonyms": "flaky"
+    },
+    {
+      "mem": "m00101",
+      "kind": "cross",
+      "english": "decision retries exponential backoff password reset",
+      "synonyms": "retry"
+    },
+    {
+      "mem": "m00102",
+      "kind": "same",
+      "english": "decision unicode normalization geolocation search"
+    },
+    {
+      "mem": "m00102",
+      "kind": "kw",
+      "english": "unicode normalization geolocation decision"
+    },
+    {
+      "mem": "m00103",
+      "kind": "cross",
+      "english": "decision batch size tuning thumbnail generator"
+    },
+    {
+      "mem": "m00104",
+      "kind": "same",
+      "english": "fix currency amount rounding report scheduler",
+      "synonyms": "money"
+    },
+    {
+      "mem": "m00104",
+      "kind": "kw",
+      "english": "amount rounding report scheduler",
+      "synonyms": "money currency"
+    },
+    {
+      "mem": "m00105",
+      "kind": "same",
+      "english": "data import task architecture gRPC",
+      "synonyms": "import job design"
+    },
+    {
+      "mem": "m00105",
+      "kind": "kw",
+      "english": "data import task gRPC architecture",
+      "synonyms": "import job"
+    },
+    {
+      "mem": "m00106",
+      "kind": "same",
+      "english": "ODD task content moderation"
+    },
+    {
+      "mem": "m00106",
+      "kind": "kw",
+      "english": "ODD content moderation"
+    },
+    {
+      "mem": "m00107",
+      "kind": "same",
+      "english": "decision schema migration rollback search index",
+      "synonyms": "revert"
+    },
+    {
+      "mem": "m00107",
+      "kind": "kw",
+      "english": "schema migration rollback search index",
+      "synonyms": "revert"
+    },
+    {
+      "mem": "m00108",
+      "kind": "cross",
+      "english": "finding dark mode contrast onboarding wizard"
+    },
+    {
+      "mem": "m00109",
+      "kind": "cross",
+      "english": "webhook signature verification permissions matrix"
+    },
+    {
+      "mem": "m00110",
+      "kind": "same",
+      "english": "fix keyboard focus trap payments webhook",
+      "synonyms": "accessibility"
+    },
+    {
+      "mem": "m00110",
+      "kind": "kw",
+      "english": "keyboard focus trap payments webhook",
+      "synonyms": "accessibility"
+    },
+    {
+      "mem": "m00111",
+      "kind": "same",
+      "english": "fix retries exponential backoff coupon engine",
+      "synonyms": "retry"
+    },
+    {
+      "mem": "m00111",
+      "kind": "kw",
+      "english": "retries exponential backoff coupon engine",
+      "synonyms": "retry"
+    },
+    {
+      "mem": "m00112",
+      "kind": "same",
+      "english": "decision data masking logs feature flags",
+      "synonyms": "redaction"
+    },
+    {
+      "mem": "m00112",
+      "kind": "kw",
+      "english": "data masking logs feature flags decision",
+      "synonyms": "redaction"
+    },
+    {
+      "mem": "m00113",
+      "kind": "same",
+      "english": "user profile page architecture Python",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00113",
+      "kind": "kw",
+      "english": "user profile page Python architecture"
+    },
+    {
+      "mem": "m00114",
+      "kind": "same",
+      "english": "fix duplicate events after timeout notification service"
+    },
+    {
+      "mem": "m00114",
+      "kind": "kw",
+      "english": "duplicate events notification service"
+    },
+    {
+      "mem": "m00115",
+      "kind": "same",
+      "english": "decision cache invalidation shopping cart"
+    },
+    {
+      "mem": "m00115",
+      "kind": "kw",
+      "english": "cache invalidation shopping cart"
+    },
+    {
+      "mem": "m00116",
+      "kind": "cross",
+      "english": "dark mode contrast pattern search index"
+    },
+    {
+      "mem": "m00117",
+      "kind": "cross",
+      "english": "ODD task metrics exporter"
+    },
+    {
+      "mem": "m00118",
+      "kind": "same",
+      "english": "fix queue backpressure feature flags"
+    },
+    {
+      "mem": "m00118",
+      "kind": "kw",
+      "english": "queue backpressure feature flags"
+    },
+    {
+      "mem": "m00119",
+      "kind": "cross",
+      "english": "Stripe configuration content moderation",
+      "synonyms": "config"
+    },
+    {
+      "mem": "m00120",
+      "kind": "same",
+      "english": "ODD document user profile page billing-api"
+    },
+    {
+      "mem": "m00120",
+      "kind": "kw",
+      "english": "ODD user profile page"
+    },
+    {
+      "mem": "m00121",
+      "kind": "same",
+      "english": "fix default fallback language data import task",
+      "synonyms": "locale i18n"
+    },
+    {
+      "mem": "m00121",
+      "kind": "kw",
+      "english": "fallback language data import",
+      "synonyms": "locale i18n"
+    },
+    {
+      "mem": "m00122",
+      "kind": "cross",
+      "english": "keyboard focus trap permissions matrix",
+      "synonyms": "accessibility"
+    },
+    {
+      "mem": "m00123",
+      "kind": "same",
+      "english": "decision flaky integration test order tracking",
+      "synonyms": "unstable"
+    },
+    {
+      "mem": "m00123",
+      "kind": "kw",
+      "english": "flaky integration test order tracking",
+      "synonyms": "unstable"
+    },
+    {
+      "mem": "m00124",
+      "kind": "same",
+      "english": "finding graceful shutdown login form",
+      "synonyms": "clean shutdown"
+    },
+    {
+      "mem": "m00124",
+      "kind": "kw",
+      "english": "graceful shutdown login form",
+      "synonyms": "clean shutdown"
+    },
+    {
+      "mem": "m00125",
+      "kind": "cross",
+      "english": "user profile page architecture Prometheus",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00126",
+      "kind": "cross",
+      "english": "CORS preflight failure feature flags"
+    },
+    {
+      "mem": "m00127",
+      "kind": "cross",
+      "english": "FastAPI preference audit log"
+    },
+    {
+      "mem": "m00128",
+      "kind": "cross",
+      "english": "Django preference content moderation"
+    },
+    {
+      "mem": "m00129",
+      "kind": "same",
+      "english": "ODD task billing cycle"
+    },
+    {
+      "mem": "m00129",
+      "kind": "kw",
+      "english": "ODD billing cycle"
+    },
+    {
+      "mem": "m00130",
+      "kind": "cross",
+      "english": "decision flaky integration test billing cycle",
+      "synonyms": "unstable"
+    },
+    {
+      "mem": "m00131",
+      "kind": "same",
+      "english": "finding CORS preflight failure PDF generator"
+    },
+    {
+      "mem": "m00131",
+      "kind": "kw",
+      "english": "CORS preflight PDF generator"
+    },
+    {
+      "mem": "m00132",
+      "kind": "cross",
+      "english": "per-tenant concurrency limit coupon engine",
+      "synonyms": "rate limit"
+    },
+    {
+      "mem": "m00133",
+      "kind": "same",
+      "english": "fix soft delete policy push notification gateway",
+      "synonyms": "logical delete"
+    },
+    {
+      "mem": "m00133",
+      "kind": "kw",
+      "english": "soft delete push notification gateway",
+      "synonyms": "logical delete"
+    },
+    {
+      "mem": "m00134",
+      "kind": "same",
+      "english": "decision gradual rollout percentage data import task",
+      "synonyms": "canary staged"
+    },
+    {
+      "mem": "m00134",
+      "kind": "kw",
+      "english": "gradual rollout data import task decision",
+      "synonyms": "canary"
+    },
+    {
+      "mem": "m00135",
+      "kind": "same",
+      "english": "decision flaky integration test password reset",
+      "synonyms": "unstable"
+    },
+    {
+      "mem": "m00135",
+      "kind": "kw",
+      "english": "flaky test password reset",
+      "synonyms": "unstable"
+    },
+    {
+      "mem": "m00136",
+      "kind": "cross",
+      "english": "decision dark mode contrast search index"
+    },
+    {
+      "mem": "m00137",
+      "kind": "same",
+      "english": "fix memory leak long-running process search index"
+    },
+    {
+      "mem": "m00137",
+      "kind": "kw",
+      "english": "memory leak search index"
+    },
+    {
+      "mem": "m00138",
+      "kind": "same",
+      "english": "finding duplicate events after timeout feature flags"
+    },
+    {
+      "mem": "m00138",
+      "kind": "kw",
+      "english": "duplicate events feature flags"
+    },
+    {
+      "mem": "m00139",
+      "kind": "cross",
+      "english": "permissions matrix architecture RabbitMQ",
+      "synonyms": "design"
+    },
+    {
+      "mem": "m00140",
+      "kind": "cross",
+      "english": "data masking logs translation catalog",
+      "synonyms": "redaction i18n"
+    },
+    {
+      "mem": "m00141",
+      "kind": "same",
+      "english": "fix default fallback language feature flags",
+      "synonyms": "locale i18n"
+    },
+    {
+      "mem": "m00141",
+      "kind": "kw",
+      "english": "fallback language feature flags",
+      "synonyms": "locale i18n"
+    },
+    {
+      "mem": "m00142",
+      "kind": "cross",
+      "english": "dark mode contrast pattern audit log"
+    },
+    {
+      "mem": "m00143",
+      "kind": "same",
+      "english": "style preference permissions matrix",
+      "synonyms": "code style"
+    },
+    {
+      "mem": "m00143",
+      "kind": "kw",
+      "english": "permissions matrix React preference"
+    },
+    {
+      "mem": "m00144",
+      "kind": "cross",
+      "english": "timezone offset error notification service",
+      "synonyms": "time zone"
+    },
+    {
+      "mem": "m00145",
+      "kind": "same",
+      "english": "fix memory leak feature flags"
+    },
+    {
+      "mem": "m00145",
+      "kind": "kw",
+      "english": "memory leak feature flags"
+    },
+    {
+      "mem": "m00146",
+      "kind": "cross",
+      "english": "Django preference report scheduler"
+    },
+    {
+      "mem": "m00147",
+      "kind": "cross",
+      "english": "idempotency key backup job"
+    },
+    {
+      "mem": "m00148",
+      "kind": "cross",
+      "english": "keyboard focus trap pattern login form",
+      "synonyms": "accessibility"
+    },
+    {
+      "mem": "m00149",
+      "kind": "cross",
+      "english": "slow query missing index pattern email queue",
+      "synonyms": "mail"
+    }
+  ]
+}
