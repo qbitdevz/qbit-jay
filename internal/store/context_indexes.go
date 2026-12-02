@@ -1,5 +1,12 @@
 package store
 
+import (
+	"errors"
+	"log"
+
+	sqlite "modernc.org/sqlite"
+)
+
 // contextIndexes are the additive indexes of the context path (qbit-jay M11).
 // They exist only to make existing statements cheaper: no statement, ordering
 // or returned value changes, nothing is rewritten and nothing is synced. They
@@ -50,10 +57,30 @@ var contextIndexes = []struct{ name, ddl string }{
 	},
 }
 
+// contextIndexLogf is the log sink of a deferred index creation (test seam).
+var contextIndexLogf = log.Printf
+
+// isReadOnlyDB reports SQLITE_READONLY (8) and its extended codes.
+func isReadOnlyDB(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == 8
+}
+
 // ensureContextIndexes creates the context-path indexes that are missing.
+//
+// The indexes only make statements cheaper, so failing to build them must never
+// make an open fail where it succeeded before M11: when the database is busy
+// (another process holds the write lock past the busy timeout) or read-only,
+// the creation is skipped, one line is logged, and the store opens normally.
+// Every later open runs this again (CREATE INDEX IF NOT EXISTS), so the first
+// writable, uncontended open builds them. Any other error still fails the open.
 func (s *Store) ensureContextIndexes() error {
 	for _, idx := range contextIndexes {
 		if _, err := s.execHook(s.db, idx.ddl); err != nil {
+			if isBusy(err) || isReadOnlyDB(err) {
+				contextIndexLogf("[store] context indexes not created now (%v); they are built by the next writable open", err)
+				return nil
+			}
 			return err
 		}
 	}

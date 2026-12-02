@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,9 +31,12 @@ import (
 //     compaction uses at most half of the writer's time, and a step that finds
 //     the database busy ends the run (contention: try again later) instead of
 //     queueing behind a writer;
-//   - cancellable: Close cancels the run in flight and waits for it;
-//   - triggered by writes (every ftsWritesTrigger saves) and once shortly after
-//     start, never by a read.
+//   - cancellable: Close cancels the run in flight, automatic or manual, and waits for it;
+//   - triggered by writes (every ftsWritesTrigger observations written: saves,
+//     imports and observations that arrive through sync pulls) and once shortly
+//     after start, never by a read;
+//   - on the file the store opened: the compaction connection uses the exact
+//     path the store resolved at open, never one rebuilt from the config.
 //
 // The result is the same index content in fewer segments: search results and
 // ranks are unchanged (rank ties are broken by rowid). The only persistent
@@ -101,6 +103,7 @@ var (
 
 type ftsCompactor struct {
 	store   *Store
+	auto    bool
 	mu      sync.Mutex // guards closed, timer and wg.Add
 	closed  bool
 	timer   *time.Timer
@@ -112,14 +115,16 @@ type ftsCompactor struct {
 	last    atomic.Int64 // unix nanoseconds of the end of the last run
 }
 
+// startFTSCompaction creates the compactor of the store. It exists in every
+// mode so that Close can cancel and wait for a manual CompactFTS run too; only
+// auto mode schedules runs (a timer and the write counter).
 func (s *Store) startFTSCompaction() {
-	if s.cfg.FTSCompact != FTSCompactAuto {
-		return
-	}
-	c := &ftsCompactor{store: s}
+	c := &ftsCompactor{store: s, auto: s.cfg.FTSCompact == FTSCompactAuto}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	s.fts = c
-	c.arm(ftsStartupDelay)
+	if c.auto {
+		c.arm(ftsStartupDelay)
+	}
 }
 
 // stopFTSCompaction cancels the run in flight, waits for it and prevents any
@@ -139,14 +144,19 @@ func (s *Store) stopFTSCompaction() {
 	c.wg.Wait()
 }
 
-// noteObservationWrite counts a save. It is called after the write committed
-// and costs one atomic add; the run itself starts on its own goroutine.
-func (s *Store) noteObservationWrite() {
+// noteObservationWrite counts one save.
+func (s *Store) noteObservationWrite() { s.noteObservationWrites(1) }
+
+// noteObservationWrites counts n observations written to the database: saves,
+// imports and observations that arrive through sync pulls all grow the FTS5
+// index the same way. It is called after the write committed and costs one
+// atomic add; the run itself starts on its own goroutine.
+func (s *Store) noteObservationWrites(n int64) {
 	c := s.fts
-	if c == nil {
+	if c == nil || !c.auto || n <= 0 {
 		return
 	}
-	if c.writes.Add(1) >= ftsWritesTrigger {
+	if c.writes.Add(n) >= ftsWritesTrigger {
 		c.kick()
 	}
 }
@@ -188,7 +198,11 @@ func (c *ftsCompactor) kick() {
 			c.arm(ftsRetryDelay)
 		}
 		if res.Steps > 0 {
-			ftsLogf("[store] fts compaction: %d -> %d segments in %d steps, %s", res.SegmentsBefore, res.SegmentsAfter, res.Steps, res.Elapsed.Round(time.Millisecond))
+			note := ""
+			if res.Skipped != "" {
+				note = ", " + res.Skipped
+			}
+			ftsLogf("[store] fts compaction: %d -> %d segments in %d steps, %s%s", res.SegmentsBefore, res.SegmentsAfter, res.Steps, res.Elapsed.Round(time.Millisecond), note)
 		}
 	}()
 }
@@ -198,23 +212,26 @@ func (c *ftsCompactor) kick() {
 // ErrFTSCompactionRunning when the automatic run (or another call) is in
 // flight. Tests and measurements use it; the automatic mode calls the same code.
 func (s *Store) CompactFTS(ctx context.Context) (FTSCompactResult, error) {
-	if c := s.fts; c != nil {
-		c.mu.Lock()
-		if c.closed || !c.running.CompareAndSwap(false, true) {
-			c.mu.Unlock()
-			return FTSCompactResult{}, ErrFTSCompactionRunning
-		}
-		c.wg.Add(1)
-		c.mu.Unlock()
-		defer c.wg.Done()
-		defer c.running.Store(false)
-		return s.compactFTS(ctx)
+	c := s.fts
+	if c == nil {
+		return FTSCompactResult{}, errors.New("fts compaction: store is not open")
 	}
-	if !s.manualFTSRun.CompareAndSwap(false, true) {
+	c.mu.Lock()
+	if c.closed || !c.running.CompareAndSwap(false, true) {
+		c.mu.Unlock()
 		return FTSCompactResult{}, ErrFTSCompactionRunning
 	}
-	defer s.manualFTSRun.Store(false)
-	return s.compactFTS(ctx)
+	c.wg.Add(1)
+	c.mu.Unlock()
+	defer c.wg.Done()
+	defer c.running.Store(false)
+	// Close cancels the compactor's context: the manual run ends with it too,
+	// so Close never waits for a long run.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	return s.compactFTS(runCtx)
 }
 
 // FTSSegments returns the number of segments of the observations FTS5 index.
@@ -260,7 +277,7 @@ func (s *Store) compactFTS(ctx context.Context) (res FTSCompactResult, err error
 	}
 	// Its own connection: the store's pool is a single connection that saves
 	// and searches queue on.
-	db, err := openDB(filepath.Join(s.cfg.DataDir, DatabaseFile), s.generation)
+	db, err := openDB(s.dbPath, s.generation)
 	if err != nil {
 		return res, fmt.Errorf("open compaction connection: %w", err)
 	}

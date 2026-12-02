@@ -26,9 +26,41 @@ func TestApplyFTSCompactEnv(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			set(t, c.newName, c.legacy)
-			if got := applyFTSCompactEnv(base()).FTSCompact; got != c.want {
+			if got := applyFTSCompactEnv(base(), "mcp").FTSCompact; got != c.want {
 				t.Fatalf("FTSCompact = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// Only the long-running servers compact; every other command keeps it off,
+// whatever the environment says. This pins the command list.
+func TestFTSCompactOnlyForLongRunningServers(t *testing.T) {
+	t.Setenv("QBIT_JAY_FTS_COMPACT", "auto")
+	t.Setenv("ENGRAM_FTS_COMPACT", "")
+	want := map[string]bool{"mcp": true, "serve": true, "run": true}
+	commands := []string{
+		"mcp", "serve", "run", "tui", "search", "save", "delete", "timeline", "conflicts", "doctor", "context", "stats",
+		"telemetry", "export", "import", "sync", "cloud", "obsidian-export", "projects", "setup", "protocol-mode",
+		"ps", "stop", "logs", "restart", "version", "help", "init", "hook", "instance-id", "unknown", "",
+	}
+	for _, cmd := range commands {
+		got := applyFTSCompactEnv(store.FallbackConfig(t.TempDir()), cmd).FTSCompact
+		if want[cmd] && got != store.FTSCompactAuto {
+			t.Errorf("%q: compaction %q, want auto", cmd, got)
+		}
+		if !want[cmd] && got != store.FTSCompactOff {
+			t.Errorf("%q: compaction %q, want off", cmd, got)
+		}
+	}
+	if len(ftsCompactCommands) != len(want) {
+		t.Errorf("ftsCompactCommands = %v, want exactly %v", ftsCompactCommands, want)
+	}
+	// "off" wins for the servers too.
+	t.Setenv("QBIT_JAY_FTS_COMPACT", "off")
+	for cmd := range want {
+		if got := applyFTSCompactEnv(store.FallbackConfig(t.TempDir()), cmd).FTSCompact; got != store.FTSCompactOff {
+			t.Errorf("%q with off: %q", cmd, got)
+		}
 	}
 }

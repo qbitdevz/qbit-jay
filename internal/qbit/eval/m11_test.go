@@ -314,6 +314,48 @@ func TestM11Migrate(t *testing.T) {
 			}
 			return fi.Size()
 		}
+		ctxIndexes := func() []string {
+			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dst, "qbit-jay.db"))+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'index' AND (name LIKE 'idx_obs_ctx_%' OR name LIKE 'idx_prompts_ctx_%') ORDER BY name`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			var names []string
+			for rows.Next() {
+				var n string
+				if err := rows.Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				names = append(names, n)
+			}
+			return names
+		}
+		// The measurement needs a database from before M11: drop the indexes if
+		// the corpus was built with a binary that already had them.
+		if len(ctxIndexes()) > 0 {
+			raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dst, "qbit-jay.db")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range ctxIndexes() {
+				if _, err := raw.Exec("DROP INDEX " + n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// DROP INDEX leaves free pages that the rebuild would reuse.
+			if _, err := raw.Exec("VACUUM"); err != nil {
+				t.Fatal(err)
+			}
+			_ = raw.Close()
+		}
+		if got := ctxIndexes(); len(got) != 0 {
+			t.Fatalf("n=%d: the copy still has context indexes before the first open: %v", size, got)
+		}
 		before := checkpoint()
 		var firstMs, secondMs []float64
 		timeOpen := func() float64 {
@@ -333,6 +375,17 @@ func TestM11Migrate(t *testing.T) {
 			secondMs = append(secondMs, timeOpen())
 		}
 		after := checkpoint()
+		// What the first open is for: the four indexes exist now, the database
+		// grew, and the later opens neither added nor removed anything.
+		if got := ctxIndexes(); len(got) != 4 {
+			t.Fatalf("n=%d: after the first open the context indexes are %v, want the 4 of M11", size, got)
+		}
+		if after <= before {
+			t.Fatalf("n=%d: the database did not grow with the indexes (%d -> %d bytes)", size, before, after)
+		}
+		if again := checkpoint(); again != after {
+			t.Fatalf("n=%d: a later open changed the database size (%d -> %d bytes)", size, after, again)
+		}
 		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dst, "qbit-jay.db"))+"?mode=ro")
 		if err != nil {
 			t.Fatal(err)

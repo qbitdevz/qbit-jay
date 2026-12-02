@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -282,5 +284,112 @@ func TestCopyCatalogTreatsContextIndexesAsOptionalButExact(t *testing.T) {
 	}
 	if err := copyValidateDB(s.db, false); err == nil {
 		t.Fatal("a different definition under an M11 index name was admitted")
+	}
+}
+
+// captureIndexLog collects the lines of a deferred index creation.
+func captureIndexLog(t *testing.T) *[]string {
+	t.Helper()
+	var lines []string
+	prev := contextIndexLogf
+	contextIndexLogf = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	t.Cleanup(func() { contextIndexLogf = prev })
+	return &lines
+}
+
+func assertNoContextIndexes(t *testing.T, s *Store) {
+	t.Helper()
+	got := indexNames(t, s)
+	for _, idx := range contextIndexes {
+		if got[idx.name] != "" {
+			t.Fatalf("%s exists but the creation was supposed to be skipped", idx.name)
+		}
+	}
+}
+
+func assertAllContextIndexes(t *testing.T, s *Store) {
+	t.Helper()
+	got := indexNames(t, s)
+	for _, idx := range contextIndexes {
+		if got[idx.name] == "" {
+			t.Fatalf("%s is missing", idx.name)
+		}
+	}
+}
+
+// A busy database must not fail the open: the indexes are skipped (one log
+// line) and built by the next uncontended run.
+func TestContextIndexesSkippedWhenDatabaseIsBusy(t *testing.T) {
+	s := newTestStore(t)
+	dropContextIndexes(t, s)
+	if _, err := s.db.Exec(`PRAGMA busy_timeout = 20`); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(s.cfg.DataDir, DatabaseFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	raw.SetMaxOpenConns(1)
+	conn, err := raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	lines := captureIndexLog(t)
+	if err := s.ensureContextIndexes(); err != nil {
+		t.Fatalf("a busy database failed the index creation: %v", err)
+	}
+	if len(*lines) != 1 {
+		t.Fatalf("log lines %q, want exactly one", *lines)
+	}
+	assertNoContextIndexes(t, s)
+	if _, err := conn.ExecContext(context.Background(), `ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	// A later open (migrate runs on every open) builds them, silently.
+	if err := s.migrate(); err != nil {
+		t.Fatalf("migrate after the lock was released: %v", err)
+	}
+	assertAllContextIndexes(t, s)
+	if len(*lines) != 1 {
+		t.Fatalf("the successful retry logged: %q", *lines)
+	}
+}
+
+func TestContextIndexesSkippedOnAReadOnlyDatabase(t *testing.T) {
+	s := newTestStore(t)
+	dropContextIndexes(t, s)
+	if _, err := s.db.Exec(`PRAGMA query_only = ON`); err != nil {
+		t.Fatal(err)
+	}
+	lines := captureIndexLog(t)
+	if err := s.ensureContextIndexes(); err != nil {
+		t.Fatalf("a read-only database failed the index creation: %v", err)
+	}
+	if len(*lines) != 1 {
+		t.Fatalf("log lines %q, want exactly one", *lines)
+	}
+	assertNoContextIndexes(t, s)
+	if _, err := s.db.Exec(`PRAGMA query_only = OFF`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ensureContextIndexes(); err != nil {
+		t.Fatal(err)
+	}
+	assertAllContextIndexes(t, s)
+}
+
+// Only busy and read-only are skipped: any other failure still fails the open.
+func TestContextIndexesOtherErrorsStillFail(t *testing.T) {
+	s := newTestStore(t)
+	boom := errors.New("disk on fire")
+	s.hooks.exec = func(execer, string, ...any) (sql.Result, error) { return nil, boom }
+	captureIndexLog(t)
+	if err := s.ensureContextIndexes(); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the original error", err)
 	}
 }

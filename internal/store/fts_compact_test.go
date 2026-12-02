@@ -315,19 +315,27 @@ func TestCompactFTSSkipsUnderContention(t *testing.T) {
 func TestCloseDuringCompactionCancelsAndWaits(t *testing.T) {
 	inStep := make(chan struct{})
 	var once sync.Once
-	var canceled atomic.Bool
 	var runs atomic.Int32
+	var logMu sync.Mutex
+	var logged []string
+	prevLog := ftsLogf
+	ftsLogf = func(f string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		logged = append(logged, fmt.Sprintf(f, a...))
+	}
+	t.Cleanup(func() { ftsLogf = prevLog })
 	ftsTestTunables(t, func() {
 		ftsWritesTrigger = 1
 		ftsStepPages = 2
-		ftsMinPause = 50 * time.Millisecond // so the run is sleeping when Close arrives
+		ftsMinPause = 30 * time.Second // the run sleeps between steps; without cancellation Close would wait this long
 		ftsRunHook = func(started bool) {
 			if started {
 				runs.Add(1)
 			}
 		}
 		ftsStepHook = func(step int) {
-			if step >= 1 {
+			if step >= 0 {
 				once.Do(func() { close(inStep) })
 			}
 		}
@@ -352,19 +360,27 @@ func TestCloseDuringCompactionCancelsAndWaits(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the run never reached its second step")
 	}
-	closed := make(chan error, 1)
-	go func() { closed <- s.Close() }()
-	select {
-	case err := <-closed:
-		if err != nil {
-			t.Fatalf("close: %v", err)
-		}
-		canceled.Store(true)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return while a compaction was running")
+	time.Sleep(300 * time.Millisecond) // the first step is done and the run is in its pause
+	start := time.Now()
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Close took %s with the run in its 30 s pause: it did not cancel the run", d)
 	}
 	if s.fts.running.Load() {
 		t.Fatal("a run is still flagged as running after Close")
+	}
+	logMu.Lock()
+	canceledLine := false
+	for _, l := range logged {
+		if strings.Contains(l, "canceled") {
+			canceledLine = true
+		}
+	}
+	logMu.Unlock()
+	if !canceledLine {
+		t.Fatalf("the run did not end as canceled; log: %q", logged)
 	}
 	// No run starts after Close, whatever the triggers do.
 	s.noteObservationWrite()
@@ -383,9 +399,6 @@ func TestCloseDuringCompactionCancelsAndWaits(t *testing.T) {
 	res, err := s2.Search("widget3", SearchOptions{Project: "alpha", Limit: 5})
 	if err != nil || len(res) == 0 {
 		t.Fatalf("search after reopen: %d results, %v", len(res), err)
-	}
-	if !canceled.Load() {
-		t.Fatal("unreachable")
 	}
 }
 
@@ -423,6 +436,11 @@ func TestAutoCompactionStartsOnWritesAndOnStartup(t *testing.T) {
 	}
 
 	// Startup check: a store opened with a short delay runs once with no writes.
+	// The first store's goroutines read the package-level tunables and hooks, so
+	// it is closed (its runs waited for) before they are replaced.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var startupRuns atomic.Int32
 	ftsStartupDelay = 20 * time.Millisecond
 	ftsRunHook = func(started bool) {
@@ -446,8 +464,8 @@ func TestFTSCompactOffNeverStartsAndModeParsing(t *testing.T) {
 		}
 	})
 	s := newCompactStore(t, FTSCompactOff)
-	if s.fts != nil {
-		t.Fatal("off mode created a compactor")
+	if s.fts == nil || s.fts.auto || s.fts.timer != nil {
+		t.Fatal("off mode must have an inert compactor: no scheduling and no timer")
 	}
 	saveN(t, s, 0, 50)
 	time.Sleep(30 * time.Millisecond)
