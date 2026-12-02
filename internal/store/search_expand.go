@@ -24,6 +24,26 @@ import (
 // Each appended result carries its tier in Match; results of the query as
 // written have Match == "".
 
+// searchTextFor is the text the FTS5 or LIKE query is built from (M4.1 A). In
+// match_mode all, function words and the punctuation around words are dropped
+// (queryexpand.Clean): a word fewer results can satisfy is only a loss when it
+// was a requirement, and every query measured kept its top-5 results.
+//
+// In match_mode any the query is used as written. An OR query returns the limit
+// nearly always, so dropping a word cannot add a result, only re-rank the ones
+// it had: a short word sent the query to the recency-ordered LIKE scan, whose
+// newest-first order the bm25 ranking does not reproduce, and a function word
+// such as "para" was a term that ranked the memories containing it. Two queries
+// of the second held-out set lost their top-5 result that way. Keeping the
+// query as written makes the any-mode results identical to those before M4.1,
+// which gives up the any-mode gain the cleaning had (BASELINE, M4.1).
+func searchTextFor(query, matchMode string) string {
+	if matchMode == "any" {
+		return query
+	}
+	return queryexpand.Clean(query)
+}
+
 // searchExpandBelow is how few original results trigger the expansion: fewer
 // than this many (or than the limit, when that is lower), that is none or one.
 // Every tier costs about as much as the query itself and the loose approximate

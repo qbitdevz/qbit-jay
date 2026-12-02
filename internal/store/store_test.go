@@ -21061,7 +21061,7 @@ func TestSearchDropsFunctionWords(t *testing.T) {
 	for _, c := range []struct{ q, mode, want string }{
 		// English: "what", "is", "the" are no longer required to match.
 		{"what is the exponential backoff", "", "Exponential backoff for retries"},
-		{"what is the exponential backoff", "any", "Exponential backoff for retries"},
+		// match_mode any keeps the query as written (searchTextFor): see TestSearchAnyMode*.
 		// Spanish: "de", "la", "con", "el" used to send the query to the recency LIKE scan.
 		{"reintentos con espera exponencial en el índice de búsqueda", "", "Reintentos con espera exponencial"},
 		// Punctuation around words.

@@ -34,7 +34,6 @@ import (
 
 	projectpkg "github.com/qbitdevz/qbit-jay/internal/project"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/paths"
-	"github.com/qbitdevz/qbit-jay/internal/qbit/queryexpand"
 	"github.com/qbitdevz/qbit-jay/internal/timeutil"
 	sqlite "modernc.org/sqlite"
 )
@@ -6442,7 +6441,7 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 	var args []any
 	// M4.1: function words and the punctuation around words are not part of
 	// the question; the topic-key lookup above keeps the query as written.
-	searchText := queryexpand.Clean(query)
+	searchText := searchTextFor(query, opts.MatchMode)
 	var originalFTS string // empty when the LIKE fallback answers (no expansion)
 	if hasShortFTSTerm(searchText) {
 		if err := validateShortTermFTSQuery(searchText); err != nil {
@@ -6606,7 +6605,7 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 
 	var sqlQ string
 	var args []any
-	searchText := queryexpand.Clean(query) // M4.1 (A), as in SearchContext
+	searchText := searchTextFor(query, opts.MatchMode) // M4.1 (A), as in SearchContext
 	var originalFTS string                 // empty when the LIKE fallback answers (no expansion)
 	if hasShortFTSTerm(searchText) {
 		if err := validateShortTermFTSQuery(searchText); err != nil {
