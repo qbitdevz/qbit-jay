@@ -394,7 +394,7 @@ Decidido por el usuario el 2026-12-01: «esta memoria tiene que ser mejor que la
 | Contexto | E1 | Tasa de acierto al menos +10 puntos (M3), mismos bytes o menos |
 | Recuperación | E2 | recall@5 y MRR iguales o mejores en consultas del mismo idioma; consultas en español contra memorias en inglés de 0 % a al menos 50 % de recall@5 (M4.1) |
 | Guardado | E4 (nuevo) | Sin pérdida (M1) y menos duplicados: ver M9 |
-| Velocidad | E3 | p95 de `mem_save`, `mem_search` y `mem_context` a 10.000 memorias al menos 10 % por debajo de Engram (meta a confirmar tras perfilar, M11); arranque y tamaño del binario sin empeorar |
+| Velocidad | E3 | p95 a 10.000 memorias, medido en el handler MCP contra Engram en la misma sesión (3 rondas intercaladas, medianas): `mem_context` al menos 40 % por debajo, `mem_search` al menos 50 % y `mem_save` al menos 15 % (confirmado por el usuario el 2026-12-02 tras el perfil de M11); a 100.000 se informa sin gate; arranque y tamaño del binario no peores que qbit-jay antes de M11 y dentro de +10 % frente a Engram |
 
 Las metas con «a confirmar» se fijan tras la primera medición y se anotan aquí antes de implementar.
 
@@ -454,6 +454,7 @@ No es una mejora visible, pero sin ella no hay ninguna otra. Contenido detallado
 
 - Perfilar `mem_save`, `mem_search` y `mem_context` sobre los corpus de E3 (10.000 y 100.000 memorias), identificar dónde se va el tiempo y bajar el p95 sin cambiar resultados (los evaluadores E1 y E2 no pueden empeorar).
 - Aceptación: la meta de velocidad de la tabla «Objetivo».
+- Compactación del índice FTS: automática y medida (decidido por el usuario el 2026-12-02): se compacta en segundo plano sin bloquear guardados ni búsquedas, y se mide que la ganancia se mantenga con escrituras continuas, cuánto tarda y cuánto crece la base.
 
 ### Fase 2 — Decidida con datos de telemetría
 

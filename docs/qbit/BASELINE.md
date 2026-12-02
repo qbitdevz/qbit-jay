@@ -575,6 +575,262 @@ skipped. `TestRankStrategiesOnASmallCorpus` and
 `TestSignalsForIsDeterministicAndDoesNotLeakTheAnswer` run by default under
 `-tags eval` and check the fallback, the byte bound and the absence of leakage.
 
+## M11: speed profile (T1), fork against upstream
+
+Measure only; no product code changed. 2026-12-01, same Windows 11 / WSL2 Ubuntu
+machine and toolchain as above (16 threads, ext4, `go1.26.11`, `GOTOOLCHAIN=local`).
+Fork `ec68056` (M3 merged, ranker default recency) against upstream `11521f4`
+unchanged, interleaved fork then upstream, 3 rounds, fresh copy of the database
+per run. Every binary ran with a temporary HOME, `QBIT_JAY_DATA_DIR`,
+`PI_CODING_AGENT_DIR` and `QBIT_JAY_NO_IMPORT=1`.
+
+How it was measured (`scripts/qbit/m11-profile.sh`, `internal/qbit/eval/m11*.go`,
+`-tags eval`): the E3 flat corpus (seed `20261126`, 10,000 and 100,000
+memories, one session per project, loaded through the store, timestamps
+patched, planner statistics dropped, so the database has none, like a real
+one). Per run and operation: 500 `mem_search` (the E3 workload: 1-3 title
+words, a quarter `any`, limit 10), 240 `mem_context` (16,384 bytes, 20 pinned,
+projects rotated) and 200 `mem_save` (new memories from the generator, 79 %
+with a topic key, all inserts), each after 30 untimed warm-up calls. "Store"
+calls `SearchPreviewsContext`, `FormatContextWithOptions` and `AddObservation`.
+"MCP" sends a `tools/call` JSON-RPC message to the server's `HandleMessage` in
+the same process (decode, project resolution, handler, formatting, response JSON
+encoding; no stdio). Stdio latency was not re-measured here; the stdio numbers
+of E3 above stand. Percentiles are nearest-rank per run; the tables show the
+median of the 3 rounds and, in brackets, the lowest and highest round.
+
+### Latency, p50 and p95 (ms), flat corpus
+
+10,000 memories (database 38.3 MiB, store open 19 ms):
+
+| Operation | Fork p50 | Upstream p50 | p50 diff | Fork p95 | Upstream p95 | p95 diff |
+| --- | --- | --- | --- | --- | --- | --- |
+| store `mem_save` | 1.94 (1.83-2.53) | 1.99 (1.93-2.02) | -2.6 % | 9.49 (9.28-15.87) | 8.93 (8.71-9.26) | +6.3 % |
+| store `mem_search` | 20.62 (20.21-23.13) | 19.46 (18.73-23.97) | +6.0 % | 42.15 (39.59-46.41) | 37.02 (36.89-47.27) | +13.8 % |
+| store `mem_context` | 14.38 (13.90-15.68) | 13.74 (13.72-15.54) | +4.7 % | 21.75 (20.36-24.63) | 20.76 (20.23-25.05) | +4.7 % |
+| MCP `mem_save` | 77.12 (76.92-77.28) | 71.86 (66.69-79.58) | +7.3 % | 113.41 (108.97-208.89) | 111.71 (99.96-120.51) | +1.5 % |
+| MCP `mem_search` | 22.18 (20.74-24.06) | 21.13 (19.62-22.71) | +5.0 % | 40.39 (40.11-47.00) | 40.87 (36.35-43.29) | -1.2 % |
+| MCP `mem_context` | 23.19 (22.78-23.57) | 22.81 (22.20-25.67) | +1.7 % | 34.66 (33.93-34.80) | 34.17 (32.51-40.53) | +1.4 % |
+
+100,000 memories (database 391.7 MiB, store open 92 ms):
+
+| Operation | Fork p50 | Upstream p50 | p50 diff | Fork p95 | Upstream p95 | p95 diff |
+| --- | --- | --- | --- | --- | --- | --- |
+| store `mem_save` | 1.83 (1.80-1.85) | 1.90 (1.71-2.12) | -3.6 % | 8.47 (8.23-8.72) | 9.04 (8.43-9.06) | -6.3 % |
+| store `mem_search` | 75.83 (74.58-79.59) | 79.78 (72.11-81.44) | -5.0 % | 186.46 (182.32-200.07) | 195.40 (176.33-201.83) | -4.6 % |
+| store `mem_context` | 137.18 (133.33-139.25) | 146.14 (135.56-147.63) | -6.1 % | 199.06 (198.04-207.17) | 208.26 (187.75-217.96) | -4.4 % |
+| MCP `mem_save` | 357.10 (340.09-386.96) | 363.11 (335.67-389.09) | -1.7 % | 537.54 (514.44-574.38) | 549.64 (510.22-615.42) | -2.2 % |
+| MCP `mem_search` | 77.14 (73.80-79.47) | 78.81 (70.95-84.30) | -2.1 % | 186.18 (184.49-186.82) | 192.12 (181.01-197.48) | -3.1 % |
+| MCP `mem_context` | 226.78 (221.33-231.96) | 236.16 (215.81-246.97) | -4.0 % | 315.04 (291.33-329.51) | 348.68 (300.41-351.02) | -9.6 % |
+
+Reading: fork and upstream are the same speed. The differences are inside the
+round-to-round spread (the p95 of a round varies by 5-25 %; one 10,000
+`mem_save` round has a 209 ms p95), and the sign flips between sizes, so none
+of these gaps is a regression or a gain. **The fork is not faster than Engram
+anywhere yet; S3 needs real work.** `mem_save` through MCP is 40 times the store
+call: most of it is candidate detection (below), not the insert.
+
+Same comparison on the E1-style database (`QBIT_JAY_M11_LOAD=sessions`: many
+sessions per project, prompts, revisions; 3 rounds; 32.5 MiB at 10,000 and
+310 MiB at 100,000). p95, fork / upstream, ms:
+
+| Operation | 10,000 | 100,000 |
+| --- | --- | --- |
+| store `mem_save` | 8.45 / 8.47 | 8.16 / 8.30 |
+| store `mem_search` | 19.08 / 19.04 | 108.44 / 105.74 |
+| store `mem_context` | 34.98 / 36.07 | 352.88 / 354.61 |
+| MCP `mem_save` | 85.03 / 82.19 | 335.26 / 333.04 |
+| MCP `mem_search` | 19.29 / 19.09 | 106.25 / 107.59 |
+| MCP `mem_context` | 45.02 / 45.38 | 440.44 / 450.33 |
+
+Equal again (largest p50 gap +3.9 %). `mem_context` is 1.6 to 1.8 times slower on
+this shape than on the flat one.
+
+### Where the time goes (pprof, fork, 100,000 memories; 10,000 in brackets when different)
+
+CPU and allocation profiles per operation (`QBIT_JAY_M11_PROF`); upstream was
+profiled the same way and has the same shape within 2 points per stage.
+Everything is inside SQLite: `Xsqlite3_step` is 98 % of CPU (85-94 % at 10,000)
+for every path. JSON encoding, formatting, MCP decoding, the generation fence and
+the garbage collector are each at or under 2 % of CPU.
+
+| Operation | Stage | Share of CPU | Where |
+| --- | --- | --- | --- |
+| `mem_search` | FTS5 match: merge of segment iterators (`_fts5MultiIterNext` 52 %, `_fts5SegIterNext`, `_fts5MultiIterDoCompare` 15 %), bm25 over every match, then sort | 66 % (52 % at 10,000) | `store.go:6577` (`SearchPreviewsContext`: one statement, 78.3 of 78.7 ms per call) |
+| | row fetch by rowid (`BtreeTableMoveto`) | 17 % | same statement |
+| | page reads (`pread`) | 11 % | |
+| `mem_context`, store | `recentSessions` (GROUP BY over all observations of the project's sessions) | 43 % (52 ms) | `store.go:4456` |
+| | recent unpinned window (reads and sorts every project row) | 33 % (39 ms) | `store.go:5018` (`recentUnpinnedObservations`) |
+| | pinned lookup (same scan, 0 rows) | 23 % (27 ms) | `store.go:4966` (`pinnedObservationsLimit`) |
+| | table-row seeks (`BtreeTableMoveto`) 53 %, `pread` syscalls 35 % | | page-cache misses |
+| `mem_context`, MCP | the three above | 61 % | `mcp.go:2318` |
+| | context stats: `GROUP BY project ORDER BY MAX(created_at)` 52 ms + `COUNT(*)` 28 ms | 38 % | `mcp.go:2295` -> `mcp.go:97` -> `store.go:6826` / `6830` (`statsForProject`) |
+| `mem_save`, MCP | `FindCandidates`: FTS5 candidate search ordered by rank, materialized | 95 % (82 % at 10,000: 50.8 of 59.7 ms) | `relations.go:441`, called from `mcp.go:1801` |
+| | of it FTS5 segment merge | 57 % | |
+| | allocations: `engram_save_candidate_relevant` is called per row from SQL: 297 MB of `libc.GoString` and 84 MB of `functionArgs` in 60 calls | 82 % of all allocated bytes | `candidate_relevance.go:24` (`funcTrampoline`) |
+| `mem_save`, store | `COMMIT` (WAL) 2.1-4.3 ms, `INSERT` 0.3 ms, `UPDATE review_after` 0.2-0.5 ms | 18-33 % of 0.5 s | `store.go:4890`, `store.go:1097`, `store.go:11042-11050` |
+
+Statements by time, ms per call (SQL tracing shim
+`scripts/qbit/m11/store_sqltrace.go.txt`, copied into scratch trees only):
+
+| Operation | 10,000 | 100,000 |
+| --- | --- | --- |
+| `mem_search` | FTS select 19.1 of 19.4 | FTS select 78.3 of 78.7; relation lookups 0.2; project exists 0.15 |
+| `mem_context` | sessions 4.7, window 4.6, pinned 2.6, stats 4.3 + 2.6 | sessions 53.4, stats 51.9, window 40.2, pinned 28.1, count 27.7 |
+| `mem_save`, MCP | candidates 50.8, relation insert 4.3 (3 stmts), commit 1.8 (3), insert 0.43, session upsert 0.19 | candidates 323.2, commit 2.8, relation insert 2.2, insert 0.42 |
+| `mem_save`, store | commit 4.3, insert 0.3, review_after 0.2-0.4, dedupe select 0.16 | commit 3.9, review_after 0.39, insert 0.34, dedupe 0.16 |
+
+On the E1-style database at 100,000 (traced): window 128-133 ms, `recentSessions`
+69-82 ms (5 sessions), stats 49 ms, pinned 21 ms, **recent prompts 11 ms**
+(`user_prompts WHERE project = ? ORDER BY created_at DESC`: no index orders by
+it), candidates 225 ms, search 50 ms.
+
+Allocations (`alloc_space`, per 60-500 call window): `os.statNolog` is the top
+site in every read path (23-27 %: the generation fence stats the database file on
+every query, `generation_fence.go:61`), then `truncate` (10 %) and
+`strings.Builder` in `mem_context`, and `encoding/json.Marshal` (21 %) in
+`mem_search`. They total 26-75 MB per window and do not move latency.
+
+### EXPLAIN QUERY PLAN of the hot statements
+
+Same plans with and without `ANALYZE`; statistics change nothing here.
+
+| Statement | Plan | Note |
+| --- | --- | --- |
+| search (`buildSearchPreviewFTSQuery`) | `SCAN fts VIRTUAL TABLE INDEX 0:M6`, `SEARCH o USING INTEGER PRIMARY KEY`, `USE TEMP B-TREE FOR ORDER BY` | every match is ranked and sorted before `LIMIT 10` |
+| context window and pinned | `SEARCH o USING INDEX idx_obs_project_lower (<expr>=?)`, `USE TEMP B-TREE FOR ORDER BY` | the order is `datetime(created_at) DESC, id DESC` filtered by `pinned`: no index provides it, so every project row is read and sorted. **Missing index** |
+| `recentSessions` | `SEARCH s USING INDEX idx_sessions_project_lower`, `SEARCH o USING INDEX idx_obs_session LEFT-JOIN`, TEMP B-TREE for GROUP BY and ORDER BY | reads every observation of the project's sessions to count them |
+| stats | `SEARCH observations USING INDEX idx_obs_project (project>?)` / `idx_obs_project_lower`, TEMP B-TREE for GROUP BY and ORDER BY; `COUNT(*)` walks `idx_obs_project_lower` and the table (needs `deleted_at`) | **missing covering index** |
+| `FindCandidates` | `MATERIALIZE ranked`, `SCAN fts`, `SEARCH o`, correlated subquery on `idx_memrel_status_created`, TEMP B-TREE | one row per FTS match |
+| M3 relevance lookup | `MERGE (UNION)` over `w` (materialized, 500 rows from `idx_obs_project_lower`), `SEARCH o USING INTEGER PRIMARY KEY`; ODD mirrors by `idx_obs_topic (topic_key>? AND topic_key<?)` | bounded by the window |
+| save: topic key, dedupe, session | `idx_obs_topic`, `idx_obs_dedupe`, session by primary key | 0.05-0.2 ms each |
+| project exists, relations | covering `idx_*_project_lower`, `idx_memrel_source/target` | 0.15 ms |
+
+Unused on the hot paths: `idx_obs_created` (`created_at DESC`; every query orders
+by `datetime(created_at)`) and `idx_obs_project` (only the stats `GROUP BY`
+reads it).
+
+### Index experiments (scratch copies, nothing committed)
+
+Applied to a copy of the database before each run (`QBIT_JAY_M11_DDL`). `idxall`
+is the four indexes below, `idxcand` only the last one. Fork binary unchanged,
+interleaved with `ref` (no index), 3 rounds, flat corpus.
+
+```sql
+CREATE INDEX m11_ctx   ON observations(LOWER(project), pinned, datetime(created_at) DESC, id DESC) WHERE deleted_at IS NULL;
+CREATE INDEX m11_sess  ON observations(session_id, created_at) WHERE deleted_at IS NULL;
+CREATE INDEX m11_stats ON observations(LOWER(project), project, created_at) WHERE deleted_at IS NULL;
+CREATE INDEX m11_cand  ON observations(LOWER(project), pinned, id, title, topic_key) WHERE deleted_at IS NULL;
+```
+
+p95 (ms), `idxall` / `ref`:
+
+| Operation | 10,000 | 100,000 |
+| --- | --- | --- |
+| store `mem_context` | 9.82 / 19.38 (**-49.3 %**) | 99.64 / 184.10 (**-45.9 %**) |
+| MCP `mem_context` | 13.53 / 30.70 (**-55.9 %**) | 121.06 / 288.36 (**-58.0 %**) |
+| store / MCP `mem_search` | 36.39 / 34.44, 37.31 / 35.63 (+5.7 %, +4.7 %) | 170.37 / 172.11, 165.83 / 168.91 (-1.0 %, -1.8 %) |
+| store / MCP `mem_save` | 9.17 / 8.38, 117.23 / 106.33 (+9.5 %, +10.2 %) | 8.76 / 8.26, 493.11 / 497.03 (+6.1 %, -0.8 %) |
+| database size | 40.2 / 38.3 MiB (+5 %) | 414.5 / 391.7 MiB (+5.8 %) |
+
+The write cost is inside the noise at 100,000 and about +10 % p95 at 10,000
+(round spread 103-153 ms); it was not isolated. Remaining at 100,000 with the
+indexes: `recentSessions` 54-60 ms (`m11_sess` does not help: the statement
+counts and takes `MAX(datetime(...))` over all rows of a session, thousands per
+session in this corpus), stats 7.3 + 2.8 ms, windows 0.26 ms each. The E1-style
+database was not re-run with the indexes.
+
+M3 relevance lookup (`TestM11Relevance`, store level, 16,384 bytes, signals
+injected as the M3 evaluator does, 3 runs x 3 rounds x 100 calls, strategies
+interleaved call by call). p95 ms. "Upstream recency" is the upstream
+`mem_context` p95 of the first table (20.76 at 10,000, 208.26 at 100,000):
+
+| Index set | Size | Fork recency | Relevance, signals removed | Git signals | Git signals + query | Git + query vs upstream recency |
+| --- | --- | --- | --- | --- | --- | --- |
+| none (`ref`) | 10,000 | 20.18 | 21.04 | 23.89 | 25.76 | +24.1 % |
+| `idxcand` | 10,000 | 15.93 | 16.81 | 19.22 | 21.03 | +1.3 % |
+| `idxall` | 10,000 | 9.95 | 11.10 | 13.41 | 15.96 | **-23.1 %** |
+| none (`ref`) | 100,000 | 185.96 | 189.41 | 192.22 | 193.03 | -7.3 % |
+| `idxcand` | 100,000 | 145.13 | 146.60 | 150.33 | 151.71 | -27.2 % |
+| `idxall` | 100,000 | 100.89 | 103.64 | 106.53 | 107.66 | **-48.3 %** |
+
+Relevance costs over recency in the same run (`idxall`, 10,000, p95): +1.2 ms
+(signals removed), +3.5 ms (git signals), +6.0 ms (git signals + query). The
+candidate statements themselves are 0.3-1.0 ms per call at 10,000 (about 0.3
+statements per call); the rest is the shared Sessions/Pinned/Window/Prompts
+queries, which the indexes cut. The covering index of M3 L12 (`m11_cand`) alone
+is -21 % at 10,000 and -22 % at 100,000 on recency itself and on every
+relevance path (it also serves `COUNT(*)`), so its gain is not specific to the
+candidate lookup. **E1 hit rate was not re-measured** in this task: the indexes
+do not change which rows a statement returns, but byte-identical output is
+unverified until E1/E2 run on a build that has them (S4). The L12 numbers stand
+(+6.8 and +4.6 points at 10,000).
+
+### FTS5 segment merge (scratch, 10,000, flat, 3 rounds)
+
+After `INSERT INTO observations_fts(observations_fts) VALUES('optimize')` on a
+copy (`ftsopt`) against the same database without it (`ftsref`), p95 ms:
+
+| Operation | `ftsopt` | `ftsref` | Diff |
+| --- | --- | --- | --- |
+| store / MCP `mem_search` | 10.58 / 11.52 | 36.62 / 36.88 | **-71.1 % / -68.8 %** |
+| MCP `mem_save` | 84.12 | 101.09 | **-16.8 %** (p50 -24.6 %) |
+| store `mem_save` | 8.38 | 8.68 | -3.4 % |
+| store / MCP `mem_context` | 19.89 / 31.62 | 19.97 / 31.53 | 0 |
+| database size | 41.8 MiB | 38.3 MiB | +9 % |
+
+A database written one save at a time has many small FTS segments; the merge
+leaves one. 230 further saves after the merge did not bring the cost back within
+the run. Not measured: how fast it returns with use, the time of `optimize` at
+100,000, and whether `automerge` / `usermerge` settings give the same effect
+without a manual step.
+
+### Startup and size (release binaries, `-trimpath -ldflags '-s -w'`, `CGO_ENABLED=0`)
+
+| Measure | Fork | Upstream | Diff |
+| --- | --- | --- | --- |
+| Binary | 23,781,538 B | 22,962,338 B | +3.6 % |
+| MCP start, 10,000 memories, p50 / p95 ms (3 runs x 30) | 21.89 (21.14-22.10) / 24.81 | 21.75 (21.56-22.00) / 23.79 | +0.6 % / +4.3 % |
+| MCP start, 100,000 memories | 86.30 (85.48-88.51) / 93.90 | 87.50 (86.92-95.85) / 104.78 | -1.4 % / -10.4 % |
+| `version` CLI, 10,000 | 4.12 (4.01-4.16) / 5.13 | 3.95 (3.86-4.13) / 4.57 | +4.3 % / +12.3 % |
+| `version` CLI, 100,000 | 4.32 (4.26-4.45) / 5.39 | 4.15 (3.94-4.15) / 4.60 | +4.1 % / +17.2 % |
+| RSS after `initialize` | 22.3 MB (22,052-22,444 kB) | 19.9 MB (19,840-20,396 kB) | +12 % |
+| `tools/list` | 30,328 B | 30,063 B | +0.9 % |
+| `store.New` in process, 10,000 / 100,000, p50 | 13.1 / 74.3 ms | 12.7 / 76.9 ms | equal |
+
+MCP start grows with the database in both trees (22 ms at 10,000, 86 ms at
+100,000) and `store.New` is most of it; the statement was not traced. Against
+Engram the fork is already larger (+3.6 % binary, +12 % RSS, +4 % CLI start
+p50): inside the old 10 % size gate, but "not worse" cannot mean "not worse than
+Engram" without a decision (see L2).
+
+### Opportunities, ranked
+
+Gain is p95 at 10,000 against upstream unless stated, from the experiments
+above. "Results" says whether returned data could change.
+
+| # | Opportunity | Estimated gain | Cost and risk | Results could change |
+| --- | --- | --- | --- | --- |
+| 1 | Indexes for the context path (`m11_ctx`, `m11_stats`, `m11_cand`) | `mem_context` -49 % store / -56 % MCP at 10,000, -46 % / -58 % at 100,000; relevance with signals then -23 % against upstream at 10,000 | +5-6 % database; a migration builds them on existing databases (time at 100,000 not measured); writes +0-10 % p95 (unresolved); low risk | No: same statements, same order; the index expression must match `datetime(created_at)` exactly. Verify byte-identical with E1/E2 |
+| 2 | FTS5 segment merge (`optimize`, or `automerge` settings) | `mem_search` -69 to -71 %, MCP `mem_save` -17 % (p50 -25 %) | +9 % database; when to run it and its cost at 100,000 unmeasured; medium (a policy more than code) | No: same index content, different layout; rank ties are by rowid. Verify with E2 |
+| 3 | Rewrite `recentSessions` to take the five newest sessions first and count afterwards | at 100,000 removes 50-80 ms of the ~100 ms left; at 10,000 about 4.7 of 9 ms | medium: count and `MAX(datetime(...))` ordering must stay identical | Only if the rewrite is wrong; tests exist |
+| 4 | `FindCandidates` in `mem_save`: per-row Go function called from SQL (82 % of allocations), `ORDER BY rank` over all matches | `mem_save` is 85 % this at 10,000: up to -50 % beyond #2 | high: it is the conflict-detection contract | Yes if candidates are cut early; a cost-only version with the same candidates would not |
+| 5 | Index `user_prompts(project, created_at DESC)` | 11 of 217 ms at 100,000 on the E1-style database; 0.1 ms on the flat one | low | No |
+| 6 | Page cache / `mmap_size`: 34 % of `mem_context` CPU at 100,000 is `pread` | unknown (hypothesis, not tested) | low; more memory | No |
+| 7 | Generation-fence `stat` on every query (23-27 % of allocated bytes) | under 2 % CPU: not worth it alone | low | No |
+| - | JSON, formatting, GC | under 2 % | - | - |
+
+### Reproduce
+
+From WSL, on the Linux filesystem: `scripts/qbit/m11-profile.sh
+setup|build|measure|rel|prof|trace|startup <upstream-repo> 11521f4
+<fork-checkout> <work-dir>`; `python3 -I scripts/qbit/m11/aggregate.py
+<work-dir>/out [label-a label-b]` prints the tables. Building the databases takes
+10 minutes (flat) and 35 minutes (E1-style) per tree at 100,000; the measure phase
+is about 11 minutes per round and tree. `QBIT_JAY_M11_DDL` adds scratch indexes
+or the FTS merge to each copy, `QBIT_JAY_M11_TAG` labels a variant. Start long
+phases with `nohup` and read their log: one tool call must not wait for them.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |

@@ -1,0 +1,264 @@
+// Scratch profiling shim for M11 (task T1). NOT part of the product: the
+// script scripts/qbit/m11-profile.sh copies this file into a scratch copy of a
+// tree as internal/store/m11_sqltrace.go and patches one line of
+// generation_fence.go so every physical SQLite connection is wrapped. It
+// records, per normalized statement text, the number of calls, the time spent
+// in the driver (query/exec call, every Next, Close, Commit) and the first
+// arguments seen, so the eval tests can print "SQL statements by time" and
+// run EXPLAIN QUERY PLAN on them. Nothing of it is committed to the product.
+package store
+
+import (
+	"context"
+	"database/sql/driver"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"modernc.org/sqlite"
+)
+
+// M11Stat is the accumulated cost of one statement text.
+type M11Stat struct {
+	SQL    string
+	Calls  int64
+	Total  time.Duration
+	Rows   int64
+	Sample []any
+}
+
+var (
+	m11mu    sync.Mutex
+	m11stats = map[string]*M11Stat{}
+)
+
+// M11TraceReset forgets everything recorded so far.
+func M11TraceReset() {
+	m11mu.Lock()
+	m11stats = map[string]*M11Stat{}
+	m11mu.Unlock()
+}
+
+// M11TraceSnapshot returns the statements ordered by total time, descending.
+func M11TraceSnapshot() []M11Stat {
+	m11mu.Lock()
+	defer m11mu.Unlock()
+	out := make([]M11Stat, 0, len(m11stats))
+	for _, s := range m11stats {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Total > out[j].Total })
+	return out
+}
+
+func m11norm(q string) string { return strings.Join(strings.Fields(q), " ") }
+
+func m11rec(q string, args []driver.NamedValue, d time.Duration, rows int64, newCall bool) {
+	k := m11norm(q)
+	m11mu.Lock()
+	defer m11mu.Unlock()
+	s := m11stats[k]
+	if s == nil {
+		s = &M11Stat{SQL: k}
+		for _, a := range args {
+			v := a.Value
+			if b, ok := v.([]byte); ok {
+				v = string(b)
+			}
+			s.Sample = append(s.Sample, v)
+		}
+		m11stats[k] = s
+	}
+	if newCall {
+		s.Calls++
+	}
+	s.Total += d
+	s.Rows += rows
+}
+
+type m11Conn struct{ driver.Conn }
+
+func m11Wrap(c driver.Conn) driver.Conn { return m11Conn{c} }
+
+func (c m11Conn) Prepare(q string) (driver.Stmt, error) {
+	s, err := c.Conn.Prepare(q)
+	if err != nil {
+		return nil, err
+	}
+	return m11Stmt{Stmt: s, q: q}, nil
+}
+
+func (c m11Conn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	p, ok := c.Conn.(driver.ConnPrepareContext)
+	if !ok {
+		return c.Prepare(q)
+	}
+	s, err := p.PrepareContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return m11Stmt{Stmt: s, q: q}, nil
+}
+
+func (c m11Conn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	e, ok := c.Conn.(driver.ExecerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	t := time.Now()
+	r, err := e.ExecContext(ctx, q, args)
+	m11rec(q, args, time.Since(t), 0, true)
+	return r, err
+}
+
+func (c m11Conn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	e, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	t := time.Now()
+	r, err := e.QueryContext(ctx, q, args)
+	d := time.Since(t)
+	m11rec(q, args, d, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	return &m11Rows{Rows: r, q: q}, nil
+}
+
+func (c m11Conn) BeginTx(ctx context.Context, o driver.TxOptions) (driver.Tx, error) {
+	t := time.Now()
+	var tx driver.Tx
+	var err error
+	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
+		tx, err = b.BeginTx(ctx, o)
+	} else {
+		tx, err = c.Conn.Begin()
+	}
+	m11rec("BEGIN", nil, time.Since(t), 0, true)
+	if err != nil {
+		return nil, err
+	}
+	return m11Tx{tx}, nil
+}
+
+func (c m11Conn) Begin() (driver.Tx, error) { return c.BeginTx(context.Background(), driver.TxOptions{}) }
+
+func (c m11Conn) Ping(ctx context.Context) error {
+	if p, ok := c.Conn.(driver.Pinger); ok {
+		return p.Ping(ctx)
+	}
+	return driver.ErrSkip
+}
+
+func (c m11Conn) ResetSession(ctx context.Context) error {
+	if r, ok := c.Conn.(driver.SessionResetter); ok {
+		return r.ResetSession(ctx)
+	}
+	return nil
+}
+
+func (c m11Conn) IsValid() bool {
+	if v, ok := c.Conn.(driver.Validator); ok {
+		return v.IsValid()
+	}
+	return true
+}
+
+func (c m11Conn) CheckNamedValue(nv *driver.NamedValue) error {
+	if v, ok := c.Conn.(driver.NamedValueChecker); ok {
+		return v.CheckNamedValue(nv)
+	}
+	return driver.ErrSkip
+}
+
+// FileControl forwarding: the store asserts these on the connection.
+func (c m11Conn) FileControlPersistWAL(dbName string, mode int) (int, error) {
+	return c.Conn.(sqlite.FileControl).FileControlPersistWAL(dbName, mode)
+}
+
+func (c m11Conn) FileControlDataVersion(dbName string) (uint32, error) {
+	return c.Conn.(sqlite.FileControl).FileControlDataVersion(dbName)
+}
+
+type m11Tx struct{ driver.Tx }
+
+func (t m11Tx) Commit() error {
+	s := time.Now()
+	err := t.Tx.Commit()
+	m11rec("COMMIT", nil, time.Since(s), 0, true)
+	return err
+}
+
+func (t m11Tx) Rollback() error {
+	s := time.Now()
+	err := t.Tx.Rollback()
+	m11rec("ROLLBACK", nil, time.Since(s), 0, true)
+	return err
+}
+
+type m11Stmt struct {
+	driver.Stmt
+	q string
+}
+
+func (s m11Stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	t := time.Now()
+	var r driver.Result
+	var err error
+	if e, ok := s.Stmt.(driver.StmtExecContext); ok {
+		r, err = e.ExecContext(ctx, args)
+	} else {
+		r, err = s.Stmt.Exec(m11values(args))
+	}
+	m11rec(s.q, args, time.Since(t), 0, true)
+	return r, err
+}
+
+func (s m11Stmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	t := time.Now()
+	var r driver.Rows
+	var err error
+	if e, ok := s.Stmt.(driver.StmtQueryContext); ok {
+		r, err = e.QueryContext(ctx, args)
+	} else {
+		r, err = s.Stmt.Query(m11values(args))
+	}
+	m11rec(s.q, args, time.Since(t), 0, true)
+	if err != nil {
+		return nil, err
+	}
+	return &m11Rows{Rows: r, q: s.q}, nil
+}
+
+func m11values(args []driver.NamedValue) []driver.Value {
+	out := make([]driver.Value, len(args))
+	for i, a := range args {
+		out[i] = a.Value
+	}
+	return out
+}
+
+type m11Rows struct {
+	driver.Rows
+	q string
+}
+
+func (r *m11Rows) Next(dest []driver.Value) error {
+	t := time.Now()
+	err := r.Rows.Next(dest)
+	var n int64
+	if err == nil {
+		n = 1
+	}
+	m11rec(r.q, nil, time.Since(t), n, false)
+	return err
+}
+
+func (r *m11Rows) Close() error {
+	t := time.Now()
+	err := r.Rows.Close()
+	m11rec(r.q, nil, time.Since(t), 0, false)
+	return err
+}
