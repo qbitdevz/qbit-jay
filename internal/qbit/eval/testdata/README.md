@@ -149,3 +149,128 @@ QBIT_JAY_HELDOUT2_BUILD=/tmp/heldout2_queries.txt \
   go test -tags eval -run TestHeldout2Build ./internal/qbit/eval/
 # then pin the printed fingerprint in e2_heldout2_test.go
 ```
+
+## e4_heldout.json (M9 S4, evaluator E4)
+
+The held-out set of E4 (saving): pairs of saves, written by someone who has
+**not** seen the detection code or the dev stream's templates, that the same
+runner and scorer replay through `mem_save` (`TestE4Heldout`, and `TestE4` when
+`QBIT_JAY_E4=1`). It exists because rules tuned against the dev stream
+(`GenerateE4`) would otherwise be validated only on the text they were designed
+against (the lesson of M4.1). The file holds 150 pairs, authored on 2026-12-03
+(see *Authorship* below); the tests skip only if it is ever emptied.
+
+### Schema
+
+```json
+{
+  "heldout": true,
+  "note": "...",
+  "procedure": "who wrote it, what they had read, what they had not",
+  "fingerprint": "<sha256, see below>",
+  "pairs": [
+    {
+      "id": "h001",
+      "project": "tienda-web",
+      "scope": "project",
+      "lang": "es",
+      "relation": "same",
+      "note": "optional, free text",
+      "first":  {"title": "...", "content": "...", "topic_key": "optional", "type": "decision", "keep": ["verbatim fact"]},
+      "second": {"title": "...", "content": "...", "topic_key": "optional", "type": "decision", "keep": ["verbatim fact"]}
+    }
+  ]
+}
+```
+
+- `relation`: `same` (the second save is the first memory again: a repeat, a
+  retitle, a paraphrase, a small edit, a translation), `update` (the same topic
+  with a changed fact; the second facts must survive and one memory remains) or
+  `different` (two different memories that read alike; they must stay two rows
+  and neither may overwrite the other).
+- `keep`: one or more substrings that identify the facts of that save and appear
+  **verbatim** in its own `content` (the loader checks it). After the replay a
+  memory is "lost" when the keep facts of its latest save are stored nowhere.
+  For `same` and `update` pairs the second save's `keep` is the latest version.
+- `topic_key` is what the agent would send, or absent when it would not. `type`
+  defaults to `decision`, `scope` to `project`. `lang` is `en` or `es`.
+- Different pairs must use different topics (and, ideally, components): the
+  loader replays every `first` save in file order, then every `second` save, in
+  one database, so other memories come between the two saves of a pair.
+- `fingerprint` pins the pairs (`E4PairsFingerprint`). While it is empty the
+  loader refuses a non-empty set. Pin it once, after authoring:
+
+```sh
+QBIT_JAY_E4_PRINT_FINGERPRINT=1 go test -tags eval -run TestE4HeldoutFingerprint -v ./internal/qbit/eval/
+```
+
+### Authoring rules
+
+1. The author must not read any detection code (`internal/store`, the candidate
+   or duplicate logic of `internal/mcp`, anything M9 adds), the dev stream
+   generator or its templates (`e4_gen.go`, `TestE4Dump` output), the E4
+   results, `BASELINE.md`'s E4 sections, or the Log of `odd/tasks/qbit-jay-m9-dedupe.md`. They may read this section and the
+   schema above, and nothing else about E4.
+2. Write the saves as an agent would, in everyday developer English or Spanish,
+   with titles and content of the usual lengths (a sentence to a short
+   paragraph, the What/Why/Where/Learned shape is fine but not required). Vary
+   the phrasing; do not reuse one template for every pair.
+3. Cover at least: exact-ish repeats with a new title, paraphrases with
+   synonyms and reordering, small edits, an update of one fact, a Spanish save
+   of an English memory (and the reverse), pairs with and without `topic_key`,
+   pairs with a different `topic_key` for the same memory, and, in at least a
+   third of the pairs, `different` memories that share the component and most of
+   their words but differ in the decision or the bug.
+4. Aim for roughly equal numbers of `same`/`update` pairs and `different` pairs
+   so that wrong merges are measured as well as duplicates.
+5. Synthetic content only: no real project, customer or personal data.
+6. Never rewrite a pair after the first measurement, never tune detection
+   against it. If it must change, write a new set (a new file or a changed
+   fingerprint recorded in the ODD log), not an edit.
+
+### Authorship (2026-12-03)
+
+- **Who and how:** written by hand, once, by an LLM (Claude, task M9 S4) acting
+  as the independent author. Before writing it had read only the Specs, Tasks and
+  L1 of the M9 feature document, the schema and authoring rules above, and the
+  fixture loader and its tests (`e4_heldout.go`, `e4_heldout_test.go`). It did not
+  open the dev stream generator or its templates, any detection code, the E4
+  results or `BASELINE.md`, or L2 onwards of the feature document, and it ran no
+  detection or measurement. No templates or scripts were used: every title and
+  body is free text, and the pairs were checked only for the loader's rules (keep
+  facts verbatim, unique ids).
+- **Counts:** 150 pairs, ids `h001`-`h150`: 60 `same` (`h001`-`h060`), 30 `update`
+  (`h061`-`h090`), 60 `different` (`h091`-`h150`). 90 pairs are `en` and 60 `es`.
+  Twelve fictional projects (`tienda-web`, `api-gateway`, `pagos-core`,
+  `mobile-app`, `data-pipeline`, `infra-k8s`, `auth-service`, `docs-site`,
+  `cli-tools`, `ml-ranker`, `notif-hub`, `billing-ui`), 11-15 pairs each. Pair
+  `lang` is the language of the first save.
+- **`same`:** retitles with near-identical bodies, paraphrases and reorderings,
+  small edits, and 11 translations (`h013` es to en; `h003`, `h022`, `h035`,
+  `h042`, `h054` es to en and `h010`, `h020`, `h030`, `h038`, `h047` en to es).
+  `topic_key`: absent in both saves in most pairs; the same key in both
+  (`h002`, `h019`, `h029`, `h036`, `h041`, `h048`, `h050`); a different key for
+  the same memory (`h009`, `h015`, `h037`, `h060`); on one save only (`h005`,
+  `h013`, `h022`, `h026`, `h032`, `h044`, `h053`, `h057`).
+- **`update`:** a changed value plus at least one new fact in the second save
+  (limits, windows, providers, schedules, tooling, policies); the second save's
+  `keep` lists only the new facts. Nine (`h061`, `h064`, `h067`, `h070`, `h073`, `h077`, `h079`, `h083`,
+  `h087`) carry the same `topic_key` in both saves.
+- **`different`:** 50+ share the component and most of their words and differ in
+  the decision, cause or aspect (two bugs with the same symptom, two settings of
+  one component, a rule and its counterpart such as B2B/B2C or hard bounce/spam
+  complaint). Others are the same project with another subject, `personal`-scope
+  preference pairs (`h131`-`h133`) and cross-project title twins (`h134`-`h137`
+  reuse a title of a `same` pair in `pagos-core`, `cli-tools`, `auth-service`
+  or `api-gateway`, with other content). Five pairs (`h104`, `h111`,
+  `h116`, `h121`, `h140`) carry two different `topic_key`s; no `different` pair
+  shares a `topic_key`.
+- **Rules not fully met:** (1) A pair has one project and one scope, so a twin in
+  another project or scope exists only across pairs, never as the two saves of a
+  pair; only `h131`-`h133` use `personal` scope. (2) `topic_key` appears in 33
+  pairs, a minority; the other pairs send none, as many agents do. (3) The
+  loader's replay order puts every `first` before every `second`, so pairs within
+  a project interleave; the author wrote each pair independently of that order.
+  (4) The author is the same model family as the dev-stream author; independence
+  rests on not having seen the generator or detection code, not on a different
+  model.

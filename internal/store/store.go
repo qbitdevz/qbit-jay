@@ -333,6 +333,11 @@ type AddObservationParams struct {
 	TopicKey          string             `json:"topic_key,omitempty"`
 	OperationID       string             `json:"operation_id,omitempty"`
 	Timings           *WriteTimings      `json:"-"`
+	// Dedupe asks the save to apply Config.SaveDedupe (merging repeats, reported
+	// in AddObservationResult). Only a caller that tells the agent
+	// what happened sets it (MCP mem_save); every other caller saves exactly as
+	// upstream Engram does.
+	Dedupe bool `json:"-"`
 	// Org is a free-text grouping axis orthogonal to Scope (#776). Empty means unset.
 	Org            string `json:"org,omitempty"`
 	managedRuntime *managedRuntimeWrite
@@ -352,6 +357,8 @@ type WriteTimings struct {
 type AddObservationResult struct {
 	ID       int64
 	Replayed bool
+	// Merge is set when SaveDedupe merged the save into an existing memory.
+	Merge *SaveMerge
 }
 
 type UpdateObservationParams struct {
@@ -907,6 +914,10 @@ type Config struct {
 	// SearchExpandBelow is how few original results trigger the expansion;
 	// zero selects the default (2). Only tests and the evaluators set it.
 	SearchExpandBelow int
+	// SaveDedupe selects the duplicate handling of a save (see
+	// save_dedupe.go). The zero value is off; qbit-jay's commands select auto
+	// only with QBIT_JAY_SAVE_DEDUPE=auto.
+	SaveDedupe SaveDedupeMode
 }
 
 func DefaultConfig() (Config, error) {
@@ -4731,8 +4742,11 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 
 	var observationID int64
 	replayed := false
+	var merge *SaveMerge
+	dedupe := p.Dedupe && s.cfg.SaveDedupe == SaveDedupeAuto
 	err := s.withWriteTimings(p.Timings, func(tx *sql.Tx) error {
 		replayed = false
+		merge = nil
 		var managedConfirmed bool
 		if p.managedRuntime != nil {
 			if err := s.ensureManagedRuntimeWriteColumns(tx); err != nil {
@@ -4877,6 +4891,19 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 			normHash, nullableString(p.Project), scope, nullableString(p.Org), p.Type, title, window,
 		).Scan(&existingID)
 		if err == nil {
+			if dedupe {
+				// the hash ignores case and whitespace: when the bytes differ,
+				// keep this save's text in the history instead of dropping it
+				var stored string
+				if err := tx.QueryRow(`SELECT content FROM observations WHERE id = ?`, existingID).Scan(&stored); err != nil {
+					return err
+				}
+				if stored != content {
+					if err := s.captureObservationVersionTx(tx, &Observation{ID: existingID, Title: title, Content: content}); err != nil {
+						return err
+					}
+				}
+			}
 			if _, err := s.execHook(tx,
 				`UPDATE observations
 				 SET duplicate_count = duplicate_count + 1,
@@ -4899,6 +4926,27 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 			return err
 		}
 
+		if dedupe {
+			target, err := findMergeTargetFn(s, tx, p.Project, scope, p.Org, p.Type, topicKey, content)
+			if err != nil {
+				// a failing lookup must not fail a save that would be accepted
+				// without it: save as upstream does (the log has no query or text)
+				saveDedupeLookupOnce.Do(func() {
+					saveDedupeLogf("[qbit-jay] save dedupe: the duplicate lookup failed; saving without merging (reported once per run)")
+				})
+				target = nil
+			}
+			if target != nil {
+				obs, err = s.applyMergeTx(tx, target, title, content, normHash, topicKey)
+				if err != nil {
+					return err
+				}
+				observationID = target.id
+				merge = &SaveMerge{Kind: target.kind, ID: target.id}
+				return s.recordObservationSaveOperationTx(tx, p.OperationID, fingerprint, observationID, obs)
+			}
+		}
+
 		observationID, err = s.insertObservationTx(tx, p, title, content, scope, topicKey, normHash)
 		if err != nil {
 			return err
@@ -4919,7 +4967,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	if !replayed {
 		s.noteObservationWrites(1)
 	}
-	return AddObservationResult{ID: observationID, Replayed: replayed}, nil
+	return AddObservationResult{ID: observationID, Replayed: replayed, Merge: merge}, nil
 }
 
 func (s *Store) RecentObservations(project, scope string, limit int) ([]Observation, error) {

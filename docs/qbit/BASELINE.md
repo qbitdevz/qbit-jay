@@ -2060,6 +2060,671 @@ between sessions).
 - The earlier limits stand: store-level latency on one machine, topic-proxy
   precision, `all`-mode "no loss" measured (0 of 950 pairs), not proved.
 
+## E4: saving without duplicates (M9, T1)
+
+The evaluator that M9 starts from (spec: row «E4 Guardado»). Measurement only:
+no product change. Code: `internal/qbit/eval/e4*.go`; held-out fixture and
+authoring rules: `internal/qbit/eval/testdata/README.md` (section
+`e4_heldout.json`).
+
+### Design
+
+A deterministic synthetic save stream with its ground truth, replayed through
+the **MCP `mem_save` handler of the process** (JSON-RPC in, envelope out), with
+the arguments agents send: `title`, `content`, `type`, `scope`, `project` and,
+when the simulated agent sends one, `topic_key`. Nothing else is set, so project
+resolution, the implicit session, the `topic_key` upsert, the `duplicate_count`
+window, `FindCandidates` and the pending relations all run as they do for an
+agent.
+
+**Stream** (`GenerateE4(seed 20261202, 60 families)`: 354 saves of 151 distinct
+memories, so 203 merges are possible). Five projects (three English, two
+Spanish; 25 % of the memories are written in the other language), two scopes
+(`project`, `personal`), decisions (60 %) and bug fixes (40 %). A *family* is a
+project, a scope and a component that hold two or three **different memories
+that look alike**; every memory is saved once and then repeated the ways agents
+repeat:
+
+| Save kind | What it is | Ground truth |
+| --- | --- | --- |
+| `new` | the first save of a memory | starts a memory |
+| `exact` | identical title, content, type | same memory |
+| `retitle` | same content, another title (synonyms of the component and the aspect) | same memory |
+| `paraphrase` | other title and other wording, same facts | same memory |
+| `edit` | the same text plus a small edit (a note, a PR reference, a title suffix) | same memory |
+| `update` | the same topic with a changed fact (a new value and reason, or a bug that shipped in a release); the latest facts must survive | same memory |
+| `translate` | the same memory saved again in the other language | same memory |
+
+Lookalike memories (all **different** memories, labelled in the stream):
+`lookalike_aspect` (same component, another aspect or symptom),
+`lookalike_subject` (same component and aspect, another subject and value, e.g.
+the retry limit for another client), `lookalike_cause` (same component and
+symptom, another cause and fix), `lookalike_collide` (a lookalike that also
+reuses its sibling's `topic_key`: the case where the key alone cannot tell two
+memories apart), `twin_scope` and `twin_project` (identical text kept in another
+scope or project: isolation).
+
+**Agent behaviour with `topic_key`** (per memory): the same key on every save
+(`key_all`, 45 % of the draws), none (`key_none`, 25 %), none first and a key
+later (`key_late`), a key only on the first save (`key_first_only`), and a key
+that drifts on every save (`key_drift`). Titles and contents use four styles each
+(the What/Why/Where/Learned shape of the protocol, prose, bullets, one line), so
+all memories share boilerplate the way real ones do.
+
+Ground truth: every save carries its `Group` (the underlying memory) and the
+`Facts` of its version (verbatim substrings of its content: a value, a reason, a
+cause, a fix, a release); a memory's *final facts* are those of its latest save.
+Inside one project, scope and component no two memories share a topic (the same
+topic twice would be an update of one memory, not two); the generator tests
+check this and that every fact is in its content. Dedupe-window timing is not
+simulated: every save of the stream is inside the 15-minute window.
+
+**Metrics** (`ScoreE4`, a pure function with its own unit tests):
+
+- *Duplicates left*: sum over memories of (stored rows - 1); also as a share of
+  the 203 possible merges, by save kind and by `topic_key` behaviour of the
+  save that left a new row.
+- *Wrong merges* (must be 0): one per extra memory that shares a row with
+  another memory. *Memories whose latest facts are lost*: a memory whose final
+  facts are stored in none of its rows (content overwritten or dropped).
+- *Candidates shown to the agent*: for every repeat that did not merge (a
+  "stray"), whether `candidates[]` of the response contained one of the rows of
+  the same memory (recall); of all entries returned on repeat saves, the share
+  that point to the same memory (precision); and the entries returned on the
+  first save of a memory, split into lookalikes of its family (what the agent
+  should be shown) and others.
+- *`mem_save` p50 / p95 / mean* of the handler call (request decode, project
+  resolution, save, candidate search, JSON encode), pooled over the replays.
+
+**Database.** A fresh store per replay, with `QBIT_JAY_E4_BACKGROUND` unrelated
+rows first (default 2,000; pseudo-words that match nothing in the stream, so
+they size the tables and indexes without adding candidate noise). Where the tree
+has `CompactFTS` (the fork, M11) the FTS5 index is compacted before the stream,
+as its idle compaction would have done in a running product; upstream has no
+compaction. `QBIT_JAY_E4_COMPACT=off` skips it. Outcome counters are taken from
+the first replay and the run fails if another replay differs.
+
+**Held-out (S4).** `testdata/e4_heldout.json` holds pairs of saves (`same`,
+`update`, `different`) written by someone who has read neither the detection
+code nor the stream templates; the loader converts it to the same stream type
+and the same scorer measures it. It is committed **empty**; the tests skip while
+it has no pairs, and the authoring rules are in the fixture README. **No
+held-out numbers exist yet.**
+
+### Baseline: upstream against the fork
+
+Upstream `11521f4` unchanged (only the E4 files copied in, adapted by the module
+path) against the fork `a656117` plus this work, alternating, three runs each,
+three replays per run, WSL Ubuntu on the Linux filesystem, Go 1.26.11, 16 CPUs,
+2,000 background rows. `mem_save` p50 / p95 are the median of the three per-run
+values (range in brackets).
+
+| Dev stream (354 saves, 151 memories, 203 merges possible) | Upstream `11521f4` | Fork |
+| --- | --- | --- |
+| Stored rows | 203 | 203 |
+| **Duplicates left** | **64 (31.5 % of the possible)** | **64 (31.5 %)** |
+| left by kind | paraphrase 17, retitle 14, update 12, translate 11, edit 10, exact 0 | same |
+| left by `topic_key` behaviour | none 32, drift 16, first-only 9, late 7, every-save 0 | same |
+| merged into the right row | exact 57, edit 25, paraphrase 24, update 17, retitle 9, translate 7 | same |
+| **Wrong merges (must be 0)** | **12** (all `lookalike_collide`) | **12** (same) |
+| Memories whose latest facts are lost | 12 (7 collide siblings, 5 their partners) | 12 (same) |
+| Candidate recall (strays shown their twin) | 56 / 64 = 87.5 % | 56 / 64 = 87.5 % |
+| Candidate precision (entries on repeat saves) | 69 / 214 = 32.2 % | 69 / 214 = 32.2 % |
+| Candidates on first saves | 219 (52 to a lookalike of the family, 167 to others) | same |
+| `mem_save` p50 (ms) | 17.78 (16.87-18.16) | 20.44 (20.36-20.84) |
+| `mem_save` p95 (ms) | 27.49 (25.15-28.62) | 31.25 (29.46-31.29) |
+
+Fork without the FTS5 compaction (`QBIT_JAY_E4_COMPACT=off`, same stream, three
+runs each): outcome counters as above; p50 21.69 (20.89-22.55) against 17.70
+(17.43-17.92) upstream, p95 33.01 (31.68-33.38) against 27.91 (27.29-27.95).
+
+At 10,000 background rows, compacted (two runs each): outcome counters equal in
+both trees (recall 57 / 64, precision 70 / 215); p50 29.59 (29.45-29.74) fork
+against 27.79 (27.34-28.23) upstream (+6.5 %), p95 45.15 (44.31-45.99) against
+44.40 (42.93-45.87) (+1.7 %).
+
+**Reading.**
+
+- The outcomes are **identical on both trees**, on every run: M1 (no loss), M11
+  (speed, indexes, compaction) and M4.1 (search) did not change what `mem_save`
+  stores or which candidates it returns, and E4 shows it. There is no
+  difference in the counters to explain.
+- What Engram does today, in numbers: a repeat merges only when the same
+  `topic_key` is sent (the `topic_key` upsert) or when title, content and type
+  are identical inside the dedupe window (`duplicate_count`). Every repeat that
+  needs more than that (`retitle`, `paraphrase`, `edit` with a new title,
+  `translate`, and any `update` without a key) leaves a second row: 64
+  duplicates, 31.5 % of what a perfect saver would remove. With the same
+  `topic_key` on every save nothing is left, **and** the 12 lookalikes that
+  reuse a sibling's key silently overwrite it: 12 wrong merges and 12 memories
+  whose latest facts exist nowhere. Those 12 and the 64 are what M9 has to bring
+  to 0 and to at most 32 (S3).
+- The agent is shown the twin of 56 of 64 stray repeats (87.5 %), but 2 of 3
+  entries on repeat saves are not the same memory, and 219 candidates come on
+  first saves (52 of them a lookalike of the family, which is what an agent
+  should see; 167 unrelated). Recall is not saturated; precision is the weak
+  side.
+- `mem_save` latency: the fork is **slower here** than upstream (p95 +13.7 % at
+  2,000 background rows with the compaction, +18 % without it, +1.7 % at
+  10,000 with it), not the -15 % to -20 % of the M11 section. That gain was
+  measured on the E3 corpus, where the candidate search of `mem_save` matches
+  many rows and the compaction saves most of its time. E4's background rows
+  match nothing, so the candidate search is cheap in both trees, and what
+  remains is the fork's extra index maintenance on writes (the store-level
+  `mem_save` penalty already listed in M11) and its other changes since
+  `11521f4`; that attribution is a hypothesis, I did not profile it. E4's
+  latency is a regression check for M9 against the fork as it is now; the gate
+  of M11 (15 % below Engram) stays measured by the M11 procedure.
+
+### Not verified
+
+- **Held-out set**: empty; nothing was measured on independently authored saves
+  (S4 stays open until the held-out worker fills the fixture and it is run).
+- Latency: one machine, three runs per tree (two at 10,000), a stream of 354
+  saves; the cause of the fork's slower `mem_save` on this stream is not
+  established.
+- Not simulated: saves further apart than the 15-minute dedupe window, other
+  `org` values, several agents saving at once, the stdio transport, and
+  `mem_judge` (the harness never judges the candidates; it only reads them).
+- `MCPConfig{}` defaults: three candidates per save, no BM25 floor.
+- The ground truth is a modelling choice: a `lookalike_collide` memory is
+  labelled *different* from the sibling whose `topic_key` it reuses. A product
+  that treats same-key saves as updates by design will count those 12 as wrong
+  merges; the counters report them separately (`wrong_merges_by_look`) so the
+  question is visible, not hidden.
+- Windows: the E4 unit tests (generator, scorer, loader, replay) pass there, but
+  the numbers above are WSL only.
+
+### Reproduce
+
+```sh
+# from WSL, not under /mnt/c; <upstream-repo> is a clone of Gentleman-Programming/engram
+bash scripts/qbit/e4-baseline.sh <upstream-repo> 11521f4 <fork-checkout> "$HOME/e4/work"
+python3 scripts/qbit/e4-aggregate.py "$HOME/e4/work/out"
+# options: QBIT_JAY_EVAL_ROUNDS=3 (alternating runs), QBIT_JAY_E4_ROUNDS=3 (replays per run),
+#          QBIT_JAY_E4_BACKGROUND=2000|10000, QBIT_JAY_E4_COMPACT=off
+# the stream and its ground truth, for review:
+QBIT_JAY_E4_DUMP=/tmp/e4.json go test -tags eval -run TestE4Dump ./internal/qbit/eval/
+```
+
+Every run uses a throwaway `HOME`, `USERPROFILE`, data and agent directories and
+`QBIT_JAY_NO_IMPORT=1`.
+
+## M9: saving without duplicates (T2)
+
+2026-12-03. Detection on save, measured on the E4 dev stream against upstream
+`11521f4` and the fork before this work (`0c27fce`). Code: `internal/store/save_dedupe.go`
+(rules, `QBIT_JAY_SAVE_DEDUPE`), `internal/mcp/mcp.go` (response fields),
+`internal/qbit/eval/e4_run.go` (scorer). WSL Ubuntu on the Linux filesystem, Go
+1.26.11, 16 CPUs; every run with a temporary `HOME`, `USERPROFILE`,
+`QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR` and `QBIT_JAY_NO_IMPORT=1`. **All three
+trees were run from a checkout with a `.git`** (see "The +13.7 % was the harness"
+below).
+
+### Decision L7: opt-in, and no `topic_changed` (2026-12-03, after the held-out run)
+
+The user chose «Opt-in y apuntar a candidatos» after the held-out run below (duplicates 74 -> 72 against a
+target of at most 37; 11 false `topic_changed`). Done in `4b9c3ce`:
+
+- `QBIT_JAY_SAVE_DEDUPE` defaults to **`off`** (`ENGRAM_SAVE_DEDUPE` fallback kept); only `auto` opts in, any
+  other value is `off`. With the default, `mem_save` answers and stores what upstream does: the 300 saves of
+  the held-out set give the same responses (random sync and judgment ids and the `review_after` clock
+  aside) as upstream `11521f4` and the fork before `0c27fce`, 300 of 300, and the same rows; the dev stream
+  and the held-out stream give the counters of the fork before to the digit (tables below, "Counters after L7").
+  Unit proof: `TestHandleSave_DefaultIsUpstream` (default against explicit `off`, save by save, response and
+  stored rows), `TestApplySaveDedupeEnv`, `TestParseSaveDedupeMode`.
+- The `topic_changed` field, the `CONTENT CHANGED` text, `TopicChange` and its tests are removed, also under
+  `auto`. A save with a matching `topic_key` updates in place and keeps the replaced text as a version, which
+  is upstream's behaviour (`TestSaveDedupeTopicKeyUpdateIsUpstreamUnderAuto`,
+  `TestHandleSave_NoTopicChangeWarning`). The rows in the "What it does" table and the tables below that
+  mention the warning describe the state before this decision.
+- Kept under `auto` only: the merge rules (`same_content`, `contained`, `extends`, `revises`) and the
+  `overlap` / `likely_duplicate` candidate marks. **`likely_duplicate` stays**: on the held-out set 7 marks,
+  all 7 on the twin and none on another memory; on the dev stream 18 marks, 16 on the same memory. It is
+  precise, additive, and costs a read per candidate only when opted in; its weakness is recall (7 of the 72
+  strays on the held-out set have a marked twin), which is what T4 is for. `overlap` stays because the mark
+  is its threshold and the agent can read the margin.
+- Consequence to know: under `auto` the 12 dev-stream `lookalike_collide` saves (a different memory saved
+  under an existing `topic_key`) are no longer announced; they land on the row exactly as in upstream
+  (12 wrong merges, 12 memories with their latest facts replaced, all silent), with the replaced text in the
+  version history. That is upstream's behaviour and the dev-stream counters of the fork before.
+- The agent contract guarantee now says the detection is opt-in; the artifact was regenerated
+  (`go run ./tools/agent-contract`), the tool description and input schema are unchanged.
+- The E4 evaluator follows the product default: `off` unless `QBIT_JAY_SAVE_DEDUPE=auto`
+  (`scripts/qbit/e4-heldout.sh` passes `auto` and `off` explicitly; `e4-baseline.sh` now measures `off`).
+  The evaluator still reads `topic_changed` from a response, so the older trees can be compared; it is 0 now.
+
+**Counters after L7** (WSL Ubuntu on the Linux filesystem, Go 1.26.11, trees with a `.git`, 2,000 background
+rows, 1 replay, `TestE4`, temporary `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`,
+`QBIT_JAY_NO_IMPORT=1`; latency is one replay and not a measurement):
+
+| | Fork before (`0c27fce`, from above) | `4b9c3ce` default (off) | `4b9c3ce` `auto` |
+| --- | --- | --- | --- |
+| **Dev stream** stored rows / duplicates left | 203 / 64 | **203 / 64** | 170 / 31 |
+| wrong merges / memories with latest facts lost | 12 / 12 | **12 / 12** | 12 / 12, all silent now |
+| candidate recall / precision | 56/64 / 69/214 | **56/64 / 69/214** | 25/31 / 29/127 |
+| merged saves / `likely_duplicate` (same / other) | 0 / 0 | 0 / 0 | 34 / 18 (16 / 2) |
+| `topic_changed` | 0 | 0 | 0 (was 33) |
+| **Held-out** stored rows / duplicates left | 284 / 74 | **284 / 74** | 282 / 72 |
+| wrong merges / lost / silent landings | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| candidate recall / precision | 40/74 / 40/60 | **40/74 / 40/60** | 38/72 / 38/58 |
+| merged saves / `likely_duplicate` (same / other) | 0 / 0 | 0 / 0 | 2 (both `revises`) / 7 (7 / 0) |
+| `topic_changed` | 0 | 0 | 0 (was 11) |
+
+The per-pair run (`scripts/qbit/e4-heldout.sh` on upstream, `0c27fce` and `4b9c3ce`, `off` and `auto`)
+agrees with the table. The 12 collisions are not covered by the held-out set, as before.
+
+### What it did before L7
+
+| Case | Behaviour |
+| --- | --- |
+| Same `topic_key` as a memory of the project and scope | Updates in place, as before (L3). The replaced text is kept as a version (upstream already did that). **Removed in L7:** when the text shares under 60 % of its words with the replaced one, or the title also changed (under 60 % in common) and more than a tenth of the words changed, the response added `topic_changed {id, previous_version, overlap}` and a `CONTENT CHANGED` line |
+| No matching `topic_key`, text provably the same | Merged into the memory (`merged {id, kind}`, a `Not a new memory` line): `same_content` (same words; the other title goes to the history), `contained` (all inside it), `extends` (contains it and adds: the memory takes the longer text, the earlier one goes to the history) |
+| No matching `topic_key`, text repeats every number (2+ digits) of the memory's and adds one, 70 % of the words shared | `revises`: the memory takes the new text, the earlier one goes to the history; the response says how to undo it. The only merge that acts on a guess |
+| Anything else (paraphrase, translation, update that does not quote the old number) | Saved as before. Candidates whose words overlap the saved text by 0.8 or more carry `likely_duplicate: true` and `overlap`, and the response says `LIKELY DUPLICATE of memory #id` |
+
+Limits that keep it cheap and safe: same project, scope, org and type; the 30
+latest memories of the type among the last 150 rows inserted; a text under 40
+characters never merges; the shorter text must be at least 60 % of the longer;
+two different explicit `topic_key` values never merge (keys that differ only by
+`-v2`, `_v3` count as one). Words are compared, not characters: case and
+punctuation do not count, a number does. Only MCP `mem_save` does any of this
+(`AddObservationParams.Dedupe`); the CLI, HTTP API, imports and sync save as
+upstream. `QBIT_JAY_SAVE_DEDUPE=off` saves exactly as before (below).
+
+**Why these rules and not a similarity threshold.** I tried similarity first
+and dropped it. On the dev stream, merging the top match of a save when at least
+90 % of the shorter text's words are in the other and the Jaccard index is at
+least 0.7 makes 4 wrong merges (one is a paraphrase whose nearest memory is a
+lookalike; offline, over pairs of saves); lookalikes of one component differ in
+a value, a subject or a cause, which is one or two words in thirty, so any
+threshold that merges real paraphrases merges them too. What the rules above
+share is that they are decidable from the two texts alone and lose nothing
+whether they are right or wrong: containment keeps the longer text, and
+`revises` and `extends` keep the replaced text in the history. None of them names
+a template of the generator: they look at words, numbers and one `-vN`
+convention agents use for keys. The thresholds (0.6, 0.7, 0.8, 0.9, 40
+characters, 60 %) were chosen on the dev stream and are not validated anywhere
+else.
+
+### E4 dev stream (354 saves, 151 memories, 203 merges possible), 2,000 background rows
+
+Three alternating runs of three replays each. Counters were identical in every
+run.
+
+| | Upstream `11521f4` | Fork before (`0c27fce`) | **Fork after** |
+| --- | --- | --- | --- |
+| Stored rows | 203 | 203 | **170** |
+| **Duplicates left** | 64 (31.5 %) | 64 (31.5 %) | **31 (15.3 %)**, -51.6 % |
+| left by save kind | paraphrase 17, retitle 14, update 12, translate 11, edit 10 | same | paraphrase 17, translate 11, update 3 |
+| left by `topic_key` behaviour | none 32, drift 16, first-only 9, late 7 | same | none 15, drift 9, first-only 3, late 4 |
+| merged into the right row | exact 57, edit 25, paraphrase 24, update 17, retitle 9, translate 7 | same | exact 57, edit 35, update 26, paraphrase 24, retitle 23, translate 7 |
+| Saves the response says joined a memory | 0 | 0 | 34, none onto another memory's row |
+| Rows that hold two memories (wrong merges by label) | 12, all `lookalike_collide` | 12 | 12, all `lookalike_collide` (same `topic_key`: L3) |
+| ... by the save that made them | 12 silent | 12 silent | **11 warned, 1 silent** |
+| Saves that landed on another memory's row | 27, all silent | 27, all silent | 27: 25 warned, 2 silent |
+| Memories whose latest facts are lost | 12 | 12 | **0** (12 are no longer in their row's text; all 12 are in the history of a row that was warned) |
+| `topic_changed` warnings | - | - | 33, of which 8 on a row the same memory last wrote (paraphrase 3, translate 5) |
+| Candidate recall (strays shown their twin) | 56 / 64 = 87.5 % | same | 25 / 31 = 80.6 % |
+| Candidate precision (entries on repeat saves) | 69 / 214 = 32.2 % | same | 29 / 127 = 22.8 % |
+| Candidates marked `likely_duplicate` | - | - | 18: 16 the same memory (89 %), 2 another; 12 of the 31 strays have a marked twin |
+| `mem_save` p50 (ms) | 15.50 (15.47-15.85) | 15.87 (15.70-16.59) | 16.31 (16.25-16.37) |
+| `mem_save` p95 (ms) | 21.35 (20.75-21.60) | 21.14 (20.99-22.94) | 21.93 (21.79-22.67) |
+
+At 10,000 background rows (two runs of three replays): duplicates left 64 / 64 /
+31; p50 27.38 (27.34-27.43) / 25.47 (24.83-26.11) / 26.96 (26.89-27.04); p95
+39.75 (38.88-40.62) / 37.01 (34.81-39.21) / 39.03 (38.68-39.39).
+
+**Reading.**
+
+- **S3, duplicates: met on the dev stream**: 31 left, at most 32 was the target
+  (-51.6 % against Engram's 64). What is left is what cannot be decided from the
+  two texts: 17 paraphrases, 11 translations and 3 updates that do not quote the
+  old value. Their twin is among the candidates for 25 of the 31, and 12 of
+  those come marked.
+- **Wrong merges: 12 by label, 11 of them announced, 1 not.** All 12 are the
+  `topic_key` collisions of lookalikes, which L3 keeps as an update in place
+  with the previous version saved and a warning. No merge without a matching key
+  was wrong (34 merged saves, none onto another memory's row; checked save by
+  save with `TestE4Trace`). The "0 wrong merges" of the original acceptance is
+  therefore not met literally: it holds for every save that is not a same-key
+  collision, and for the collisions it holds as "preserved and warned" except
+  one. The one silent first landing is a lookalike that shares 80 % of the shorter
+  text's words with the memory whose key it reuses; a second silent landing is the next save of the first memory onto that row.
+  I did not raise the threshold to catch them: in E4 runs with the content
+  threshold at 0.9 every landing is warned but 33 saves of the same memory are
+  warned too (about half of the legitimate changes on a key), at 0.7 it is 12 and 3 landings stay silent.
+- **No data lost: 0 memories** whose latest facts exist nowhere (12 before),
+  counting the history of a warned row as stored. Without the warning the same
+  versions are still in the history (upstream always kept them); the scorer only
+  credits what the agent was told.
+- **False warnings: 8** of the 33, five of them translations saved under the
+  same key (they share no words, only numbers and paths) and three paraphrases.
+  The denominator (legitimate changes of text on a key) is about 60 in an offline
+  simulation of the dev stream, not counted by the scorer.
+- Recall and precision of candidates are lower than before because the easy
+  repeats no longer reach the candidate search; the marked ones are 89 % right.
+- **`mem_save` latency.** E4 at 2,000 rows: p50 +2.8 %, p95 +3.7 % over the fork
+  before (0.44 and 0.79 ms); the p95 ranges overlap (the fork before ranged
+  20.99 to 22.94). At 10,000 rows p50 +5.9 %, p95 +5.5 %, again inside the range
+  of the fork before (34.81 to 39.21) and equal to upstream. The first version
+  of the lookup cost +6.8 % p95: it read up to 2,000 rows through the scope
+  index (almost every row has the same scope) and parsed numbers for each; the
+  CPU profile (`go test -cpuprofile`) had the row scan and the number parsing at
+  the top of the added cost. It now stays on the type index, reads at most 30 rows from the last 150 and
+  parses the saved text's numbers once.
+
+### M11 gate, `mem_save` p95 at 10,000 memories against Engram
+
+The M11 procedure (`scripts/qbit/m11-profile.sh`, flat corpus, MCP handler, fork
+compacted, 230 saves per round), six interleaved rounds, the median of the
+rounds with the lowest and highest in brackets; the store used the product
+default (`QBIT_JAY_SAVE_DEDUPE=auto`) in the fork after. All trees with a `.git`.
+
+| | Fork after | Fork before | Upstream |
+| --- | --- | --- | --- |
+| MCP `mem_save` p95 (ms) | 81.94 (76.83-100.33) | 86.54 (80.02-122.52) | 101.32 (92.14-120.96) |
+| against Engram | **-19.1 %** | -14.6 % | |
+| MCP `mem_save` p50 (ms) | 53.97 (51.56-58.36) | 54.71 (53.24-61.30) | 66.06 (63.34-70.07) |
+| against Engram | -18.3 % | -17.2 % | |
+| store `mem_save` p50 / p95 (ms) | 2.18 / 9.75 | 1.82 / 9.59 | 2.05 / 8.66 |
+
+The gate (at least 15 % below Engram) is met by the fork after (-19.1 %, 6
+rounds). The fork before is at -14.6 % in the same session, which shows how thin
+that margin is and how noisy the upstream rounds are (92 to 121 ms); the
+difference between the two forks (-5.3 % p95, -1.3 % p50) is inside the spread,
+so the gate does not show an improvement from this work and it does not show a
+loss. What the save costs is visible at the store level: p50 +0.36 ms (+19.6 %),
+p95 +1.6 %; through MCP it is lost in the 50 ms of the candidate search.
+
+### The +13.7 % was the harness
+
+E4 showed the fork's `mem_save` 13.7 % slower than upstream (p95, 2,000 rows).
+Profiling both trees (CPU, eight replays each): the candidate search, the insert
+and the SQLite time are equal (`FindCandidates` 17.5 s against 17.2 s,
+`AddObservation` 9.3 against 9.1); the handler's extra 2.0 s is project detection
+(`prepareWriteProject`, `InspectProject`), 1.5 s of it in
+`detectFromGitBinding` running `git rev-parse` as a subprocess on every save.
+`scripts/qbit/e4-baseline.sh` (and `m11-profile.sh`) measure the fork from a
+git-free copy, where detection falls back to that path, and upstream from a
+real clone. With a `.git` in the three trees: fork before p95 21.66 against
+upstream 21.19 ms (+2.2 %), p50 +1.9 %. **There is no regression to fix in the
+save path.** The earlier M11 gate figures were measured with the same handicap on
+the fork. Not changed: the scripts are outside what this task may edit, and a
+cache in `internal/project` is not a cheap change to project identity.
+
+### `QBIT_JAY_SAVE_DEDUPE=off`
+
+The dev stream with `off` gives the counters of the fork before, to the digit:
+203 rows, 64 left, 12 wrong merges, 12 memories lost, recall 56 / 64, precision
+69 / 214, no new field in any response (`TestHandleSave_OffAddsNothing`,
+`TestHandleSave_OffDoesNotMarkCandidates`). E1 and E2 (`TestEval`, sizes 1,000 and
+10,000), fork after against fork before: **IDENTICAL**. That is true by
+construction too: the loaders save through `AddObservation` without `Dedupe`.
+
+### Checks
+
+`go build ./...`, `go vet ./...` and `go vet -tags eval ./internal/qbit/...`:
+clean. `go test ./internal/store -timeout 1500s`: one failure,
+`TestStartupCancellationOwnedLockEOF`, which fails identically on `0c27fce`
+(72 s). `./internal/mcp`, `./internal/server`, `./internal/qbit/...`: pass;
+`./cmd/...`: six failures (`TestDoctor*`, `TestHostBindingDataDirHonorsEnvOverride`,
+`TestClaudeSessionContext*`), the same six on `0c27fce` in this environment.
+Deadcode ratchet: no newly unreachable functions. `golangci-lint` on the lines of
+this work (`--new-from-patch`, tags `eval`): 0 issues.
+
+### Not verified
+
+- **Held-out set (S4): not run.** `testdata/e4_heldout.json` is empty and was not
+  read; the held-out worker has not delivered. Every threshold above was set on
+  the dev stream. S4 stays open: until a held-out run exists the figures say
+  how the rules behave on the generator's templates, not on independently
+  written saves.
+- `revises` is the rule most likely to be wrong in use (a memory about another
+  client that quotes this one's number and adds its own would merge); the
+  replaced text is always in the history and the response says how to undo it.
+  Single-digit numbers are not counted, to keep it away from "3 retries".
+- Saves further apart than the lookup (30 memories of the type among the last 150
+  inserted) are not found; repeats saved days apart in a busy database are saved
+  as before.
+- `topic_changed` misses 1 of 12 collisions on their first save and warns
+  needlessly on translations saved under the same key (5 of 8 false warnings).
+- Not simulated: several agents saving at once, saves across `org` values, the
+  stdio transport, `mem_judge` (the harness reads candidates, never judges them).
+- The store-level cost was measured at 10,000 memories, not at 100,000.
+- Latency: one machine, E4 three runs (two at 10,000 rows), M11 six rounds.
+- Windows: not run (WSL only).
+
+### Reproduce
+
+```sh
+# trees: upstream clone at 11521f4, the fork before (git archive 0c27fce) and the fork
+# after, each with a .git and the current internal/qbit/eval/e4*.go (upstream: module
+# path rewritten, as e4-baseline.sh does); then, per round, in each tree:
+HOME=$T QBIT_JAY_DATA_DIR=$T/data PI_CODING_AGENT_DIR=$T/pi QBIT_JAY_NO_IMPORT=1 \
+  QBIT_JAY_E4=1 QBIT_JAY_E4_ROUNDS=3 QBIT_JAY_E4_BACKGROUND=2000 QBIT_JAY_E4_JSON=out.json \
+  go test -tags eval -count=1 ./internal/qbit/eval/ -run 'TestE4$' -v
+# QBIT_JAY_SAVE_DEDUPE=off for the switch; QBIT_JAY_E4_TRACE=<file> go test -tags eval -run TestE4Trace
+# dumps what every save did. M11: scripts/qbit/m11-profile.sh (fork-pre = QBIT_JAY_PRE_SRC
+# at 0c27fce), with the fixes it needs today: a .git in the fork copies; in the upstream
+# copy the m41* files removed and the SearchExpand lines of load.go deleted; the
+# compaction (QBIT_JAY_M11_COMPACT=1) only for the fork trees; fork-pre reads db/fork.
+```
+
+## M9 held-out (S4)
+
+2026-12-03. The independently authored held-out set (`internal/qbit/eval/testdata/e4_heldout.json`,
+150 pairs: 60 same, 30 update, 60 different; fingerprint `60fe3b8a095e...`, unchanged) replayed through
+MCP `mem_save` on upstream `11521f4`, the fork before M9 (`0c27fce`) and the fork after (`9c5f289`),
+with `QBIT_JAY_SAVE_DEDUPE=auto`, and `off` on the fork after. Measurement only: no product code,
+threshold, rule or pair was changed. This section supersedes the "no held-out numbers exist yet" lines of
+the E4 and M9 sections above, which are left as written.
+
+**How.** `scripts/qbit/e4-heldout.sh` (a clone with a `.git` for every tree, the E4 files of the fork copied
+in, the module path rewritten for upstream, a throwaway `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`,
+`PI_CODING_AGENT_DIR` and `QBIT_JAY_NO_IMPORT=1`, no `git init`), the per-pair report `TestE4HeldoutPairs`
+(`internal/qbit/eval/e4_heldout_report_test.go`) and `scripts/qbit/e4-heldout-report.py`. Same replay and
+scorer as the dev stream (`replayE4`, `ScoreE4`); the per-pair figures are checked to add up to `ScoreE4`'s
+totals on every run. Order of the loader: the 150 first saves in file order, then the 150 second saves.
+2,000 unrelated background rows; FTS5 compacted where the tree can. Two small changes in the evaluator
+(`e4_run.go`): the replay creates a session for every project of the stream (the held-out projects are not
+the dev stream's five and the handler refused them: 248 of 300 saves failed on the first try, in all three
+trees), and the response text and the merge rule are kept per save. **Windows native, Go 1.27.4**
+(`GOTOOLCHAIN=local`), not WSL: outcome counters do not depend on the platform, and the dev stream
+reproduces here to the digit (31 left, 12 collisions, 0 lost, 33 warnings of which 8 false, recall 25/31,
+precision 29/127). **Latency was not measured** (Windows, p50 about 195 ms per save, not comparable with the
+WSL tables). The outcome files of the three trees and of `off` were identical across two separate runs.
+
+### Duplicates left (target: at least 50 % fewer than upstream, i.e. at most 37 of 74)
+
+| Pairs (possible merges) | Upstream | Fork before | Fork after (auto) | Fork after, off | After against upstream |
+| --- | --- | --- | --- | --- | --- |
+| **same + update (90)** | **74** | 74 | **72** | 74 | **-2.7 %** |
+| same (60) | 53 | 53 | 53 | 53 | 0 % |
+| update (30) | 21 | 21 | 19 | 21 | -9.5 % |
+| different (60, nothing to merge) | 0 | 0 | 0 | 0 | |
+| sub-kind translation (11) | 11 | 11 | 11 | 11 | 0 % |
+| sub-kind retitle (1) | 1 | 1 | 1 | 1 | 0 % |
+| sub-kind paraphrase (48) | 41 | 41 | 41 | 41 | 0 % |
+| sub-kind update (30) | 21 | 21 | 19 | 21 | -9.5 % |
+| no `topic_key` on either save (62) | 62 | 62 | 60 | 62 | -3.2 % |
+| a `topic_key` on at least one save (28) | 12 | 12 | 12 | 12 | 0 % |
+| ... the same key on both saves (16: 7 same, 9 update) | 0 | 0 | 0 | 0 | |
+| ... another key on each save (4), key on the first save only (2), on the second only (6); all `same` | 4 / 2 / 6 | same | same | same | 0 % |
+
+The sub-kinds of `same` are my reading of the pinned pairs, not a field of the fixture: translation is the
+author's own list (README, Authorship: 11 pairs), retitle is a body sharing at least 0.7 of its words
+(Jaccard; only 1 pair does: the "retitles" of the author are mostly paraphrases of the body too), paraphrase
+is the rest. In upstream the 16 pairs with the same key on both saves are the only merges (the `topic_key`
+upsert); the fork after adds 2 (`revises`): 18 of the 90 possible, where the target needs at least 53.
+
+### Wrong merges, lost facts, warnings and candidates
+
+| | Upstream | Fork before | Fork after (auto) | Fork after, off |
+| --- | --- | --- | --- | --- |
+| Stored rows | 284 | 284 | 282 | 284 |
+| **Rows holding two memories (wrong merges, target 0)** | **0** | 0 | **0** | 0 |
+| **Memories whose latest `keep` facts are lost (target 0)** | **0** | 0 | **0** (0 displaced from the current text) | 0 |
+| Saves landing on another memory's row (silent) | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+| `topic_changed` warnings, right / **false** | 0 / 0 | 0 / 0 | 0 / **11** | 0 / 0 |
+| Saves that joined a memory (`merged`) | 0 | 0 | 2, both `revises`, both right | 0 |
+| `likely_duplicate` marks, same memory / other | - | - | 7 / 0 | - |
+| Candidate recall (strays shown their twin) | 40 / 74 = 54.1 % | same | 38 / 72 = 52.8 % | same |
+| Candidate precision (entries on repeat saves) | 40 / 60 = 66.7 % | same | 38 / 58 = 65.5 % | same |
+| Candidates on first saves (lookalike of the family / other) | 59 (41 / 18) | same | same | same |
+
+- **Different pairs (60): 0 wrong merges in every tree.** By sub-kind: 48 lookalikes, 5 with a different
+  `topic_key` on each save (h104, h111, h116, h121, h140), 3 personal (h131-h133), 4 cross-project title
+  twins (h134-h137): all stayed two rows, none was `merged`, none had `topic_changed`, none had a
+  `likely_duplicate` mark.
+- **False `topic_changed`: 11, all on a save under the same key** (h002, h019, h029, h036, h041, h050,
+  paraphrases; h064, h067, h070, h077, h079, updates): 6 of the 7 same-key `same` pairs and 5 of the 9
+  same-key `update` pairs. "False" is the dev scorer's definition (the save landed on a row the same memory
+  wrote); for the 5 updates the text did change by design, so the warning is true to what happened and false
+  only against the label. No warning was right, because the set has no different pair that reuses a key: the
+  dev stream's 12 collisions have no counterpart here, so that case is **not tested** by this set.
+- `likely_duplicate`: 7 marks, all on the twin (h004, h006, h028, h040 same; h065, h068, h082 update), none on
+  another memory; 7 of the 72 strays have a marked twin.
+- The fork after with `off` equals the fork before on all 150 pairs (rows, counters, candidates, merges), and
+  the fork before equals upstream on all 150: M1, M11 and M4.1 changed nothing of what `mem_save` stores here.
+
+### Rules that fired (fork after)
+
+| Rule | right (same / update pair) | wrong (different pair) |
+| --- | --- | --- |
+| `same_content` | 0 | 0 |
+| `contained` | 0 | 0 |
+| `extends` | 0 | 0 |
+| `revises` | 2 (h063, h071) | 0 |
+| `topic_changed` | 11, all false by the label (above) | 0 |
+
+`revises` fired twice and was right both times: h063 (refund window of 30 days saved again as 60 days, "was
+30") and h071 (SMS cap of 160 characters saved again with 320). The replaced text is in the history and the
+`keep` facts of the second save survive. It did not fire on any different pair; with 2 firings the set says
+little about how often it is wrong, and it is 2 of the 90 possible merges. The three rules that lose nothing
+by construction never fired: the held-out repeats rewrite the body instead of repeating it (share of the
+shorter text's words found in the longer one, median 0.58 for `same` and 0.61 for `update`; at least 0.9 in
+1 of 60 and in 0 of 30). The nearest case, h004 (the same two sentences with "We" added in the second), is not
+merged and its twin is marked `likely_duplicate`.
+
+### Pairs where the fork after does worse than upstream
+
+**None.** On all 150 pairs the fork after has no more duplicates, wrong merges, lost facts, displaced facts
+or silent landings than upstream. The only differences are the 2 `revises` merges (fewer duplicates), the 11
+warnings and the 7 marks above. The five pairs asked for:
+
+| Pair | Relation | What each tree did | Rule that fired |
+| --- | --- | --- | --- |
+| h097 (es, api-gateway) | different: `/exports` timeout of 30 s / the gateway does not retry POST (its text names the exports endpoint) | two rows in all trees; the candidates of the second save were three other gateway memories (overlap 0.13 to 0.25), not the first | none |
+| h121 (en, api-gateway) | different, keys `gateway/cache-catalog` and `gateway/cache-auth` | two rows in all trees; the first is a candidate, overlap 0.36, not marked | none (two different keys never merge) |
+| h104 (es, auth-service) | different, keys `auth/session-absolute` and `auth/session-idle` | two rows in all trees; the first is a candidate, overlap 0.32, not marked | none |
+| h131 (en, cli-tools, personal) | different: ripgrep over grep / fd over find | two rows in all trees; the first is a candidate, overlap 0.47, not marked | none |
+| h132 (es, tienda-web, personal) | different: `pnpm dev` on port 3000 / `pnpm test:e2e` on port 4000 | two rows in all trees; the first is a candidate, overlap 0.57, not marked | none |
+
+### Diagnostic: nearer saves (not the pinned order)
+
+In the loader's order each second save comes about 150 saves after its first, the edge of the fork's lookup
+(the 150 latest rows inserted). To see whether that explains the result, the same pairs were replayed in blocks
+of 10 (the firsts of 10 pairs, then their seconds; `QBIT_JAY_E4_HELDOUT_BLOCK=10`; upstream and fork after):
+the same outcome (74 and 72 left, 0 wrong, 0 lost, 11 warnings, 2 `revises`). The distance is not what limits
+the result; the texts are.
+
+### S3 against the held-out set
+
+| Target | Held-out result | Verdict |
+| --- | --- | --- |
+| At least 50 % fewer duplicates than Engram | 74 -> 72 (-2.7 %); needs at most 37 | **Not met** (dev stream: met, -51.6 %) |
+| 0 wrong merges | 0 rows holding two memories, 0 silent landings, 60 different pairs, 0 in every tree | **Met**; the set has no different pair under a shared key, so the dev stream's 12 collisions are not covered |
+| 0 memories whose latest facts are lost | 0 (0 displaced) | **Met** |
+| False `topic_changed` | 11 (6 of 7 same-key `same` pairs, 5 of 9 same-key `update` pairs) | reported, no target |
+| Pairs worse than upstream | 0 | none |
+
+Reading: the rules set on the dev stream are safe on independently written pairs (nothing merged wrongly,
+nothing lost, the five pairs above behave) but they remove almost nothing from them: translations and
+paraphrases (52 of the 72 left) leave the same duplicates as upstream, and what reaches the agent is the
+candidate list (recall 52.8 %) with 7 marks. The 51.6 % of the dev stream comes from repeats that copy the old
+text or quote its numbers, which is what the generator writes and the held-out author did not. Nothing was
+tuned on this set (rule 6 of its README); a different mechanism for paraphrases and translations, or a lower
+target, is the user's decision.
+
+### Not verified (held-out)
+
+- Latency (not measured on Windows). The 150 pairs are one set written by one model family (the README says so):
+  they bound, and do not replace, the real distribution of agent saves.
+- Different pairs that reuse a `topic_key` (the dev `lookalike_collide`), saves further apart than the lookup
+  in a busy database, several agents at once, `mem_judge`.
+- The sub-kinds retitle and paraphrase are my reading (Jaccard 0.7).
+
+### Reproduce
+
+```sh
+# a repository holding 11521f4, 0c27fce and the fork after; the trees are cloned (with a .git) under <work>
+bash scripts/qbit/e4-heldout.sh <repo> 11521f4 0c27fce <fork-after-ref> <fork-checkout> <work>
+python3 scripts/qbit/e4-heldout-report.py <work>/out --verbatim h097,h121,h104,h131,h132
+# diagnostic order: QBIT_JAY_E4_HELDOUT_BLOCK=10 QBIT_JAY_E4_HELDOUT_RUNS="up post" bash scripts/qbit/e4-heldout.sh ...
+```
+
+## M9 fix (L9): a merge never loses a byte
+
+2026-12-03. The independent verifier and the native review found data loss under `QBIT_JAY_SAVE_DEDUPE=auto`
+(the default, `off`, was clean). Every defect was written as a failing test first (`000739f`), then fixed
+(`11a1a13`). Dev stream and held-out set re-run in WSL (Linux fs, clones with their own `.git`, temporary
+`HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`), 2,000 background
+rows, one round; latency not re-measured.
+
+**What was wrong and what changed.**
+
+| Defect | Cause | Fix |
+|---|---|---|
+| D1 (high) `a == b` / `a != b`, `> 5` / `< 5`, a check mark / a cross, `C++` / `C#`, `-5` / `5`, CJK with `。` merged, and with equal titles the new text was dropped | equality and containment ran on a text with punctuation, symbols and signs stripped | equality and continuation are decided on the text with whitespace collapsed and nothing else; **case is not ignored** either ("US" and "us", "A" and "a" can differ in meaning, and the cost is only a missed merge); a repeat that differs by a byte or a title keeps this save's title and text in the history; upstream's own window rule (same title, hash that lowercases) also keeps the new bytes in the history under `auto` |
+| D2 (medium) "Never deploy on friday unless..." -> "Deploy on friday unless..." was dropped as `contained` | a shorter text found inside a memory was treated as a repeat | `contained` removed: only `same_content` and `extends` remain, and `extends` needs the new text to **start with** the old one and go on after a space or sentence stop (a negation in front, `C` -> `C++`, `5` -> `5%`, `5` -> `5.5` do not extend). Safe option: a repeat missed is a duplicate, a statement dropped is lost knowledge |
+| D3 `revises` merged "region eu" with "region us ... 12 replicas" and two different nightly jobs | number heuristic that replaces text on a guess | `revises` removed (it fired twice on the held-out set, rightly, and wrongly on the verifier's cases); such saves are stored and their candidates keep `overlap` and `likely_duplicate` |
+| D4 / R1 / R3 a keyed save merged into a keyless memory did not attach its `topic_key` | the update did not touch the key | the key is attached when the memory has none (so the next save under it updates in place); two explicit keys never merge, a `-v2` one included (the family rule is gone, it dropped the new key) |
+| R4 an error of the duplicate lookup failed the whole save | `return err` | the save degrades to a plain insert; one log line per run, no query and no text |
+| R3 (sync) a merge's sync mutation | not proved | `TestSaveDedupeMergeEnqueuesTheSameSyncMutation`: after every merge the last `observation` upsert of the memory equals the row (content, title, `duplicate_count`, `revision_count`, `topic_key`), one mutation per save, as the normal path; no code change needed |
+| R3-001 `on`, `true`, `1`, `yes` silently meant off | only `auto` opted in | they mean `auto` (the user typed an explicit yes; the feature only adds fields and stays opt-in), `off`, `false`, `0`, `no` and empty mean off, any other value is off and prints one warning on stderr |
+| scripts | `e4-heldout.sh` exited 1 on success; the report and DOCS still said `topic_changed` | `exit 0`; labels say the topic-change warning was removed in L7 |
+
+"No byte of either text is lost" is checked by `TestSaveDedupeNeverLosesABytePropertyStyle`: 600 seeded
+pairs built from 11 base texts by 14 mutations (operator swaps, signs, symbols, case, spacing, negation
+in front, a note at the end, a cut-off front, CJK stops, `++`), with and without titles and keys; after
+the second save both texts, byte for byte, are the content of a live row or of a version, a merge happened
+only when the new text equals the old up to whitespace or starts with it, and a keyed merge left its key on
+the memory. At least 20 of the 600 pairs must merge so that the test cannot pass by never merging.
+
+**Results (the L8 counters are in the E4 section above).**
+
+| Stream | Counter | Baseline (upstream = fork before) | Default (`off`) | `auto` before the fix (L8) | `auto` after the fix |
+|---|---|---|---|---|---|
+| dev (354 saves, 203 possible merges) | duplicates left | 64 | **64** | 31 | **43** (-32.8 %) |
+| dev | rows holding two memories | 12 (`lookalike_collide`) | 12 | 12 | 12, all `lookalike_collide` (the same `topic_key` overwrites as upstream; **0 from a merge rule**) |
+| dev | memories whose latest facts are lost | 12 | 12 | 0 (kept in the history of a warned row; the warning is gone since L7) | 12 (the same `topic_key` overwrites as upstream, old text in the version history) |
+| dev | saves that landed on another memory's row | 27 | 27 | | 27 (identical: no rule added one) |
+| dev | merges by rule | 0 | 0 | 34 (four rules) | **21: 13 `same_content`, 8 `extends`** |
+| dev | `likely_duplicate` marks | 0 | 0 | 18 | 30 (28 on the same memory, 2 on another) |
+| dev | candidate recall / precision | 56/64, 69/214 | 56/64, 69/214 | | 37/43, 45/162 |
+| held-out (150 pairs) | duplicates left | 74 | **74** | 72 | **74** (0 % fewer; target at most 37: **not met**, as before) |
+| held-out | wrong merges / lost facts / foreign landings | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| held-out | merges by rule | 0 | 0 | 2 (`revises`) | **0** |
+| held-out | `likely_duplicate` marks | 0 | 0 | 7 | 8 (all on the twin) |
+| held-out | candidate recall / precision | 40/74, 40/60 | 40/74, 40/60 | | 40/74, 40/60 |
+
+Default equals the fork before and upstream: `TestE4` with the default gives the L8 counters to the digit
+on both streams (dev 203 rows, 64 left, 12 wrong, 12 lost, recall 56/64, precision 69/214; held-out 284
+rows, 74 left, 0 wrong, 40/74, 40/60), and `e4-heldout.sh` over the pinned pairs (upstream `11521f4`, fork
+before `0c27fce`, the fix `82f60fe`, `auto` and `off`) reports no pair where `off` differs from the fork
+before or the fork before from upstream. With `auto` the held-out totals are the same as without it except
+for the 8 marks. **So S3 is not met by saving alone and 50 % fewer duplicates than Engram is only reached
+on the dev stream's repeats that copy the old text, at -32.8 % now; the held-out result stays 0 %.** The
+rules are safe, not effective: the next step is T4 (show the agent its twin).
+
+### Not verified (fix)
+
+- Latency: not re-measured after the fix (the lookup does less work, but the window rule now reads the
+  stored content of a repeat under `auto`; one primary-key read).
+- The property test is seeded and finite (600 pairs); it is not a proof.
+- Dev-stream counters of the fork before are the L8 ones; this run reproduced them with the default.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
@@ -2086,6 +2751,8 @@ go run ./scripts/qbit/e3latency -bin "$HOME/qbit-jay-baseline/<name>/out/engram-
 For the renamed fork, pass `-env-prefix QBIT_JAY` to `e3latency`.
 
 ```sh
+# E4 (saving) on upstream and fork: see "E4: saving without duplicates" above
+
 # E1, E2 and E3 on upstream and fork, alternating (from WSL, not under /mnt/c)
 bash scripts/qbit/eval-baseline.sh <upstream-repo> 11521f4 <fork-checkout> "$HOME/qbit-jay-baseline/eval"
 ```

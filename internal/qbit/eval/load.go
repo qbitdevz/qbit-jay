@@ -44,6 +44,9 @@ func Open(dir string) (*Loaded, error) {
 		// without the M4.1 expansion.
 		SearchExpand: store.ParseSearchExpandMode(env.Get("SEARCH_EXPAND")),
 	}
+	// The product default for a save (M9, off since L7); QBIT_JAY_SAVE_DEDUPE=auto
+	// measures the save with the duplicate handling. Upstream has no such field.
+	e4SetSaveDedupe(&cfg)
 	if n, err := strconv.Atoi(os.Getenv("QBIT_JAY_EVAL_EXPAND_BELOW")); err == nil {
 		cfg.SearchExpandBelow = n
 	}
