@@ -27,11 +27,25 @@ jobs:
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
 
+      # The changelog starts at the previous release tag reachable from this
+      # tag (never an upstream one), and a hand-written header at
+      # .github/release-notes/<tag>.md is used when the file exists.
+      - name: Previous tag and release header
+        id: opts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          args="release --clean"
+          prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true)"
+          if [ -n "$prev" ]; then echo "GORELEASER_PREVIOUS_TAG=$prev" >> "$GITHUB_ENV"; fi
+          if [ -f ".github/release-notes/$TAG.md" ]; then args="$args --release-header=.github/release-notes/$TAG.md"; fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
         with:
           version: "~> v2"
-          args: release --clean
+          args: ${{ steps.opts.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
