@@ -4,17 +4,17 @@ Nov 26, 2026 · @Leandro Álvarez
 
 ## 0. Cómo usar este documento
 
-qbit-jay es un fork de Engram con otro nombre e identidad, 100 % compatible y con mejoras medidas. Este documento es la especificación completa para empezar a construirlo. Léelo entero antes de tocar código.
+qbit-jay nació como fork de Engram y es un proyecto independiente, con otro nombre e identidad, compatible con los datos y las herramientas MCP de Engram y con mejoras medidas (decisión del 2026-12-03, sección 5). Este documento es la especificación completa para empezar a construirlo. Léelo entero antes de tocar código.
 
-**Orden de lectura recomendado:** secciones 2 (principios), 5 (decisiones del usuario), 6 (estrategia de fork) y 11 (plan de trabajo). El resto es referencia.
+**Orden de lectura recomendado:** secciones 2 (principios), 5 (decisiones del usuario), 6 (origen, independencia y compatibilidad) y 11 (plan de trabajo). El resto es referencia.
 
 **Reglas de oro para el agente:**
 
-1. **Paridad antes que mejoras.** Nada de mejoras hasta que el fork renombrado pase toda la suite de tests de upstream y los benchmarks existentes (Fase 0).
+1. **Paridad antes que mejoras.** Nada de mejoras hasta que qbit-jay renombrado pase toda la suite de tests de upstream y los benchmarks existentes (Fase 0).
 2. **Cada mejora se justifica con datos.** Si no pasa los gates de la sección 2, no entra. No se aceptan cambios "porque parece mejor".
 3. **Cero fricción para el usuario.** Ningún paso nuevo, ninguna configuración obligatoria, ninguna API key.
 4. **Compatibilidad total** con agentes, gentle-ai y la metodología ODD (sección 7). Los nombres de herramientas `mem_*` y la forma de sus respuestas no cambian.
-5. **Fork delgado.** Las mejoras viven en paquetes propios y tocan el núcleo de upstream en el menor número de puntos posible.
+5. **Proyecto independiente, compatible con Engram.** qbit-jay no se sincroniza con Engram ni se mide por cuánto se parece a su código. Conserva las garantías de compatibilidad de 6.1 (licencia y atribución, importación de la base de Engram, nombres y esquemas de las herramientas MCP). Las mejoras viven preferentemente en paquetes propios, pero el núcleo heredado se puede modificar donde haga falta.
 6. **El diseño visual (TUI, web, logo, paleta) NO se decide aquí.** Lo definirá el usuario en otra sesión. Deja los puntos de tema y marca preparados para recibirlo (sección 8.4).
 7. **Ante la duda, pregunta.** Las preguntas que había ya están resueltas (sección 12.2). Si surge una nueva que cambia el comportamiento visible, no la resuelvas por tu cuenta.
 8. **Trabaja con ODD.** Este proyecto se desarrolla con la propia metodología ODD de gentle-ai: documento de tareas en `odd/tasks/` y su espejo en memoria.
@@ -25,11 +25,11 @@ qbit-jay es un fork de Engram con otro nombre e identidad, 100 % compatible y co
 
 **Objetivo:** construir qbit-jay, la herramienta de memoria persistente para agentes de código de la identidad **qbitdev**. Debe conservar todo lo que Engram ya hace y ser mejor en relevancia, búsqueda y rendimiento, sin añadir fricción.
 
-**Por qué un fork y no una herramienta desde cero:**
+**Por qué partir de Engram y no de una herramienta desde cero** (qbit-jay nació como fork y hoy es independiente, ver sección 5):
 
 - Engram es un proyecto muy maduro: unas 300.000 líneas de Go contando los tests, con `internal/store/store.go` de más de 15.000 líneas. En el último mes hubo al menos 50 commits.
 - Tiene tests de paridad entre transportes (MCP, HTTP, plugin Pi) para cada herramienta, contratos de comportamiento de agentes y benchmarks.
-- Rehacerlo costaría meses y perdería calidad probada. Su licencia MIT permite el fork; su política de marca obliga a usar otro nombre e identidad (sección 6).
+- Rehacerlo costaría meses y perdería calidad probada. Su licencia MIT permite partir de su código; su política de marca obliga a usar otro nombre e identidad (sección 6).
 
 **Nombre:** `qbit-jay`, por el arrendajo (*jay*). Los arrendajos de matorral fueron el primer animal en el que se demostró memoria "episódica": recuerdan **qué** escondieron, **dónde** y **cuándo** (Clayton y Dickinson, *Nature*, 1998). Esa historia coincide con lo que diferencia al producto:
 
@@ -55,7 +55,7 @@ Un cambio entra en qbit-jay solo si cumple **todos** los gates. Las premisas del
 2. **Local primero y binario único.** Se conserva la filosofía de Engram: un binario de Go y un archivo SQLite, sin Node, Python ni Docker para el uso normal. El build es CGO-free (usa `modernc.org/sqlite`); no se introduce CGO sin decisión explícita del usuario.
 3. **El agente decide qué guardar.** Engram eligió a propósito no capturarlo todo (ver `docs/COMPARISON.md` de upstream): menos ruido, sin llamadas extra a un LLM. qbit-jay mantiene esa decisión.
 4. **Compatibilidad total** con las herramientas `mem_*`, la CLI, los hooks, gentle-ai y ODD (secciones 7 y 8).
-5. **Fork delgado** y sincronizado con upstream (sección 6).
+5. **Proyecto independiente y compatible con Engram**, sin sincronización automática con upstream (sección 6).
 6. **Medir antes de decidir.** Las hipótesis sin datos van a fases posteriores con criterio de descarte.
 
 **Gates de aceptación de cada cambio** (los números son valores iniciales; ajústalos con el usuario tras medir la línea base en la Fase 0):
@@ -69,7 +69,7 @@ Un cambio entra en qbit-jay solo si cumple **todos** los gates. Las premisas del
 | Tokens | Los tokens que inyecta `mem_context` en una sesión típica no aumentan |
 | Calidad | Mejora medible en el evaluador (sección 10) o, si es un arreglo, un test que reproduce el fallo |
 | Fricción | Cero pasos nuevos para el usuario y cero configuración obligatoria |
-| Upstream | Toca el núcleo de upstream en pocos puntos, documentados en `UPSTREAM-DELTA.md` |
+| Compatibilidad | Mantiene las garantías de 6.1: importación de la base de Engram sin pérdida, mismos nombres, esquemas y comportamiento documentado de las herramientas MCP (cambios solo aditivos o versionados) y atribución a Engram |
 
 **Criterio de descarte:** si una mejora no demuestra beneficio en el evaluador tras su experimento, se retira y se documenta el resultado. No se mantiene código especulativo.
 
@@ -200,21 +200,44 @@ Estas decisiones las tomó el usuario el 26-11-2026 a partir de la auditoría. N
 | Telemetría local de búsquedas (H6) | **Entra** en la Fase 0 | Sin ella no se pueden medir las demás mejoras |
 | Aviso de memorias obsoletas (H7) | **Entra en la Fase 2 (Q5)** | Confirmado por el usuario (Q5); hay base de datos para evaluarla |
 
+#### Cambio del 2026-12-03: independiente con vigilancia
+
+El usuario revisó los riesgos del proyecto y decidió, en respuesta a «Sobre Engram, mi recomendación es separarnos, pero sin cortar del todo» (había escrito: «sobre los riesgos si consideras no sincronizar con engram y hacerlo como un proyecto totalmente aparte lo hacemos. la idea es que esto quede super»):
+
+> «Independiente con vigilancia (recomendado)» — "qbit-jay deja de ser «fork fino»: no sincronizamos automáticamente ni exigimos parecernos a Engram en el código. Mantenemos: importar la base de Engram, los mismos nombres de herramientas MCP para los agentes, y un chequeo mensual de los cambios de Engram para traer a mano solo arreglos de seguridad o bugs que nos apliquen. Se actualiza la spec y se apaga el workflow de sync".
+
+Qué cambia en esta especificación (documento de tareas: `odd/tasks/qbit-jay-independence.md`):
+
+| Sección | Antes | Ahora |
+| --- | --- | --- |
+| 0, 1, 2 (principio 5, gate «Upstream») | Fork delgado, sincronizado, con pocos puntos de contacto con el núcleo de upstream | Proyecto independiente y compatible; el gate pasa a ser «Compatibilidad» |
+| 6 y 6.1 | Estrategia de fork, ramas `sync/upstream-*`, cadencia semanal, `scripts/sync-upstream.sh` | Origen, independencia y compatibilidad; requisitos duros de compatibilidad; vigilancia mensual manual con `scripts/upstream-watch.sh` |
+| 6.2 | El cambio de path del módulo se pagaba con conflictos en cada sincronización | Sin sincronización no hay ese coste; el renombrado se mantiene |
+| 6.4 | Enganches mínimos, zonas calientes de upstream, `UPSTREAM-DELTA.md` como presupuesto | Sin límite de puntos de contacto con el código heredado; `UPSTREAM-DELTA.md` es registro de origen y de compatibilidad |
+| 11, 12.1, 12.2 (Q2) | Sincronización semanal y su coste como riesgo | Revisión mensual; el riesgo pasa a ser perder arreglos de seguridad de upstream |
+
+**Se mantiene como requisito duro** (6.1): licencia MIT y atribución a Engram; importación de una base de Engram (`~/.engram`) sin pérdida de datos; los mismos nombres, esquemas de entrada y comportamiento documentado de las herramientas MCP (cambios solo aditivos o versionados); y la medición contra Engram sin cambios en `11521f4` como la vara de «ganarle a Engram» (sección 9; los evaluadores siguen corriendo contra él). El resto de los requisitos de esta especificación no cambia. No hay cambio de comportamiento del producto: solo documentación y scripts.
+
 **Descartado con datos** (no implementar): mejorar la deduplicación (ya funciona, sección 4.1), invertir en relaciones y conflictos (H9), captura automática de todo (contradice el diseño de upstream y añade ruido y tokens), reducir el número de herramientas MCP (upstream ya tiene perfiles como `--tools=agent`).
 
 **Nota informativa para el usuario (no es una tarea):** aunque las memorias están limpias, Engram captura los prompts del usuario y entre ellos aparecieron 1 API key y 3 JWT (H11). Si la regla es "nada de secretos en memoria", conviene revisarlo cuando exista qbit-vault (por ejemplo, una integración en la que qbit-jay no capture prompts que qbit-vault marque como sensibles).
 
-## 6. Estrategia de fork, marca y compatibilidad
+## 6. Origen, independencia, marca y compatibilidad
 
-qbit-jay es un fork delgado: conserva todo el código de upstream, cambia la identidad visible y añade las mejoras en paquetes propios.
+qbit-jay nació como fork de Engram y, desde la decisión del 2026-12-03 (sección 5), es un proyecto independiente: no se sincroniza con upstream ni se obliga a parecerse a su código. Conserva identidad propia, las garantías de compatibilidad de 6.1 y una vigilancia mensual manual de los cambios de Engram.
 
-### 6.1 Repositorio y ramas
+### 6.1 Repositorio, vigilancia de upstream y compatibilidad
 
-- Repositorio: `qbitdev/qbit-jay` en GitHub, público (Q1).
-- Importar el historial completo de upstream (no un squash) para que las fusiones futuras sean limpias. Remoto `upstream` = `https://github.com/Gentleman-Programming/engram`.
-- `main` = qbit-jay. Sincronización con upstream mediante ramas `sync/upstream-AAAA-MM-DD` con **merge** (no rebase), pasando todos los gates antes de integrarlas.
-- Cadencia: semanal, o antes si upstream publica una release estable.
-- **Script de sincronización** `scripts/sync-upstream.sh` (necesario por el cambio de path del módulo, Q2): trae upstream, fusiona en la rama `sync/...`, reescribe el path `github.com/Gentleman-Programming/engram/v3` → `github.com/qbitdev/qbit-jay` en `.go`, `go.mod`, `.templ`, scripts y configuración de release, regenera templ, ejecuta `go mod tidy` y los tests. La reescritura va en un commit separado. Si un conflicto es solo de imports, se toma la versión de upstream y se vuelve a ejecutar la reescritura.
+- Repositorio: `qbitdev/qbit-jay` en GitHub, público (Q1). Se importó el historial completo de upstream (no un squash) y se conserva como registro de origen. `main` = qbit-jay.
+- **Sin sincronización automática.** No hay ramas `sync/upstream-*`, ni merges periódicos, ni workflow de sync. El script `scripts/sync-upstream.sh` se retiró. El remoto `upstream` (`https://github.com/Gentleman-Programming/engram`) puede seguir configurado, pero solo para consulta.
+- **Vigilancia mensual manual.** Una vez al mes se ejecuta `scripts/upstream-watch.sh`, que solo lee: trae upstream a una referencia temporal con `--no-tags`, nunca fusiona y lista los commits posteriores al último revisado, resaltando los que mencionan fix, security, CVE o bug. El último commit de upstream revisado se anota en `docs/qbit/UPSTREAM-WATCH.md`, que también describe el procedimiento mensual. Solo se traen a mano los arreglos de seguridad o bugs que apliquen a qbit-jay, mediante un PR normal que cita el commit de upstream.
+
+**Requisitos duros de compatibilidad** (no se rompen sin decisión explícita del usuario):
+
+1. Licencia MIT con el copyright original de Engram y atribución a Engram (ver Atribución en 6.2).
+2. Importación de una base de Engram (`~/.engram`) a qbit-jay sin pérdida de datos y sin modificar la original (6.3).
+3. Los mismos nombres de herramientas MCP, sus esquemas de entrada y el comportamiento documentado de las que usan los agentes. Los cambios son solo aditivos o versionados.
+4. La medición contra Engram sin cambios en `11521f4` sigue siendo la vara de «mejor que Engram» (secciones 9 y 10.4).
 
 ### 6.2 Marca: qué se renombra y qué no
 
@@ -232,9 +255,9 @@ La política de marca de upstream (`TRADEMARKS.md`) obliga a que un fork use **n
 - Releases, Homebrew tap (`qbitdev/tap`), imagen Docker de Cloud, paquete npm.
 - Comprobación de actualizaciones: `internal/version/check.go` consulta las releases de `Gentleman-Programming/engram` y sugiere el `go install` de upstream. Debe apuntar a las releases de qbitdev.
 - Scripts de hooks y plugins que llaman al binario por su nombre: `plugin/claude-code/scripts/*.sh` (`engram hook ...`, `engram serve`), `plugin/codex/hooks`, el plugin de Pi (por defecto ejecuta `engram` del PATH salvo que se defina `ENGRAM_BIN`) y el de OpenCode. En qbit-jay llaman a `qbit-jay`. No se distribuye ningún ejecutable ni alias llamado `engram`: la política de marca protege también ese nombre como identificador de CLI.
-- **Path del módulo Go** (decisión Q2): de `github.com/Gentleman-Programming/engram/v3` a `github.com/qbitdev/qbit-jay`. Cambian todos los imports. A favor: identidad completa y `go install github.com/qbitdev/qbit-jay/cmd/qbit-jay@latest` funciona. En contra: cada sincronización con upstream trae conflictos en los imports, que se resuelven de forma mecánica con el script de 6.1.
+- **Path del módulo Go** (decisión Q2): de `github.com/Gentleman-Programming/engram/v3` a `github.com/qbitdev/qbit-jay`. Cambian todos los imports. A favor: identidad completa y `go install github.com/qbitdev/qbit-jay/cmd/qbit-jay@latest` funciona. Con la independencia (sección 5) ya no hay sincronización, así que el cambio no genera conflictos de imports a futuro.
 
-**No se renombra (para no romper compatibilidad ni multiplicar conflictos con upstream):**
+**No se renombra (para no romper la compatibilidad de 6.1):**
 
 - Los nombres de herramientas `mem_*`, sus parámetros y la forma de sus respuestas.
 - El esquema de la base de datos.
@@ -252,10 +275,9 @@ La política de marca de upstream (`TRADEMARKS.md`) obliga a que un fork use **n
 ### 6.4 Arquitectura de las mejoras
 
 - Todo el código nuevo va en `internal/qbit/...` (por ejemplo `internal/qbit/contextrank`, `internal/qbit/telemetry`, `internal/qbit/docstore`, `internal/qbit/semantic`, `internal/qbit/webui`).
-- El núcleo de upstream solo recibe **puntos de enganche mínimos**: interfaces pequeñas que por defecto se comportan exactamente como upstream (por ejemplo, un `ContextRanker` cuya implementación por defecto es la recencia actual).
-- Zonas calientes donde upstream cambia mucho y los conflictos son más probables: `internal/store/store.go`, `internal/mcp/mcp.go`, `internal/setup/setup.go`, `cmd/engram/main.go`, `internal/server/server.go`. Tocar lo mínimo.
-- `UPSTREAM-DELTA.md` en la raíz: lista de cada punto donde qbit-jay modifica código de upstream, con el motivo y el test que lo cubre. Se actualiza en cada PR.
-- Lo que sea un arreglo general (por ejemplo, el truncado de espejos ODD de H2) se propone también a upstream, **con permiso del usuario**. Si upstream lo acepta, el delta propio se reduce.
+- Donde convenga, el comportamiento por defecto sigue siendo el heredado y la mejora entra detrás de una interfaz pequeña (por ejemplo, un `ContextRanker` cuya implementación por defecto es la recencia actual). Es una buena práctica de medición y reversibilidad, no un límite de puntos de contacto con el código heredado: el núcleo se puede modificar donde haga falta, siempre dentro de las garantías de 6.1.
+- `UPSTREAM-DELTA.md` en la raíz es un registro de origen (de qué commit de Engram parte qbit-jay) y de las garantías de compatibilidad de 6.1, con el test que cubre cada una. Ya no es un presupuesto de diferencias que haya que minimizar. Se actualiza cuando cambia una garantía de compatibilidad.
+- Un arreglo general propio (por ejemplo, el truncado de espejos ODD de H2) puede proponerse a upstream, **con permiso del usuario** caso a caso (Q3).
 
 ### 6.5 CI, releases y entorno de desarrollo
 
@@ -550,7 +572,7 @@ El primer entregable es la **v0.1.0: paridad total con Engram bajo el nombre qbi
 
 - Trabajar con ODD: crear `odd/tasks/qbit-jay-fase-0.md` (y su espejo en memoria) antes de la primera escritura de código.
 - Un PR por tarea, con tests primero cuando sea comportamiento nuevo y commits según la skill `commit-hygiene` de upstream.
-- Cada PR incluye sus métricas frente a `docs/qbit/BASELINE.md` y la actualización de `UPSTREAM-DELTA.md` si toca código de upstream.
+- Cada PR incluye sus métricas frente a `docs/qbit/BASELINE.md` y la actualización de `UPSTREAM-DELTA.md` si cambia una garantía de compatibilidad (6.1).
 - Si una tarea choca con una pregunta abierta (sección 12), parar y preguntar.
 
 &#91;embedded content: fases de qbit-jay · 4 fases con su gate\]
@@ -562,7 +584,7 @@ Cada fase empieza solo cuando la anterior supera su gate; la Fase 0 entrega la p
 - [ ] **T0.1 Entorno y repositorio.** Go 1.26.11 en WSL. Importar upstream con historial completo, crear `qbitdev/qbit-jay` (owner a confirmar), remoto `upstream`. Entregable: repositorio con `main` = commit de upstream de partida y CI de tests en verde.
 - [ ] **T0.2 Andamiaje.** `odd/tasks/` del proyecto, `UPSTREAM-DELTA.md`, `docs/qbit/`, `docs/BRAND.md`.
 - [ ] **T0.3 Línea base de upstream.** E3 sobre upstream sin cambios.
-- [ ] **T0.4 Renombrado** (sección 6.2): binario, comando, textos, carpeta de datos, variables con respaldo `ENGRAM_*`, nombre del servidor MCP en el setup, plugins y paquetes, retirada de los assets de Engram, README con atribución, tokens de tema provisionales (8.4). Los tests que comprueban textos de marca se adaptan sin perder su intención. Incluye el cambio del path del módulo Go a github.com/qbitdev/qbit-jay (Q2) y el script de sincronización de 6.1. Entregable: `qbit-jay` compila y pasa toda la suite.
+- [ ] **T0.4 Renombrado** (sección 6.2): binario, comando, textos, carpeta de datos, variables con respaldo `ENGRAM_*`, nombre del servidor MCP en el setup, plugins y paquetes, retirada de los assets de Engram, README con atribución, tokens de tema provisionales (8.4). Los tests que comprueban textos de marca se adaptan sin perder su intención. Incluye el cambio del path del módulo Go a github.com/qbitdev/qbit-jay (Q2). El script de sincronización que se creó aquí se retiró el 2026-12-03 (sección 5) y lo reemplaza `scripts/upstream-watch.sh`. Entregable: `qbit-jay` compila y pasa toda la suite.
 - [ ] **T0.5 Migración y convivencia** (6.3): importación automática y manual desde `~/.engram`, sustitución segura de entradas de Engram en `setup`, `setup --restore`.
 - [ ] **T0.6 Compatibilidad con gentle-ai** (7.3): inventario de invocaciones, test de compatibilidad y prueba real con `ENGRAM_BIN` en el WSL del usuario; comprobar el comportamiento de `eco-update`. Incluir los hooks y plugins que ejecutan engram por nombre y el paquete Pi gentle-engram que gentle-ai instala y limpia (G7). Con ese inventario, escribir docs/INTEGRATION.md, el contrato para qbit-ai (7.4).
 - [ ] **T0.7 Telemetría local** (10.1) en `internal/qbit/telemetry`, con enganches mínimos.
@@ -599,6 +621,10 @@ Cada fase empieza solo cuando la anterior supera su gate; la Fase 0 entrega la p
 - [ ] **T4.1 R10** Investigación de codegraph y metas de aceptación.
 - [ ] **T4.2 M10** Mapa del código por proyecto, si R10 lo aprueba.
 
+### Tarea recurrente — Vigilancia mensual de upstream
+
+- [ ] **Cada mes:** ejecutar `scripts/upstream-watch.sh`, revisar los commits nuevos de Engram, traer a mano solo los arreglos de seguridad o bugs que apliquen (PR normal que cita el commit) y anotar el último commit revisado en `docs/qbit/UPSTREAM-WATCH.md` (6.1).
+
 **Fuera de este plan:** la definición del diseño visual (otra sesión), qbit-vault, qbit-ai (solo se define su contrato de integración, 7.4) y cualquier función no listada aquí.
 
 ## 12. Riesgos y preguntas abiertas
@@ -607,7 +633,7 @@ Cada fase empieza solo cuando la anterior supera su gate; la Fase 0 entrega la p
 
 | Riesgo | Impacto | Mitigación |
 | --- | --- | --- |
-| Upstream avanza muy rápido y el fork se queda atrás | Conflictos caros, se pierden mejoras de upstream | Fork delgado, sincronización semanal, `UPSTREAM-DELTA.md`, proponer arreglos generales a upstream |
+| Upstream corrige un bug o una vulnerabilidad que también nos afecta y no nos enteramos | qbit-jay queda con un fallo conocido (el riesgo de no sincronizar) | Vigilancia mensual con `scripts/upstream-watch.sh`, que resalta fix/security/CVE/bug (6.1); los arreglos se portan a mano con un PR que cita el commit |
 | gentle-ai reinstala Engram o reescribe la configuración al actualizar | qbit-jay deja de usarse sin que nadie lo note | T0.6: usar `ENGRAM_BIN`, test de compatibilidad, revisar `eco-update`; `doctor` avisa si el agente apunta a otro binario |
 | gentle-ai interpreta la salida de `version` u otros comandos | Fallos de health probe o verify | T0.6: inventario de invocaciones; si hace falta, salida compatible bajo `ENGRAM_BIN` |
 | Upstream implementa embeddings de otra forma | Choque de esquema y trabajo duplicado | M4 en Fase 2 y solo tras revisar upstream |
@@ -618,7 +644,7 @@ Cada fase empieza solo cuando la anterior supera su gate; la Fase 0 entrega la p
 | La telemetría guarda texto de consultas | Privacidad | Solo local, archivo aparte, sin sync, retención acotada, desactivable |
 | Directorio de datos en `/mnt/c` desde WSL | SQLite en modo WAL no es fiable sobre `/mnt/c` y upstream no lo garantiza como local | Documentar que los datos viven en el sistema de archivos de Linux |
 | Hooks y plugins instalados por gentle-ai ejecutan "engram" por nombre | Parte del flujo seguiría usando Engram aunque gentle-ai use qbit-jay | G7 y T0.6: inventario completo; doctor detecta qué binario usa cada hook; decisión en Q11 |
-| El cambio de path del módulo Go (Q2) genera conflictos en cada sincronización | Sincronizar con upstream lleva más tiempo | Script scripts/sync-upstream.sh (6.1) con la reescritura en un commit aparte; conflictos solo de imports se resuelven de forma mecánica |
+| Portar a mano un arreglo de upstream a un código que ya divergió | La revisión mensual cuesta más con el tiempo | El PR cita el commit de upstream; si el arreglo ya no aplica, se anota en `docs/qbit/UPSTREAM-WATCH.md` |
 
 ### 12.2 Decisiones sobre las preguntas abiertas
 
@@ -627,7 +653,7 @@ El usuario respondió las 12 preguntas el 26-11-2026. Son decisiones cerradas.
 | # | Pregunta | Decisión |
 | --- | --- | --- |
 | Q1 | Repositorio | `qbitdev/qbit-jay`, **público** |
-| Q2 | Path del módulo Go | **Cambiarlo ya** a `github.com/qbitdev/qbit-jay` (ver 6.2 y 6.1 para el coste en cada sincronización) |
+| Q2 | Path del módulo Go | **Cambiarlo ya** a `github.com/qbitdev/qbit-jay` (ver 6.2; con la independencia del 2026-12-03 ya no hay coste de sincronización) |
 | Q3 | Proponer arreglos a upstream | Sí, **con aprobación del usuario caso a caso** |
 | Q4 | Telemetría local | **Activa por defecto, guardando el texto de las búsquedas**; desactivable y borrable |
 | Q5 | Aviso de memorias obsoletas (M5) | **Entra en la Fase 2** |

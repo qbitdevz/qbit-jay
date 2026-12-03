@@ -7,10 +7,11 @@
 #
 # Touches tracked text files that contain the upstream path (.go, .templ,
 # go.mod, release/CI config, scripts, docs/INSTALLATION.md). It skips the
-# fork's own documentation (odd/, docs/qbit*, UPSTREAM-DELTA.md) and these
-# two scripts, which name the old path on purpose. Idempotent: a second run
+# project's own documentation (odd/, docs/qbit*, UPSTREAM-DELTA.md) and this
+# script, which names the old path on purpose. Use it after porting code from
+# upstream by hand (docs/qbit/UPSTREAM-WATCH.md). Idempotent: a second run
 # changes nothing. It does not regenerate templ or run go mod tidy; the
-# caller does (see scripts/sync-upstream.sh). Requires GNU sed (Linux, WSL,
+# caller does. Requires GNU sed (Linux, WSL,
 # Git Bash); BSD/macOS sed reads `-i` differently.
 set -euo pipefail
 
@@ -25,7 +26,7 @@ cd "$(git rev-parse --show-toplevel)"
 status=0
 files="$(git -c core.quotePath=false grep -lI -F "$OLD" -- . \
   ':!odd' ':!docs/qbit*' ':!UPSTREAM-DELTA.md' \
-  ':!scripts/sync-upstream.sh' ':!scripts/qbit/rewrite-module-path.sh')" || status=$?
+  ':!scripts/qbit/rewrite-module-path.sh')" || status=$?
 if [ "$status" -gt 1 ]; then
   echo "rewrite-module-path: git grep failed with status ${status}" >&2
   exit "$status"
