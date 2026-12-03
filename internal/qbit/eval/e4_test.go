@@ -316,6 +316,7 @@ func TestE4Trace(t *testing.T) {
 		Seq    int     `json:"seq"`
 		ID     int64   `json:"id"`
 		Merged bool    `json:"merged"`
+		Kind   string  `json:"merged_kind,omitempty"`
 		Warned bool    `json:"warned"`
 		Cands  []int64 `json:"cands"`
 		Marks  []bool  `json:"marks"`
@@ -325,7 +326,7 @@ func TestE4Trace(t *testing.T) {
 		Contents map[int64]string `json:"contents"`
 	}
 	for i, r := range rep.recs {
-		out.Saves = append(out.Saves, row{Seq: i, ID: r.ID, Merged: r.Merged, Warned: r.Warned, Cands: r.Cands, Marks: r.CandMarks})
+		out.Saves = append(out.Saves, row{Seq: i, ID: r.ID, Merged: r.Merged, Kind: r.MergedKind, Warned: r.Warned, Cands: r.Cands, Marks: r.CandMarks})
 	}
 	out.Contents = rep.contents
 	data, err := json.MarshalIndent(out, "", " ")
