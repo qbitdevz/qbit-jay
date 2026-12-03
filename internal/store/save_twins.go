@@ -90,6 +90,12 @@ type TwinResult struct {
 var twinLabels = map[string]bool{"learn": true}
 
 func twinWordsOf(title, content string) []queryexpand.Word {
+	if len(content) > twinMaxChars {
+		content = content[:twinMaxChars]
+		for !utf8.ValidString(content) {
+			content = content[:len(content)-1] // not in the middle of a rune
+		}
+	}
 	all := queryexpand.Words(title + "\n" + content)
 	out := all[:0]
 	for _, w := range all {
@@ -229,8 +235,9 @@ type twinCache struct {
 
 type twinKey struct{ project, scope string }
 
-// twinCacheProjects bounds the windows kept (one per project and scope).
-const twinCacheProjects = 8
+// twinCacheProjects bounds the windows kept (one per project and scope); a window
+// of 500 memories took 9 MB in the measurement (BASELINE, M9 T4).
+const twinCacheProjects = 4
 
 // FindTwins looks for memories of the saved one's project and scope that say
 // the same thing in other words or in the other language, among the latest

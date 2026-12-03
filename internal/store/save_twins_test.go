@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -281,5 +282,23 @@ func TestFindTwinsForAnOlderRowIgnoresNewerOnes(t *testing.T) {
 	}
 	if len(res.Extra) != 0 {
 		t.Errorf("the oldest row was offered a later one: %v", twinIDs(res.Extra))
+	}
+}
+
+// Only the start of a long text is compared (a document topic can be 50,000
+// characters); the cut never splits a character.
+func TestTwinWordsOfLongTextUsesItsStart(t *testing.T) {
+	long := strings.Repeat("alpha beta gamma ", 400) + strings.Repeat("é", 3000) + " zzzfinal"
+	for _, w := range twinWordsOf("title", long) {
+		if strings.HasPrefix(w.Stem, "zzzfinal") {
+			t.Fatalf("a word past the first %d bytes was read: %q", twinMaxChars, w.Stem)
+		}
+	}
+	for i := 0; i < 4; i++ { // the limit falls inside a two-byte character for one of these
+		text := strings.Repeat("a", twinMaxChars-2+i) + strings.Repeat("é", 20)
+		_ = twinWordsOf("title", text)
+	}
+	if got := twinWordsOf("title", "short text with a few words"); len(got) < 4 {
+		t.Errorf("a short text lost words: %v", got)
 	}
 }
