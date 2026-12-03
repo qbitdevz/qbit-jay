@@ -20,8 +20,10 @@ package store
 
 import (
 	"database/sql"
+	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -39,6 +41,10 @@ const (
 
 // ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "auto" (any
 // case) opts in; "", "off" and anything else select today's behaviour.
+func ParseSaveDedupeModeChecked(v string) (SaveDedupeMode, bool) {
+	return SaveDedupeOff, true
+}
+
 func ParseSaveDedupeMode(v string) SaveDedupeMode {
 	if strings.EqualFold(strings.TrimSpace(v), "auto") {
 		return SaveDedupeAuto
@@ -205,6 +211,16 @@ var versionSuffix = regexp.MustCompile(`[-_.]v\d+$`)
 func sameTopicFamily(a, b string) bool {
 	return a == b || versionSuffix.ReplaceAllString(a, "") == versionSuffix.ReplaceAllString(b, "")
 }
+
+// findMergeTargetFn is the duplicate lookup of a save; tests replace it to
+// make the lookup fail.
+var findMergeTargetFn = (*Store).findMergeTargetTx
+
+// saveDedupeLogf and saveDedupeLookupOnce report a failing lookup, once.
+var (
+	saveDedupeLogf       = log.Printf
+	saveDedupeLookupOnce sync.Once
+)
 
 type mergeTarget struct {
 	id    int64

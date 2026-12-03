@@ -56,10 +56,17 @@ func countLive(t *testing.T, s *Store) int {
 func TestParseSaveDedupeMode(t *testing.T) {
 	for in, want := range map[string]SaveDedupeMode{
 		"auto": SaveDedupeAuto, "AUTO": SaveDedupeAuto, " auto ": SaveDedupeAuto,
-		"": SaveDedupeOff, "weird": SaveDedupeOff, "on": SaveDedupeOff, "off": SaveDedupeOff, "OFF": SaveDedupeOff, " off ": SaveDedupeOff, "0": SaveDedupeOff, "false": SaveDedupeOff, "no": SaveDedupeOff,
+		"on": SaveDedupeAuto, "ON": SaveDedupeAuto, "true": SaveDedupeAuto, "True": SaveDedupeAuto, "1": SaveDedupeAuto, "yes": SaveDedupeAuto, " Yes ": SaveDedupeAuto,
+		"": SaveDedupeOff, "weird": SaveDedupeOff, "off": SaveDedupeOff, "OFF": SaveDedupeOff, " off ": SaveDedupeOff, "0": SaveDedupeOff, "false": SaveDedupeOff, "no": SaveDedupeOff,
 	} {
 		if got := ParseSaveDedupeMode(in); got != want {
 			t.Errorf("ParseSaveDedupeMode(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// only a value that means neither on nor off is worth a warning
+	for in, known := range map[string]bool{"auto": true, "on": true, "yes": true, "true": true, "1": true, "off": true, "0": true, "no": true, "false": true, "": true, "sometimes": false, "automatic": false, "2": false} {
+		if _, ok := ParseSaveDedupeModeChecked(in); ok != known {
+			t.Errorf("ParseSaveDedupeModeChecked(%q) known = %v, want %v", in, ok, known)
 		}
 	}
 }

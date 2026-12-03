@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/qbitdevz/qbit-jay/internal/store"
@@ -15,6 +17,11 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 		{"auto is opt-in", "auto", "", store.SaveDedupeAuto},
 		{"off", "off", "", store.SaveDedupeOff},
 		{"unknown value selects the default", "sometimes", "", store.SaveDedupeOff},
+		{"on is auto", "on", "", store.SaveDedupeAuto},
+		{"true is auto", "true", "", store.SaveDedupeAuto},
+		{"1 is auto", "1", "", store.SaveDedupeAuto},
+		{"yes is auto", "yes", "", store.SaveDedupeAuto},
+		{"ENGRAM fallback yes", "", "yes", store.SaveDedupeAuto},
 		{"ENGRAM fallback auto", "", "auto", store.SaveDedupeAuto},
 		{"ENGRAM fallback off", "", "off", store.SaveDedupeOff},
 		{"QBIT_JAY wins over ENGRAM", "auto", "off", store.SaveDedupeAuto},
@@ -27,5 +34,33 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 				t.Fatalf("SaveDedupe = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// An unrecognized value turns nothing on and says so, once per process.
+func TestApplySaveDedupeEnvWarnsOnceAboutAnUnknownValue(t *testing.T) {
+	var out bytes.Buffer
+	old := saveDedupeWarnOut
+	saveDedupeWarnOut = &out
+	resetSaveDedupeWarning()
+	t.Cleanup(func() { saveDedupeWarnOut = old; resetSaveDedupeWarning() })
+
+	t.Setenv("ENGRAM_SAVE_DEDUPE", "")
+	for _, v := range []string{"", "auto", "on", "off", "0"} {
+		t.Setenv("QBIT_JAY_SAVE_DEDUPE", v)
+		applySaveDedupeEnv(store.FallbackConfig(t.TempDir()))
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a recognized value warned: %q", out.String())
+	}
+	t.Setenv("QBIT_JAY_SAVE_DEDUPE", "sometimes")
+	for i := 0; i < 3; i++ {
+		if got := applySaveDedupeEnv(store.FallbackConfig(t.TempDir())).SaveDedupe; got != store.SaveDedupeOff {
+			t.Fatalf("unknown value selected %q", got)
+		}
+	}
+	w := out.String()
+	if strings.Count(w, "\n") != 1 || !strings.Contains(w, "sometimes") || !strings.Contains(w, "QBIT_JAY_SAVE_DEDUPE") || !strings.Contains(w, "auto") {
+		t.Fatalf("warning %q: want one line naming the variable, the value and auto", w)
 	}
 }

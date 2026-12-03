@@ -4914,7 +4914,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 		}
 
 		if dedupe {
-			target, err := s.findMergeTargetTx(tx, p.Project, scope, p.Org, p.Type, topicKey, content)
+			target, err := findMergeTargetFn(s, tx, p.Project, scope, p.Org, p.Type, topicKey, content)
 			if err != nil {
 				return err
 			}
