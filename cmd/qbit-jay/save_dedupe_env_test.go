@@ -17,6 +17,10 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 		{"default is off", "", "", store.SaveDedupeOff},
 		{"auto is opt-in", "auto", "", store.SaveDedupeAuto},
 		{"off", "off", "", store.SaveDedupeOff},
+		{"candidates shows twins without merging", "candidates", "", store.SaveDedupeCandidates},
+		{"candidates is case and space insensitive", " Candidates ", "", store.SaveDedupeCandidates},
+		{"ENGRAM fallback candidates", "", "candidates", store.SaveDedupeCandidates},
+		{"QBIT_JAY off wins over ENGRAM candidates", "off", "candidates", store.SaveDedupeOff},
 		{"unknown value selects the default", "sometimes", "", store.SaveDedupeOff},
 		{"on is auto", "on", "", store.SaveDedupeAuto},
 		{"true is auto", "true", "", store.SaveDedupeAuto},
@@ -47,7 +51,7 @@ func TestApplySaveDedupeEnvWarnsOnceAboutAnUnknownValue(t *testing.T) {
 	t.Cleanup(func() { saveDedupeWarnOut = old; resetSaveDedupeWarning() })
 
 	t.Setenv("ENGRAM_SAVE_DEDUPE", "")
-	for _, v := range []string{"", "auto", "on", "off", "0"} {
+	for _, v := range []string{"", "auto", "on", "off", "0", "candidates"} {
 		t.Setenv("QBIT_JAY_SAVE_DEDUPE", v)
 		applySaveDedupeEnv(store.FallbackConfig(t.TempDir()))
 	}

@@ -57,6 +57,7 @@ func TestParseSaveDedupeMode(t *testing.T) {
 	for in, want := range map[string]SaveDedupeMode{
 		"auto": SaveDedupeAuto, "AUTO": SaveDedupeAuto, " auto ": SaveDedupeAuto,
 		"on": SaveDedupeAuto, "ON": SaveDedupeAuto, "true": SaveDedupeAuto, "True": SaveDedupeAuto, "1": SaveDedupeAuto, "yes": SaveDedupeAuto, " Yes ": SaveDedupeAuto,
+		"candidates": SaveDedupeCandidates, " Candidates ": SaveDedupeCandidates, "CANDIDATES": SaveDedupeCandidates,
 		"": SaveDedupeOff, "weird": SaveDedupeOff, "off": SaveDedupeOff, "OFF": SaveDedupeOff, " off ": SaveDedupeOff, "0": SaveDedupeOff, "false": SaveDedupeOff, "no": SaveDedupeOff,
 	} {
 		if got, _ := ParseSaveDedupeMode(in); got != want {
@@ -64,7 +65,7 @@ func TestParseSaveDedupeMode(t *testing.T) {
 		}
 	}
 	// only a value that means neither on nor off is worth a warning
-	for in, known := range map[string]bool{"auto": true, "on": true, "yes": true, "true": true, "1": true, "off": true, "0": true, "no": true, "false": true, "": true, "sometimes": false, "automatic": false, "2": false} {
+	for in, known := range map[string]bool{"auto": true, "candidates": true, "on": true, "yes": true, "true": true, "1": true, "off": true, "0": true, "no": true, "false": true, "": true, "sometimes": false, "automatic": false, "2": false} {
 		if _, ok := ParseSaveDedupeMode(in); ok != known {
 			t.Errorf("ParseSaveDedupeMode(%q) known = %v, want %v", in, ok, known)
 		}
