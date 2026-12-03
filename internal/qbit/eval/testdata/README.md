@@ -274,3 +274,68 @@ QBIT_JAY_E4_PRINT_FINGERPRINT=1 go test -tags eval -run TestE4HeldoutFingerprint
   (4) The author is the same model family as the dev-stream author; independence
   rests on not having seen the generator or detection code, not on a different
   model.
+
+## e4_heldout2.json (M9 T4, second E4 held-out set)
+
+A second, independently authored held-out set of E4 (saving), with the schema
+and rules of `e4_heldout.json` above (loaded by the same `LoadE4Heldout`, which
+takes a path). It exists so the candidate-recall work of T4 is measured on
+pairs that neither the dev stream nor the first held-out set shaped. Never tune
+against it, never rewrite a pair after the first measurement; a changed set is
+a new file. `e4_heldout2_test.go` pins it (`e4Heldout2Fingerprint`, the
+`E4PairsFingerprint` of the pairs, also stored in the file) and its
+composition.
+
+### Authorship (2026-12-03)
+
+- **Who and how:** written by hand, once, by an LLM (Claude, task M9 T4) acting
+  as the independent author. Before writing it had read only the Specs, Tasks
+  and L1 of the M9 feature document, the schema and authoring rules of the
+  first set in this README, and the loader `e4_heldout.go` (schema only). It did
+  not open the dev stream generator or its templates, the first held-out set
+  (`e4_heldout.json`), any duplicate, candidate, merge or search code, the
+  E4/M9 sections of `BASELINE.md`, or L2 onwards of the feature document, and it
+  ran no detection, search or measurement. No templates or generators: every
+  title and body is free text. Mechanical steps only: the pairs were checked for
+  the loader's rules (keep facts verbatim, unique ids) and sorted by id.
+  Before the set was pinned, a few pairs were reworded by the author so that a
+  `different` pair could not be read as a repeat of a `same` pair (ground-truth
+  clarity); nothing changed after the fingerprint was pinned.
+- **Counts:** 150 pairs, ids `g001`-`g150`: 60 `same` (`g001`-`g060`), 30
+  `update` (`g061`-`g090`), 60 `different` (`g091`-`g150`); 97 `en` and 53 `es`
+  (`lang` is the first save's language). Eight new fictional projects:
+  `fw-sensorhub` (embedded firmware, 22), `etl-lakehouse` (data pipelines, 21),
+  `app-fitrun` (mobile, 19), `game-arena` (game servers, 22), `comply-audit`
+  (compliance, 19), `iac-terraform` (infra as code, 16), `ml-trainer` (ML
+  training, 15), `pay-fx` (payments in CLP, JPY, MXN, BRL, COP, KWD, 16).
+- **`same`:** paraphrased bodies and titles, reorderings, small edits and 19
+  translations (9 en to es: `g003`, `g006`, `g009`, `g023`, `g024`, `g030`,
+  `g046`, `g048`, `g057`; 10 es to en: `g022`, `g027`, `g034`, `g042`, `g050`,
+  `g052`, `g054`, `g058`, `g059`, `g060`). `topic_key`: the same key in both
+  saves in 10 pairs, a different key for the same memory in 3 (`g017`, `g046`,
+  `g060`), on one save only in 7 (`g005`, `g014`, `g016`, `g022`, `g032`, `g044`,
+  `g057`), absent otherwise.
+- **`update`:** the second save changes a value and adds new facts; its `keep`
+  lists only the new or changed facts. 11 pairs carry the same `topic_key` in
+  both saves.
+- **`different`:** same component and most of the words but another decision,
+  cause or aspect (two bugs with one symptom, two settings of one component,
+  rule and counterpart); same project, another subject; four `personal`-scope
+  preference pairs (`g095`, `g118`, `g129`, `g148`); 9 pairs with two different
+  `topic_key`s and none sharing one; about eight pairs whose title copies or
+  closely echoes a title of a `same` pair in another project (`g109`, `g130`,
+  `g131`, `g132`, `g134`) or in the same project with other content (`g124`,
+  `g135`, `g143`).
+- **Rules not fully met:** (1) A pair has one project and one scope, so a twin
+  in another project or scope exists only across pairs, never as the two saves
+  of one pair. (2) `topic_key` appears in 40 of 150 pairs, a minority, as many
+  agents send none. (3) The loader replays every `first` before every
+  `second`, so pairs of one project interleave; each pair was written without
+  regard to that order. (4) Same model family as the other authors:
+  independence rests on not having seen the generator, the first set or any
+  detection code. (5) The brief named L10 of the feature document, which does
+  not exist yet (the log ends before it); nothing was read in its place. (6)
+  Because pairs are replayed in one database, a few near-titled `different`
+  pairs in one project (`g124`, `g135`, `g143`) sit close to a `same` or
+  `update` pair of the same project; they differ in the fact, which is what
+  they test, but a measurement may count them as hard cases.
