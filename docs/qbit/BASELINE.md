@@ -2858,6 +2858,145 @@ or deleted after its words were kept is read again before it is offered and drop
   the dev stream.
 - Windows: not run (WSL only).
 
+## M9 T4 held-out 2: the twin candidates on the new independent set, and the speed gate
+
+2026-12-03, WSL2 Ubuntu (ext4, 16 threads, `go1.26.11`, `GOTOOLCHAIN=local`), clones with their own `.git`, temporary
+`HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`; nothing of the real `~/.engram`,
+`~/.qbit-jay` or `~/.pi` was touched and no `git init` ran in a home. Measurement only: product code, thresholds,
+vocabulary and the fixture are as merged in `377a400` (fixture fingerprint `312e3d7bc3ca...`, pinned by
+`e4_heldout2_test.go`). Code under test: HEAD `88ef968` (the product is `377a400`; the commits after it touch
+`internal/qbit/eval` and `scripts/qbit` only). The runner needed three changes, all in the evaluator and scripts:
+`TestE4HeldoutPairs` takes the fixture from `QBIT_JAY_E4_HELDOUT_FILE` (default the first set) and knows the 19
+translations of the second one; `e4-heldout.sh` copies both fixtures, passes the file and has a `post-def` run;
+`e4-heldout-report.py` takes `--fixture`, treats `post-def` as the fork after and prints every wrong mark and every miss.
+**The evaluator reads an unset `QBIT_JAY_SAVE_DEDUPE` as `off`** (`e4SetSaveDedupe`; only `cmd/qbit-jay` makes unset mean
+`candidates`), so "the default" is run as `QBIT_JAY_SAVE_DEDUPE=candidates`, which is what the product does when unset.
+
+Set: 150 pairs, 8 projects, 60 `same` (19 translations), 30 `update`, 60 `different` (4 personal, 9 with two keys), 40 with a
+`topic_key`; 2,000 background rows, git trees, the MCP `mem_save` handler. Three trees: upstream Engram `11521f4`
+(E4 files copied in, module path adapted), HEAD with `QBIT_JAY_SAVE_DEDUPE=off`, HEAD with `candidates`. Run twice from
+scratch (`ho2c`, `ho2d`): outcomes (rows, candidates, marks, counters) identical.
+
+### Candidate recall, precision and marks (E4, 300 saves)
+
+| Counter | Engram | HEAD `off` | HEAD default (`candidates`) |
+| --- | --- | --- | --- |
+| **recall** (strays shown their twin), all | 35/69 = 50.7 % | 35/69 | **64/69 = 92.8 %** |
+| **precision** (entries on repeat saves that are the same memory), all | 35/49 = 71.4 % | 35/49 | **64/78 = 82.1 %** |
+| twins marked `likely_duplicate` | 0 | 0 | 10/69 = 14.5 % |
+| marks / on the same memory / **wrong marks** | 0 | 0 | 10 / 10 / **0** |
+| entries on first saves (to lookalikes / to others) | 106 (40 / 66) | 106 (40 / 66) | 107 (40 / 67): **+1** |
+| duplicates left / wrong merges / memories with lost facts | 69 / 0 / 0 | 69 / 0 / 0 | 69 / 0 / 0 |
+| rows holding two memories, silent landings on another memory's row | 0, 0 | 0, 0 | 0, 0 |
+| merges, `topic_changed` | 0, 0 | 0, 0 | 0, 0 |
+
+`off` equals Engram: per pair, row ids, candidates, marks, merges and every counter are identical, and the 300 responses
+are equal once the random `sync_id`, `judgment_id` and `review_after` are masked (0 of 300 differ; with `candidates` 137 differ,
+the added entries and marks).
+
+By group and sub-kind (recall = strays shown their twin / strays; precision = same-memory entries / entries on the repeat save;
+Engram -> HEAD default; `off` equals Engram in every row):
+
+| Group | Pairs | Strays | Recall | Precision | Marks (right / wrong) |
+| --- | --- | --- | --- | --- | --- |
+| same | 60 | 50 | 16/50 -> **45/50** | 16/29 -> 45/58 | 10 / 0 |
+| update | 30 | 19 | 19/19 -> 19/19 | 19/20 -> 19/20 | 0 / 0 |
+| different | 60 | 0 | - | - | 0 / 0 |
+| translation | 19 | 19 | 8/19 -> **14/19** | 8/14 -> 14/20 | 0 / 0 |
+| paraphrase | 40 | 30 | 7/30 -> **30/30** | 7/14 -> 30/37 | 9 / 0 |
+| retitle (small edit) | 1 | 1 | 1/1 -> 1/1 | 1/1 -> 1/1 | 1 / 0 |
+| lookalike / two keys / personal (different) | 47 / 9 / 4 | 0 | - | - | 0 / 0 |
+| same+update, no `topic_key` | 59 | 59 | 32/59 -> **54/59** | 32/43 -> 54/65 | 9 / 0 |
+| same+update, a key on at least one save | 31 | 10 | 3/10 -> **10/10** | 3/6 -> 10/13 | 1 / 0 |
+| same, other key / key on the first save only / key on the second only | 3 / 6 / 1 | 3 / 6 / 1 | 2/3 -> 3/3; 1/6 -> 6/6; 0/1 -> 1/1 | 2/4 -> 3/5; 1/2 -> 6/7; - -> 1/1 | 0 / 0; 0 / 0; 1 / 0 |
+| same / update with the same key (they upsert) | 10 / 11 | 0 / 0 | - | - | 0 / 0 |
+
+Duplicates left are 69 in all three trees (same 50, update 19; translation 19, paraphrase 30, retitle 1): nothing merges, so
+this set cannot show fewer duplicates by itself; the gain is in what the agent is shown.
+
+**Wrong `likely_duplicate` marks: none** (0 of 10; the 60 different pairs, among them the 4 personal, the 9 with two keys and the
+near-titled `g124`, `g135`, `g143`, received no mark on any save).
+
+**Every translation miss, verbatim** (the second save did not list its twin; 5 of 19, all `same` / translation, none with a key;
+there are no misses of any other kind). Texts as in the fixture:
+
+- **g027** (es to en, `app-fitrun`) first: title `Semáforo de la tarjeta de ritmo`, content `La tarjeta de ritmo se pone en rojo si el ritmo es más de 20 s/km más lento que el objetivo, en ámbar entre 10 y 20.` Second: title `Pace card colours`, content `The pace card turns red when pace is more than 20 s/km slower than the target, amber between 10 and 20.` Response: no `candidates` at all.
+- **g030** (en to es, `game-arena`) first: title `Rubber-banding came from clock drift`, content `Clients showed rubber-banding because the server timestamp was taken after physics instead of at packet receive. Moved the timestamp to receive time.` Second: title `Tirones de posición: deriva de reloj en servidor`, content `Los clientes veían tirones porque la marca de tiempo del servidor se tomaba después de la física y no al recibir el paquete. Ahora se toma en el momento de recepción.` Response: one candidate, an unrelated memory (`Semilla del mapa generada en el servidor`, similarity 0.13, from the title lookup), not the twin.
+- **g050** (es to en, `iac-terraform`) first: title `Evitar count para recursos con identidad`, content `Para recursos que tienen identidad usamos for_each con una clave estable; con count, borrar el segundo elemento recreaba el tercero.` Second: title `for_each en vez de count`, content `With count, removing the second item recreated the third. Use for_each with a stable key whenever the resource has an identity.` Response: no `candidates`.
+- **g058** (es to en, `pay-fx`) first: title `El tipo de cambio se congela al crear la orden`, content `La tasa MXN/USD se fija cuando se crea la orden y se guarda con la orden; el cliente paga ese monto aunque la tasa cambie antes del cobro. Caduca a los 15 minutos.` Second: title `Locked FX rate on order creation`, content `The MXN/USD rate is fixed when the order is created and stored with it; the customer pays that amount even if the rate moves before capture. It expires after 15 minutes.` Response: no `candidates`.
+- **g059** (es to en, `pay-fx`) first: title `Redondeo bancario solo en comisiones`, content `Las comisiones se calculan con redondeo half-even a la unidad menor; los importes del cliente se redondean hacia arriba. Así la suma de comisiones no sesga al alza.` Second: title `Fee rounding vs customer amounts`, content `Fees use half-even rounding to the minor unit, while customer amounts are rounded up, so the sum of fees does not drift upward.` Response: no `candidates`.
+
+The 14 translations found are shown, none is marked (no translation reaches 0.7). Engram found 8 of them by title words.
+
+Reading: on pairs written without sight of the code, recall goes from 50.7 % to 92.8 % (first held-out set 54.1 % to 91.9 %), the
+paraphrases are all shown (30/30), translations 14/19, and the marks stay rare (14.5 % of twins, against 23.0 % on the first
+set) and right. The thresholds were not touched after the dev stream.
+
+### Speed gate (M11, `mem_save` p95 at 10,000 memories)
+
+`scripts/qbit/m11-gate.sh` (wraps `m11-profile.sh measure`), statistics `scripts/qbit/m11/gate-stats.py`. Flat corpus, MCP
+handler, fork compacted (`QBIT_JAY_M11_COMPACT=1`; upstream cannot be), `.git` in both trees, **20 rounds**, the three
+variants in each round with the starting variant rotating, 200 timed saves per variant and round (the earlier runs timed
+100), the other operations at their usual counts. All 60 runs of the 20 rounds exited 0; a WSL idle stop killed the first
+launch during round 2, so rounds 2 to 20 were run again whole.
+
+| | Engram | HEAD `off` | HEAD default |
+| --- | --- | --- | --- |
+| p95, median of the 20 rounds (min-max) ms | 97.12 (93.16-129.50) | 84.50 (76.83-117.13) | 94.02 (89.20-108.13) |
+| p50, median of the 20 rounds (min-max) ms | 65.07 (63.70-70.73) | 53.57 (52.60-60.56) | 57.00 (54.97-60.71) |
+
+Paired rounds (per-round difference, then the median and the mean of the 20; bootstrap 95 % interval: 10,000 resamples of the
+rounds, seed 20261203, percentile method):
+
+| p95 | difference of the medians | paired median | paired mean | CI of the median | CI of the mean | rounds faster |
+| --- | --- | --- | --- | --- | --- | --- |
+| **HEAD default against Engram** | -3.2 % | **-4.4 %** | -4.4 % | **-8.2 to -1.4 %** | -8.5 to -0.5 % | 15 of 20 |
+| HEAD `off` against Engram | -13.0 % | -13.8 % | -13.5 % | -18.2 to -10.8 % | -17.9 to -8.2 % | 19 of 20 |
+| **HEAD default against HEAD `off`** (the lookup) | +11.3 % | +10.1 % | +11.4 % | +9.7 to +15.1 % | +6.8 to +15.2 % | 1 of 20 |
+
+| p50 | difference of the medians | paired median | paired mean | CI of the median | CI of the mean | rounds faster |
+| --- | --- | --- | --- | --- | --- | --- |
+| HEAD default against Engram | -12.4 % | -12.4 % | -12.5 % | -14.1 to -10.8 % | -14.1 to -10.9 % | 20 of 20 |
+| HEAD `off` against Engram | -17.7 % | -18.0 % | -17.3 % | -19.0 to -16.1 % | -18.6 to -15.7 % | 20 of 20 |
+| HEAD default against HEAD `off` | +6.4 % | +6.0 % | +5.9 % | +3.5 to +8.0 % | +3.7 to +8.1 % | 2 of 20 |
+
+**The gate (at least 15 % below Engram, interval entirely below -15 %) is not met by the default: its interval is -8.2 to
+-1.4 %.** It is not met by `off` either (-18.2 to -10.8 %): the fork's margin at p95 is about -14 % on its own, as the M11
+sections found, so any cost added to a save leaves it short. The lookup costs +10 % p95 and +6 % p50 here (about 9.5 ms and
+3.4 ms), more than the +2.6 % / +4.0 % of the 12-round run of L11 (100 timed saves a round; default -16.3 % by medians and
+-14.3 % paired, inside its noise). A hypothesis, not verified here: the M11 workload saves into many projects and the twin
+window is kept for at most four of them (the least recently used is dropped), so the p95 would include reading a 500-row
+window again (55 ms the first time in a process, L11), while the p50 cost (3.4 ms) is the lookup itself. Checking it means
+counting window rebuilds in this workload.
+
+### Verdict per S3-style criterion (T4)
+
+| Criterion | Result |
+| --- | --- |
+| Candidate recall beats Engram | **MET**: 92.8 % against 50.7 % (64/69 against 35/69); paraphrases 30/30 against 7/30, translations 14/19 against 8/19 |
+| Precision not worse | **MET**: 82.1 % against 71.4 % (64/78 against 35/49) |
+| 0 wrong `likely_duplicate` marks | **MET**: 0 of 10 marks wrong; none on the 60 different pairs |
+| Extra candidates on first saves | +1 (106 to 107), to a memory of another subject |
+| Duplicates left / wrong merges / lost facts equal Engram | **MET**: 69 / 0 / 0 in all three trees |
+| `off` equals Engram | **MET**: per pair and per response |
+| Speed gate, `mem_save` p95 at least 15 % below Engram | **NOT MET**: default -3.2 % (CI -8.2 to -1.4 %); `off` -13.0 % (CI -18.2 to -10.8 %) |
+
+Not measured here: E4 latency at 2,000 rows (L11 has it), Windows, the stdio transport, E1 and E2 (untouched by this run).
+The 5 misses are the weak spot, as in L11: translations whose words are not in the M4.1 vocabulary (`ritmo`/`pace`,
+`deriva de reloj`, `comisiones`/`fees`).
+
+Reproduce (from WSL, a clone with its own `.git`, not a worktree):
+
+```sh
+QBIT_JAY_E4_HELDOUT_FILE=e4_heldout2.json QBIT_JAY_E4_HELDOUT_RUNS="up post-def post-off" \
+  bash scripts/qbit/e4-heldout.sh <clone> 11521f4 <ref> <ref> <fork-checkout> <work>/ho2
+python3 scripts/qbit/e4-heldout-report.py <work>/ho2/out --fixture e4_heldout2.json
+QBIT_JAY_EVAL_SIZES=10000 bash scripts/qbit/m11-profile.sh setup <clone> 11521f4 <clone> <work>/m11
+QBIT_JAY_EVAL_SIZES=10000 bash scripts/qbit/m11-profile.sh build <clone> 11521f4 <clone> <work>/m11
+QBIT_JAY_GATE_ROUNDS=20 bash scripts/qbit/m11-gate.sh <clone> 11521f4 <clone> <work>/m11
+python3 -I scripts/qbit/m11/gate-stats.py <work>/m11/out
+```
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
