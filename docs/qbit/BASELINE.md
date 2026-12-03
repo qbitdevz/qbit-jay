@@ -3143,6 +3143,53 @@ QBIT_JAY_GATE_ROUNDS=20 bash scripts/qbit/m11-gate.sh <upstream-clone> 11521f4 <
 python3 -I scripts/qbit/m11/gate-stats.py <work>/out
 ```
 
+## M9 T4 fixes of the verifier and the native review of PR #45 (L15)
+
+2026-12-03, WSL2 Ubuntu (ext4, `go1.26.11`), clones with their own `.git`, temporary `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`,
+`PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`. Base `9bd3a37` (the branch after merging `origin/main`); the product default is still
+`off`, so none of this reaches a default install.
+
+| Finding | Before | Now | Test (RED on the old code, then GREEN) |
+| --- | --- | --- | --- |
+| D1 a memory moved to `scope=personal` after the window kept it | still offered to project saves | the memories offered are re-read with project, scope and org and dropped (also from the window) when moved or gone | `TestFindTwinsDoesNotOfferAMemoryMovedToAnotherScope` (a project cannot be reassigned through `mem_update`: "observation project cannot be reassigned", so the scope is the case that exists; the project check is in the same comparison) |
+| D2 a candidate of the title search kept the similarity of the cached words | a rewritten memory kept 0.83 and could be marked | every candidate that is scored or offered is read again, in one `IN` query with the offered twins, and scored from its current text | `TestFindTwinsScoresShownCandidatesFromTheirCurrentText` |
+| Org | content twins ignored `org` | the window, the offered twins and the scored candidates are of the saved memory's org (stored comparison: `ifnull(org,'')`, as the `topic_key` upsert does); a title candidate of another org is listed as upstream lists it but gets no `similarity` and no mark, under `candidates` and under `auto` (where it gets no `overlap` either) | `TestFindTwinsRespectsOrg` (both ways of reading the saved memory), `TestHandleSave_TitleCandidateOfAnotherOrgIsNeverMarked` |
+| R3 failed re-read | every hit dropped, silently | one stderr line per kind of failure (`FindTwins: re-reading the memories to compare failed ...`, no query, no error text), the save succeeds, nothing is offered | `TestFindTwinsRereadFailureIsLoggedOnceAndTheSaveGoesOn` (fault seam `twinReadFault`) |
+| Window query read whole contents | a 50 KB document was read whole and cut later | `substr(content, 1, 4000)` in SQL (4,000 characters are never fewer than the 4,000 bytes the tokenizer keeps, so the words are the same) in the window and in the re-read; the kept words are reused when the re-read text hashes the same | `TestFindTwinsWindowWordsEqualThoseOfTheWholeText` (a 90 KB text with multibyte characters) |
+| R4 gap for a save on an older row | rows between its lower bound and the one the window was last read from were missing | each project, scope and org has a read span (`lo`, `hi`); a save whose lower bound is below `lo` reads that gap (the cache prune mark is taken into account) | `TestFindTwinsForAnOlderRowSeesTheRowsBeforeTheWindowLowBound` |
+| R1 `-race` | not pinned | six goroutines saving and looking for twins in five projects | `TestFindTwinsConcurrentSavesAcrossProjects`; `go test -race` on the twin tests and the `mem_save` tests passes |
+
+Why org is that of the save and not that of the title search: the `topic_key` upsert only joins a memory with the same org, so two
+memories of different orgs are never the same memory to the store; offering one as a likely duplicate of the other would point the agent at
+a `mem_update` that crosses the org. The title search is left as upstream returns it (tool contract), so the only thing that changes
+for such a candidate is that it carries no content mark.
+
+A deadlock the concurrent test exposed while writing the fix (a goroutine in the window read held the cache lock and waited for the
+only database connection, another held the connection and waited for the lock) is why the re-read closes its rows before it touches
+the cache.
+
+### Same results, save by save
+
+`TestE4SaveTrace`, `candidates`, 2,000 background rows, `cmp` of the masked response of every save, `9bd3a37` against the fixed
+build: **E4 dev (354 saves), e4_heldout (300), e4_heldout2 (300): identical, byte for byte, 0 differing saves** (no save of these streams has
+an org, moves a memory or fails a read, so D1, D2 and the org rule change none of them). E4 held-out 2 re-run with
+`scripts/qbit/e4-heldout.sh` (Engram `11521f4`, HEAD `off`, HEAD `candidates`, git trees): recall **35/69 = 50.7 % to 64/69 = 92.8 %**,
+precision **35/49 = 71.4 % to 64/78 = 82.1 %**, 10 marks, 10 on the same memory, **0 wrong**, entries on first saves 106 to 107,
+duplicates left 69 / wrong merges 0 / lost 0 in all three; `off` equals Engram.
+
+### Latency (quick check, 6 rounds, not the gate)
+
+`m11-gate.sh`, 10,000 memories, same method as L12, paired rounds:
+
+| | p50 | p95 |
+| --- | --- | --- |
+| `candidates` against `off` (the lookup) | +3.3 % (CI +0.8 to +8.8 %); L14: +3.6 % | +2.4 % paired, +9.2 % by medians (CI +1.1 to +13.2 %); L14: +9.0 % paired |
+| `candidates` against Engram | -17.0 % | -12.5 % (CI -17.4 to -6.3 %) |
+| `off` against Engram | -19.1 % | -17.0 % |
+
+The cost of the lookup did not grow (the re-read of the shown candidates is one query where there were two). The gate itself is
+not re-run: the default is `off`.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
