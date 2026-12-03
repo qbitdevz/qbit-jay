@@ -1,6 +1,6 @@
 # qbit-jay — Fase 0: parity and measurement
 
-Feature document for Phase 0 of `docs/qbit-jay — Especificación para el agente de código.md` (section 11).
+Feature document for Phase 0 of `docs/qbit-jay-spec.md` (section 11).
 Traceability: no business contract (`bcdd/contrato.md`) exists; T0.1–T0.3 are internal technical work
 (environment, scaffolding, measurement) and fall under that exemption of the Working Agreement.
 Current authorization covers T0.1–T0.3 only. Path of this document: `odd/tasks/qbit-jay-fase-0.md`.

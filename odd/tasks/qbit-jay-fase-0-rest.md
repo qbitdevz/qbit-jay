@@ -1,6 +1,6 @@
 # qbit-jay — Phase 0, tasks T0.5 to T0.10
 
-Rest of Phase 0 of `docs/qbit-jay — Especificación para el agente de código.md` (section 11), after T0.1–T0.3 (`odd/tasks/qbit-jay-fase-0.md`) and T0.4 (`odd/tasks/qbit-jay-t04-rename.md`).
+Rest of Phase 0 of `docs/qbit-jay-spec.md` (section 11), after T0.1–T0.3 (`odd/tasks/qbit-jay-fase-0.md`) and T0.4 (`odd/tasks/qbit-jay-t04-rename.md`).
 Traceability: no business contract exists; this is internal technical work (fork parity, migration, measurement, delivery), exempt under the Working Agreement.
 Delivery: each task on its own branch and pull request to `main`, merged by the agent when CI tests are green (L2). Path: `odd/tasks/qbit-jay-fase-0-rest.md`.
 

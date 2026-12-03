@@ -1,6 +1,6 @@
 # qbit-jay — T0.4 rename to qbit-jay with full identity
 
-Task T0.4 of Phase 0 in `docs/qbit-jay — Especificación para el agente de código.md` (sections 6.1, 6.2, 8.3, 8.4, 11).
+Task T0.4 of Phase 0 in `docs/qbit-jay-spec.md` (sections 6.1, 6.2, 8.3, 8.4, 11).
 Traceability: no business contract exists; T0.4 is internal technical work (fork identity), exempt under the Working Agreement.
 Delivery: every work unit on its own branch and pull request to `main` (L2). Path: `odd/tasks/qbit-jay-t04-rename.md`.
 

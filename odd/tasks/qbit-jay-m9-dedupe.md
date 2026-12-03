@@ -1,6 +1,6 @@
 # qbit-jay Phase 1 — M9: saving without duplicates
 
-Requirement: spec `docs/qbit-jay — Especificación para el agente de código.md`, Fase 1, M9 and evaluator E4, and the «Objetivo: mejor que Engram, medido» saving row. Chosen by the user on 2026-12-02 after M4.1. Branch `feat/m9-dedupe`.
+Requirement: spec `docs/qbit-jay-spec.md`, Fase 1, M9 and evaluator E4, and the «Objetivo: mejor que Engram, medido» saving row. Chosen by the user on 2026-12-02 after M4.1. Branch `feat/m9-dedupe`.
 
 ## Specs
 

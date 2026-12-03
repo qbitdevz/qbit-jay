@@ -19,6 +19,7 @@ Prerelease tags (`v0.2.0-rc.1`) are published as GitHub prereleases (`prerelease
 ## Before tagging
 
 - CI green on `main`; `go mod tidy -diff` clean.
+- `go test -run TestTrackedFilesAreValidModuleFilePaths .` passes: every tracked path must be a valid Go module file path (ASCII, no spaces), or the module zip cannot be built and `go install` fails for that tag.
 - Dry run on a clone: `goreleaser release --snapshot --clean`, then run the installer against `dist/`:
 
   ```sh
@@ -72,7 +73,7 @@ If the tap or bucket is not updated, `go install` and the install scripts still 
 | --- | --- | --- |
 | Linux, macOS, WSL | `curl -fsSL https://raw.githubusercontent.com/qbitdevz/qbit-jay/main/scripts/install.sh \| sh` | `scripts/install.sh` downloads `checksums.txt` and the archive, compares sha256, then installs to `~/.local/bin` (`QBIT_JAY_INSTALL_DIR`). Never uses `sudo`. |
 | Windows | `irm https://raw.githubusercontent.com/qbitdevz/qbit-jay/main/scripts/install.ps1 \| iex` | `scripts/install.ps1` verifies the sha256 with .NET (works even when `Get-FileHash` is unavailable), installs to `%LOCALAPPDATA%\Programs\qbit-jay`, adds it to the user PATH. No administrator rights. |
-| Go | `go install github.com/qbitdevz/qbit-jay/cmd/qbit-jay@latest` | Go module checksum database. Prints `dev` as version. |
+| Go | `go install github.com/qbitdevz/qbit-jay/cmd/qbit-jay@latest` | Go module checksum database. Prints `dev` as version. Works from v0.2.1 on; v0.1.0 and v0.2.0 cannot be installed with `go install` (a non-ASCII spec file name broke the module zip). |
 | Homebrew | `brew install qbitdevz/tap/qbit-jay` | sha256 inside the formula. |
 | Scoop | `scoop bucket add qbitdevz https://github.com/qbitdevz/scoop-bucket; scoop install qbit-jay` | `hash` inside the manifest. |
 
