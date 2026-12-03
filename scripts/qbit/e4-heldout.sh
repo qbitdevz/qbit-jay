@@ -5,7 +5,7 @@
 #   pre       the fork before M9 at <pre-ref>
 #   post      the fork after (<post-ref>), QBIT_JAY_SAVE_DEDUPE=auto
 #   post-off  the fork after with QBIT_JAY_SAVE_DEDUPE=off (must equal pre)
-#   post-def  the fork after with QBIT_JAY_SAVE_DEDUPE unset (the product default, candidates since M9 T4)
+#   post-def  the fork after with QBIT_JAY_SAVE_DEDUPE=candidates (what the product does when it is unset since M9 T4; the evaluator itself reads unset as off, so it is passed explicitly)
 # Every tree is a real clone WITH a .git (the fork's project detection spawns
 # git per save otherwise, see BASELINE "The +13.7 % was the harness"). The E4
 # files (internal/qbit/eval/e4*.go and testdata/e4_heldout*.json) of
@@ -79,7 +79,7 @@ run() { # name tree dedupe
 case "${runs}" in *" up "*) run up up "" ;; esac
 case "${runs}" in *" pre "*) run pre pre "" ;; esac
 case "${runs}" in *" post "*) run post post auto ;; esac
-case "${runs}" in *" post-def "*) run post-def post "" ;; esac
+case "${runs}" in *" post-def "*) run post-def post candidates ;; esac
 case "${runs}" in *" post-off "*) run post-off post off ;; esac
 [ "${failed}" -ne 0 ] && { echo "${failed} runs failed" >&2; exit 1; }
 exit 0
