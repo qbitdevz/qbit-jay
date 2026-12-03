@@ -1830,7 +1830,11 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 				shown[i] = c.ID
 			}
 			var twinErr error
-			twins, twinErr = s.FindTwins(savedID, store.TwinOptions{Project: project, Scope: scope, Shown: shown})
+			twinOpts := store.TwinOptions{Project: project, Scope: scope, Shown: shown}
+			if savedObservationErr == nil && savedObservation != nil {
+				twinOpts.Saved = &store.TwinSaved{Title: savedObservation.Title, Content: savedObservation.Content, SyncID: savedObservation.SyncID}
+			}
+			twins, twinErr = s.FindTwins(savedID, twinOpts)
 			if twinErr != nil {
 				fmt.Fprintf(os.Stderr, "qbit-jay: FindTwins error (non-fatal): %v\n", twinErr)
 			}

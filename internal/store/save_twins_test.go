@@ -362,3 +362,35 @@ func TestFindTwinsStaysInItsOwnProjectAndScopeAmongMany(t *testing.T) {
 		t.Errorf("extra candidates %v, want only #%d (not #%d of another project, nor #%d of another scope)", got, twin.ID, otherProject.ID, otherScope.ID)
 	}
 }
+
+// A caller that has the saved memory already hands it over; the answer is the
+// one FindTwins gives after reading it.
+func TestFindTwinsGivenTheSavedMemoryAnswersAsWhenItReadsIt(t *testing.T) {
+	run := func(give bool) (TwinResult, int64) {
+		s := twinStore(t)
+		old := dedupeSave(t, s, "alpha", "project", "decision", "Webhook delivery policy", twinHook, "")
+		dedupeSave(t, s, "alpha", "project", "decision", "Backups", twinBackup, "")
+		saved := dedupeSave(t, s, "alpha", "project", "decision", "Why callbacks are retried", twinHookOther, "")
+		opts := TwinOptions{Project: "alpha", Scope: "project"}
+		if give {
+			obs, err := s.GetObservation(saved.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts.Saved = &TwinSaved{Title: obs.Title, Content: obs.Content, SyncID: obs.SyncID}
+		}
+		res, err := s.FindTwins(saved.ID, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, old.ID
+	}
+	read, oldID := run(false)
+	given, _ := run(true)
+	if len(read.Extra) != 1 || read.Extra[0].ID != oldID {
+		t.Fatalf("setup: extra %v, want only #%d", twinIDs(read.Extra), oldID)
+	}
+	if len(given.Extra) != 1 || given.Extra[0].ID != oldID || given.Extra[0].Similarity != read.Extra[0].Similarity || given.Extra[0].JudgmentID == "" {
+		t.Errorf("with the saved memory given: %+v, want #%d at %v", given.Extra, oldID, read.Extra[0].Similarity)
+	}
+}

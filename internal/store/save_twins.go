@@ -11,11 +11,14 @@ package store
 //
 // How it stays cheap. A memory is compared through its words (queryexpand.Words:
 // function words dropped, stems, and the English or Spanish words the M4.1
-// vocabulary pairs with them). The store keeps the words of the recent memories
-// of each project and scope in memory and, on a save, reads only the rows added
-// since the last one, so comparing with the latest twinLookback rows costs about
-// a millisecond and does not depend on the size of the database; the first save
-// of a process reads the window once. Only those rows are looked at: a repeat is
+// vocabulary pairs with them), prepared once when the row is first read. The
+// store keeps the prepared rows of the latest twinLookback ids, of every project
+// and scope together, and on a save reads only the rows of its own project and
+// scope added since the last one, so comparing with the window costs about a
+// millisecond whatever the size of the database or the number of projects (a
+// cache per project, dropped when more projects were in use than it held, read
+// the same rows again and again: BASELINE, "M9 T4 speed"). The first save of a
+// process reads the window once. Only those rows are looked at: a repeat is
 // usually saved soon after the memory it repeats, and an older one is still
 // found by the title lookup when the titles share words. A second full-text
 // query over the whole database would cost as much as the first (BASELINE, "M11:
@@ -73,6 +76,15 @@ type TwinOptions struct {
 	// Shown are the candidates the agent already gets (the title lookup): they
 	// are not offered again, and their similarity is reported.
 	Shown []int64
+	// Saved is the memory just saved when the caller has it already (the MCP
+	// handler read it to build its answer): FindTwins then does not read it
+	// again. It is used only with Project and Scope given.
+	Saved *TwinSaved
+}
+
+// TwinSaved is what FindTwins needs of the saved memory.
+type TwinSaved struct {
+	Title, Content, SyncID string
 }
 
 // TwinResult is what FindTwins found.
@@ -123,35 +135,44 @@ func twinWeight(w queryexpand.Word) float64 {
 	return 1
 }
 
+// twinText is a text ready to be compared: its words, every form a word of
+// another text may match it by, and the weight of each word. It is built once
+// per memory.
+type twinText struct {
+	words   []queryexpand.Word
+	forms   map[string]struct{}
+	weights []float64
+	total   float64 // sum of the weights
+}
+
+func newTwinText(words []queryexpand.Word) twinText {
+	t := twinText{words: words, forms: make(map[string]struct{}, len(words)*2), weights: make([]float64, len(words))}
+	for i, w := range words {
+		for _, f := range w.Forms {
+			t.forms[f] = struct{}{}
+		}
+		t.weights[i] = twinWeight(w)
+		t.total += t.weights[i]
+	}
+	return t
+}
+
 // twinSimilarity is the Dice coefficient of two texts over their words, where a
 // word counts as present in the other text when the text has it or one of its
 // translations (identifiers weigh double): 2 * common / (words of a + words of b).
-func twinSimilarity(a, b []queryexpand.Word) float64 {
-	if len(a) == 0 || len(b) == 0 {
+func twinSimilarity(a, b *twinText) float64 {
+	if len(a.words) == 0 || len(b.words) == 0 {
 		return 0
 	}
-	forms := func(ws []queryexpand.Word) map[string]struct{} {
-		m := make(map[string]struct{}, len(ws)*2)
-		for _, w := range ws {
-			for _, f := range w.Forms {
-				m[f] = struct{}{}
+	found := func(t, other *twinText) (f float64) {
+		for i, w := range t.words {
+			if twinHas(w, other.forms) {
+				f += t.weights[i]
 			}
 		}
-		return m
+		return f
 	}
-	common := func(ws []queryexpand.Word, other map[string]struct{}) (found, total float64) {
-		for _, w := range ws {
-			wt := twinWeight(w)
-			total += wt
-			if twinHas(w, other) {
-				found += wt
-			}
-		}
-		return found, total
-	}
-	fa, ta := common(a, forms(b))
-	fb, tb := common(b, forms(a))
-	return (fa + fb) / (ta + tb)
+	return (found(a, b) + found(b, a)) / (a.total + b.total)
 }
 
 // twinHas reports whether one of the forms of w, or one of its translations, is
@@ -198,47 +219,27 @@ func twinNeedles(words []queryexpand.Word) []queryexpand.Word {
 
 // twinRow is a memory of the window as the store keeps it.
 type twinRow struct {
-	id     int64
-	title  string
-	typ    string
-	syncID string
-	topic  *string
-	words  []queryexpand.Word
-	forms  map[string]struct{}
+	id    int64
+	owner twinKey // the project and scope it belongs to
+	twinText
 }
 
-func newTwinRow(id int64, title, content, typ, syncID string, topic *string) *twinRow {
-	r := &twinRow{id: id, title: title, typ: typ, syncID: syncID, topic: topic, words: twinWordsOf(title, content)}
-	r.forms = make(map[string]struct{}, len(r.words)*2)
-	for _, w := range r.words {
-		for _, f := range w.Forms {
-			r.forms[f] = struct{}{}
-		}
-	}
-	return r
-}
-
-// twinWindowCache is the kept window of one project and scope: the live rows
-// below `seen` that belong to it.
-type twinWindowCache struct {
-	seen int64 // every row with a lower id has been looked at
-	rows map[int64]*twinRow
-	used int64 // call number of the last use, for eviction
-}
-
-// twinCache holds the windows of the projects the process has saved to lately.
+// twinCache holds the prepared rows of the latest twinLookback ids, of every
+// project and scope together, and how far each project and scope has been read.
+// A row belongs to one project and scope, so the memory it takes is that of one
+// window (about 9 MB for 500 rows, BASELINE, M9 T4) however many projects are in
+// use.
 type twinCache struct {
-	mu    sync.Mutex
-	calls int64
-	by    map[twinKey]*twinWindowCache
-	read  int64 // rows read from the database into a window, for tests and profiles
+	mu   sync.Mutex
+	rows map[int64]*twinRow // live rows by id; ids at or below the last low mark are dropped
+	seen map[twinKey]int64  // per project and scope: every row with a lower id has been looked at
+	read int64              // rows read from the database, for tests and profiles
 }
 
 type twinKey struct{ project, scope string }
 
-// twinCacheProjects bounds the windows kept (one per project and scope); a window
-// of 500 memories took 9 MB in the measurement (BASELINE, M9 T4).
-const twinCacheProjects = 4
+// twinSeenKeys bounds the project and scope pairs remembered (a few bytes each).
+const twinSeenKeys = 4096
 
 // FindTwins looks for memories of the saved one's project and scope that say
 // the same thing in other words or in the other language, among the latest
@@ -247,7 +248,9 @@ const twinCacheProjects = 4
 func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 	res := TwinResult{Similarity: map[int64]float64{}}
 	var title, content, syncID, project, scope string
-	if err := s.db.QueryRow(
+	if opts.Saved != nil && opts.Project != "" && opts.Scope != "" {
+		title, content, syncID = opts.Saved.Title, opts.Saved.Content, opts.Saved.SyncID
+	} else if err := s.db.QueryRow(
 		`SELECT title, content, ifnull(sync_id,''), ifnull(project,''), scope FROM observations WHERE id = ?`, savedID,
 	).Scan(&title, &content, &syncID, &project, &scope); err != nil {
 		return res, fmt.Errorf("FindTwins: read saved memory: %w", err)
@@ -262,16 +265,27 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 	if len(words) < 3 {
 		return res, nil // a few words say too little to compare
 	}
-	rows, err := s.twinWindow(savedID, project, scope)
+	saved := newTwinText(words)
+	rows, err := s.twinWindow(savedID, twinKey{project, scope}, &saved)
 	if err != nil {
 		return res, err
 	}
 	shown := map[int64]bool{}
-	var unread []any
 	for _, id := range opts.Shown {
 		shown[id] = true
-		if r, ok := rows[id]; ok {
-			res.Similarity[id] = twinSimilarity(words, r.words)
+	}
+	inWindow := map[int64]*twinRow{}
+	if len(shown) > 0 {
+		for _, r := range rows {
+			if shown[r.id] {
+				inWindow[r.id] = r
+			}
+		}
+	}
+	var unread []any
+	for _, id := range opts.Shown {
+		if r, ok := inWindow[id]; ok {
+			res.Similarity[id] = twinSimilarity(&saved, &r.twinText)
 		} else {
 			unread = append(unread, id)
 		}
@@ -283,7 +297,8 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 				var id int64
 				var t, c string
 				if rs.Scan(&id, &t, &c) == nil {
-					res.Similarity[id] = twinSimilarity(words, twinWordsOf(t, c))
+					other := newTwinText(twinWordsOf(t, c))
+					res.Similarity[id] = twinSimilarity(&saved, &other)
 				}
 			}
 			_ = rs.Close()
@@ -295,8 +310,8 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 		sim float64
 	}
 	var hits []hit
-	for id, row := range rows {
-		if shown[id] || id >= savedID {
+	for _, row := range rows {
+		if shown[row.id] || row.id >= savedID {
 			continue // the window also holds rows saved after this one when it was saved again
 		}
 		n := 0
@@ -311,8 +326,8 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 		if n < twinNeedleMatches {
 			continue
 		}
-		if sim := twinSimilarity(words, row.words); sim >= TwinMinSimilarity {
-			hits = append(hits, hit{id, sim})
+		if sim := twinSimilarity(&saved, &row.twinText); sim >= TwinMinSimilarity {
+			hits = append(hits, hit{row.id, sim})
 		}
 	}
 	sort.Slice(hits, func(i, j int) bool {
@@ -324,25 +339,48 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 	if len(hits) > twinTried {
 		hits = hits[:twinTried]
 	}
+	if len(hits) == 0 {
+		return res, nil
+	}
+	// the kept words may be older than the memory: read the ones to offer again, in one query
+	type current struct {
+		title, content, typ, syncID string
+		topic                       *string
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(hits)), ",")
+	ids := make([]any, len(hits))
+	for i, h := range hits {
+		ids[i] = h.id
+	}
+	fresh := map[int64]current{}
+	if rs, err := s.db.Query(
+		`SELECT id, title, content, type, ifnull(sync_id,''), topic_key FROM observations WHERE id IN (`+marks+`) AND deleted_at IS NULL`, ids...,
+	); err == nil {
+		for rs.Next() {
+			var id int64
+			var c current
+			if rs.Scan(&id, &c.title, &c.content, &c.typ, &c.syncID, &c.topic) == nil {
+				fresh[id] = c
+			}
+		}
+		_ = rs.Close()
+	}
 	for _, h := range hits {
 		if len(res.Extra) >= TwinMaxExtra {
 			break
 		}
-		// the kept words may be older than the memory: read it again
-		var t, c, typ, sid string
-		var topic *string
-		if err := s.db.QueryRow(
-			`SELECT title, content, type, ifnull(sync_id,''), topic_key FROM observations WHERE id = ? AND deleted_at IS NULL`, h.id,
-		).Scan(&t, &c, &typ, &sid, &topic); err != nil {
+		cur, ok := fresh[h.id]
+		if !ok {
 			continue // deleted since
 		}
-		sim := twinSimilarity(words, twinWordsOf(t, c))
+		again := newTwinText(twinWordsOf(cur.title, cur.content))
+		sim := twinSimilarity(&saved, &again)
 		if sim < TwinMinSimilarity {
 			continue
 		}
 		h.sim = sim
 		added, err := s.insertPendingCandidates(syncID, []rawCandidate{{
-			id: h.id, syncID: sid, title: t, obsType: typ, topicKey: topic,
+			id: h.id, syncID: cur.syncID, title: cur.title, obsType: cur.typ, topicKey: cur.topic,
 		}}, false, nil)
 		if err != nil {
 			return res, err
@@ -357,56 +395,47 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 }
 
 // twinWindow returns the kept rows of the project and scope among the latest
-// twinLookback rows before savedID, reading only those added since the last call.
-func (s *Store) twinWindow(savedID int64, project, scope string) (map[int64]*twinRow, error) {
+// twinLookback rows before savedID (and any later ones kept from another save),
+// reading only those of this project and scope added since the last call. A save
+// that landed on a row already kept (a topic_key update) brings that row's words
+// as they are now (saved), so the kept ones are not older than the save.
+func (s *Store) twinWindow(savedID int64, key twinKey, saved *twinText) ([]*twinRow, error) {
 	c := &s.twins
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.by == nil {
-		c.by = map[twinKey]*twinWindowCache{}
+	if c.rows == nil {
+		c.rows = map[int64]*twinRow{}
+		c.seen = map[twinKey]int64{}
 	}
-	c.calls++
-	key := twinKey{project, scope}
-	w := c.by[key]
-	if w == nil {
-		if len(c.by) >= twinCacheProjects { // forget the window used longest ago
-			var oldest twinKey
-			found := false
-			for k, v := range c.by {
-				if !found || v.used < c.by[oldest].used {
-					oldest, found = k, true
-				}
-			}
-			delete(c.by, oldest)
-		}
-		w = &twinWindowCache{rows: map[int64]*twinRow{}}
-		c.by[key] = w
-	}
-	w.used = c.calls
 	low := savedID - twinLookback
-	for id := range w.rows {
+	for id := range c.rows {
 		if id <= low {
-			delete(w.rows, id)
+			delete(c.rows, id)
 		}
 	}
-	from := max(w.seen, low)
+	if r, ok := c.rows[savedID]; ok {
+		c.rows[savedID] = &twinRow{id: savedID, owner: r.owner, twinText: *saved}
+	}
+	from := max(c.seen[key], low)
 	rs, err := s.db.Query(
-		`SELECT id, title, content, type, ifnull(sync_id,''), topic_key
+		`SELECT id, title, content
 		 FROM observations
 		 WHERE id > ? AND id < ? AND ifnull(project,'') = ifnull(?,'') AND +scope = ? AND deleted_at IS NULL`,
-		from, savedID, nullableString(project), scope)
+		from, savedID, nullableString(key.project), key.scope)
 	if err != nil {
 		return nil, fmt.Errorf("FindTwins: window: %w", err)
 	}
 	for rs.Next() {
 		var id int64
-		var title, content, typ, syncID string
-		var topic *string
-		if err := rs.Scan(&id, &title, &content, &typ, &syncID, &topic); err != nil {
+		var title, content string
+		if err := rs.Scan(&id, &title, &content); err != nil {
 			_ = rs.Close()
 			return nil, fmt.Errorf("FindTwins: window: %w", err)
 		}
-		w.rows[id] = newTwinRow(id, title, content, typ, syncID, topic)
+		if _, ok := c.rows[id]; ok {
+			continue
+		}
+		c.rows[id] = &twinRow{id: id, owner: key, twinText: newTwinText(twinWordsOf(title, content))}
 		c.read++
 	}
 	if err := rs.Err(); err != nil {
@@ -416,6 +445,15 @@ func (s *Store) twinWindow(savedID int64, project, scope string) (map[int64]*twi
 	if err := rs.Close(); err != nil {
 		return nil, fmt.Errorf("FindTwins: window: %w", err)
 	}
-	w.seen = max(w.seen, savedID-1)
-	return w.rows, nil
+	if len(c.seen) >= twinSeenKeys { // a rare crowd of projects: start over (the rows stay, none is read twice)
+		c.seen = map[twinKey]int64{}
+	}
+	c.seen[key] = max(c.seen[key], savedID-1)
+	var out []*twinRow
+	for _, r := range c.rows {
+		if r.owner == key {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
