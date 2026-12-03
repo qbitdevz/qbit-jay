@@ -1,14 +1,30 @@
-# Upstream delta
+# Upstream delta: record of origin and compatibility
 
-qbit-jay is a thin fork of [Engram](https://github.com/Gentleman-Programming/engram).
-This file lists every point where qbit-jay modifies upstream code, why, and the
-test that covers it. Update it in every pull request that touches upstream code.
+qbit-jay is an independent project, originally forked from
+[Engram](https://github.com/Gentleman-Programming/engram) (MIT, credit to Alan
+Buscaglia / Gentleman Programming). It does not sync with Engram and does not
+aim to look like its code (user decision of 2026-12-03, spec section 5).
 
-- Upstream remote: `https://github.com/Gentleman-Programming/engram`
+This file is a record, not a budget to minimise: where qbit-jay started, where
+its code differs from that starting point, and the test that covers each
+difference. The compatibility guarantees (spec 6.1) are:
+
+- MIT license and attribution to Engram (`LICENSE`, README).
+- An Engram database (`~/.engram`) imports with no data loss and the source is
+  never modified (`internal/qbit/engramimport`).
+- The same MCP tool names, input schemas and documented behaviour that agents
+  rely on (`mem_*`; changes only additive or versioned).
+- Engram unchanged at `11521f4` stays the bar the evaluators measure against.
+
+Update this file when one of those guarantees changes, or when a row below
+stops being true. Upstream changes are watched by hand once a month, see
+[docs/qbit/UPSTREAM-WATCH.md](docs/qbit/UPSTREAM-WATCH.md).
+
+- Origin remote (read-only, for the monthly watch): `https://github.com/Gentleman-Programming/engram`
 - Starting commit: `11521f4f3776db6d94dc17c11731bad35b71c7bc` (`v3.7.2-92-g11521f4`)
-- Last synchronized upstream commit: `11521f4f3776db6d94dc17c11731bad35b71c7bc`
+- Last upstream commit reviewed: recorded in [docs/qbit/UPSTREAM-WATCH.md](docs/qbit/UPSTREAM-WATCH.md)
 
-## Modified upstream files
+## Differences from the starting commit
 
 | File | Change | Reason | Covering test |
 | --- | --- | --- | --- |
@@ -56,8 +72,8 @@ test that covers it. Update it in every pull request that touches upstream code.
 
 ## Files added by qbit-jay
 
-Additions do not conflict with upstream merges, but they are listed so the
-fork's footprint stays visible.
+Additions that do not exist in Engram, listed so the project's own footprint
+stays visible.
 
 | Path | Purpose |
 | --- | --- |
@@ -66,8 +82,8 @@ fork's footprint stays visible.
 | `docs/qbit/` | Fork documentation, including the performance baseline |
 | `docs/qbit-jay — Especificación para el agente de código.md` | Project specification |
 | `odd/tasks/` | ODD feature documents |
-| `scripts/sync-upstream.sh` | Upstream sync flow (S13): fetch, merge on `sync/upstream-YYYY-MM-DD`, rewrite commit, templ, tidy, tests |
-| `scripts/qbit/rewrite-module-path.sh` | Idempotent module path rewrite used by the sync script (`scripts/sync-upstream.sh rewrite`) |
+| `scripts/upstream-watch.sh`, `docs/qbit/UPSTREAM-WATCH.md` | Read-only monthly watch of Engram: lists upstream commits since the last reviewed one and flags fix/security/CVE/bug subjects. Replaces `scripts/sync-upstream.sh`, which was retired on 2026-12-03 |
+| `scripts/qbit/rewrite-module-path.sh` | Idempotent module path rewrite, kept from the original sync flow; nothing runs it automatically now |
 | `scripts/qbit/baseline.sh` | E3 baseline: build size, test suite, store benchmarks |
 | `scripts/qbit/e3latency/` | E3 baseline: black-box latency, startup and memory through MCP |
 | `internal/qbit/eval/` | Evaluators E1 (context), E2 (search, with the synthetic query fixture in `testdata/`) and E3 (store benchmarks) over a deterministic synthetic corpus; built only with `-tags eval`, never in the release binary. `make eval`, `make eval-bench` |

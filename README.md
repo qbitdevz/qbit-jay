@@ -68,7 +68,7 @@ A jay hides food in many places and finds it again later. That is the job of thi
 
 ## Attribution
 
-qbit-jay is based on [Engram](https://github.com/Gentleman-Programming/engram) by Gentleman Programming (Alan Buscaglia), under the MIT license. It is an independent fork with its own name and identity; it is not official, sponsored or endorsed by the Engram project. See [UPSTREAM-DELTA.md](UPSTREAM-DELTA.md) for every point where it differs, [LICENSE](LICENSE) for the copyright lines and [TRADEMARKS.md](TRADEMARKS.md) for the upstream trademark policy.
+qbit-jay is based on [Engram](https://github.com/Gentleman-Programming/engram) by Gentleman Programming (Alan Buscaglia), under the MIT license. It is an independent project, originally forked from Engram, with its own name and identity; it is compatible with Engram data (an existing `~/.engram` database is imported) and with Engram's MCP tool names, and it is not official, sponsored or endorsed by the Engram project. See [UPSTREAM-DELTA.md](UPSTREAM-DELTA.md) for the record of origin and the compatibility guarantees, [LICENSE](LICENSE) for the copyright lines and [TRADEMARKS.md](TRADEMARKS.md) for the upstream trademark policy.
 
 <div align="right"><a href="#top">Back to top</a></div>
 
@@ -411,4 +411,4 @@ qbit-jay is built by qbitdev ([Leandro Alvarez](https://github.com/qbitdevz)). I
 
 </div>
 
-> **Trademark notice:** Engram™ and its logos are trademarks of Alan Buscaglia. qbit-jay is an independent fork, not official, sponsored or endorsed by the Engram project, and uses none of its logos. The MIT License applies to the code; it does not permit implying endorsement or official affiliation. See [TRADEMARKS.md](TRADEMARKS.md).
+> **Trademark notice:** Engram™ and its logos are trademarks of Alan Buscaglia. qbit-jay is an independent project, originally forked from Engram, not official, sponsored or endorsed by the Engram project, and uses none of its logos. The MIT License applies to the code; it does not permit implying endorsement or official affiliation. See [TRADEMARKS.md](TRADEMARKS.md).

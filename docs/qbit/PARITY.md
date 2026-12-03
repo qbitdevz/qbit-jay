@@ -1,5 +1,7 @@
 # Parity checklist (Phase 0, T0.10)
 
+Reframed on 2026-12-03 (spec section 5): qbit-jay is an independent project. This checklist is the record of the compatibility guarantees it kept from Engram (spec 6.1): the CLI, the MCP tools and their names, the HTTP API, hooks and plugins, setup, Cloud and the import of an Engram database. It is not a promise to follow Engram's code or to sync with it.
+
 Spec section 8.1: "Cada punto se da por cumplido cuando sus tests de upstream pasan con el binario renombrado y una prueba manual confirma el comportamiento."
 
 Base: upstream Engram `11521f4`. Evidence comes from the green CI suites on `main` (Linux unit, race and e2e, macOS ARM64 native, Windows adapters and full suite, PostgreSQL integration, plugin tests), the feature documents under `odd/tasks/`, and manual checks run in temporary environments (the user chose temporary environments only while away; real-machine checks are listed as pending).
