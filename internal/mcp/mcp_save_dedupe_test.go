@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -72,25 +74,101 @@ func TestHandleSave_MergeIsReported(t *testing.T) {
 	}
 }
 
-func TestHandleSave_TopicChangeWarning(t *testing.T) {
+// L7: the topic_changed warning is gone, also under auto.
+func TestHandleSave_NoTopicChangeWarning(t *testing.T) {
 	s := newSaveDedupeMCPStore(t, store.SaveDedupeAuto)
 	a := saveEnvelope(t, s, map[string]any{"title": "Timeouts", "type": "bugfix", "topic_key": "bugfix/timeouts",
 		"content": "- Symptom: requests time out under load\n- Cause: the connection pool is too small\n- Fix: raise the pool to 40 connections"})
-	if _, ok := a["topic_changed"]; ok {
-		t.Fatal("a first save warns")
-	}
 	b := saveEnvelope(t, s, map[string]any{"title": "Timeouts (index)", "type": "bugfix", "topic_key": "bugfix/timeouts",
 		"content": "- Symptom: requests time out under load\n- Cause: a missing index forces a full scan\n- Fix: added an index on tenant and date"})
 	if b["id"] != a["id"] {
 		t.Fatalf("a same-topic_key save does not update in place: %v vs %v", b["id"], a["id"])
 	}
-	changed, _ := b["topic_changed"].(map[string]any)
-	if changed == nil || changed["previous_version"] != float64(1) {
-		t.Fatalf("topic_changed = %v", b["topic_changed"])
+	if _, ok := b["topic_changed"]; ok {
+		t.Fatalf("topic_changed is back: %v", b["topic_changed"])
 	}
-	msg, _ := b["result"].(string)
-	if !strings.Contains(msg, "CONTENT CHANGED") || !strings.Contains(msg, "include_history") {
-		t.Fatalf("the text does not warn or say where the old version is: %q", msg)
+	if msg, _ := b["result"].(string); strings.Contains(msg, "CONTENT CHANGED") {
+		t.Fatalf("the text warns: %q", msg)
+	}
+}
+
+// randomIDs are the per-row sync ids and judgment ids, random on every run.
+var randomIDs = regexp.MustCompile(`(obs|rel)-[0-9a-f]{8,}`)
+
+func deref(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
+// savedRows is every live row with its history, minus the clocks.
+func savedRows(t *testing.T, s *store.Store) string {
+	t.Helper()
+	obs, err := s.AllObservations("", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, o := range obs {
+		fmt.Fprintf(&b, "%d|%s|%s|%s|%v|%v|%d|%d\n%s\n", o.ID, o.Type, o.Title, o.Scope, deref(o.Project), deref(o.TopicKey), o.RevisionCount, o.DuplicateCount, o.Content)
+		vs, _ := s.GetObservationVersions(o.ID)
+		for _, v := range vs {
+			fmt.Fprintf(&b, "  v%d %s\n  %s\n", v.Version, v.Title, v.Content)
+		}
+	}
+	return b.String()
+}
+
+// L7: with the default configuration (no QBIT_JAY_SAVE_DEDUPE) mem_save answers
+// and stores what upstream Engram does: every save of this sequence makes its
+// own row, the texts carry no M9 line, and no M9 field exists in the envelope.
+func TestHandleSave_DefaultIsUpstream(t *testing.T) {
+	seq := []map[string]any{
+		{"title": "Export retry limit", "content": mcpDedupeBase, "type": "decision"},
+		{"title": "Retry cap of the exporter", "content": mcpDedupeBase, "type": "decision"},
+		{"title": "Export retry limit (cont.)", "content": mcpDedupeNote, "type": "decision"},
+		{"title": "Export job retry limit decision", "type": "decision", "content": "We decided the retry limit of the export job is 5 attempts, as the provider throttles beyond that. Applies to internal/export."},
+		{"title": "Timeouts", "type": "bugfix", "topic_key": "bugfix/timeouts", "content": "- Symptom: requests time out under load\n- Cause: the connection pool is too small\n- Fix: raise the pool to 40 connections"},
+		{"title": "Timeouts (index)", "type": "bugfix", "topic_key": "bugfix/timeouts", "content": "- Symptom: requests time out under load\n- Cause: a missing index forces a full scan\n- Fix: added an index on tenant and date"},
+	}
+	def := newSaveDedupeMCPStore(t, "")
+	off := newSaveDedupeMCPStore(t, store.SaveDedupeOff)
+	for i, args := range seq {
+		a, b := saveEnvelope(t, def, args), saveEnvelope(t, off, args)
+		for _, m := range []map[string]any{a, b} {
+			delete(m, "sync_id") // random per row
+			delete(m, "review_after")
+		}
+		ja, _ := json.Marshal(a)
+		jb, _ := json.Marshal(b)
+		if randomIDs.ReplaceAllString(string(ja), "$1-ID") != randomIDs.ReplaceAllString(string(jb), "$1-ID") {
+			t.Fatalf("save %d: default %s, off %s", i, randomIDs.ReplaceAllString(string(ja), "$1-ID"), randomIDs.ReplaceAllString(string(jb), "$1-ID"))
+		}
+		for _, k := range []string{"merged"} {
+			if _, ok := a[k]; ok {
+				t.Errorf("save %d: field %q", i, k)
+			}
+		}
+		if msg, _ := a["result"].(string); strings.Contains(msg, "Not a new memory") || strings.Contains(msg, "CONTENT CHANGED") || strings.Contains(msg, "LIKELY DUPLICATE") {
+			t.Errorf("save %d: M9 text in %q", i, msg)
+		}
+		list, _ := a["candidates"].([]any)
+		for _, c := range list {
+			m, _ := c.(map[string]any)
+			for _, k := range []string{"overlap", "likely_duplicate"} {
+				if _, ok := m[k]; ok {
+					t.Errorf("save %d: candidate field %q", i, k)
+				}
+			}
+		}
+	}
+	// five saves make five rows; the sixth updates the fifth in place (topic_key)
+	if rd, ro := savedRows(t, def), savedRows(t, off); rd != ro || strings.Count(rd, "\n  v") != 1 {
+		t.Fatalf("stored rows differ or are not upstream's:\n%s\n--- off\n%s", rd, ro)
+	}
+	if obs, _ := def.AllObservations("", "", 100); len(obs) != 5 {
+		t.Fatalf("%d rows, want 5 (one per save, the topic_key save updating in place)", len(obs))
 	}
 }
 
@@ -98,12 +176,12 @@ func TestHandleSave_OffAddsNothing(t *testing.T) {
 	s := newSaveDedupeMCPStore(t, store.SaveDedupeOff)
 	saveEnvelope(t, s, map[string]any{"title": "Export retry limit", "content": mcpDedupeBase, "type": "decision"})
 	again := saveEnvelope(t, s, map[string]any{"title": "Retry cap of the exporter", "content": mcpDedupeBase, "type": "decision"})
-	for _, k := range []string{"merged", "topic_changed"} {
+	for _, k := range []string{"merged"} {
 		if _, ok := again[k]; ok {
 			t.Errorf("off adds %q", k)
 		}
 	}
-	if msg, _ := again["result"].(string); strings.Contains(msg, "already stored") || strings.Contains(msg, "CONTENT CHANGED") {
+	if msg, _ := again["result"].(string); strings.Contains(msg, "already stored") {
 		t.Errorf("off changes the text: %q", msg)
 	}
 }

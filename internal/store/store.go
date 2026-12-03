@@ -333,8 +333,8 @@ type AddObservationParams struct {
 	TopicKey          string             `json:"topic_key,omitempty"`
 	OperationID       string             `json:"operation_id,omitempty"`
 	Timings           *WriteTimings      `json:"-"`
-	// Dedupe asks the save to apply Config.SaveDedupe (merging repeats, reporting
-	// topic changes in AddObservationResult). Only a caller that tells the agent
+	// Dedupe asks the save to apply Config.SaveDedupe (merging repeats, reported
+	// in AddObservationResult). Only a caller that tells the agent
 	// what happened sets it (MCP mem_save); every other caller saves exactly as
 	// upstream Engram does.
 	Dedupe bool `json:"-"`
@@ -359,9 +359,6 @@ type AddObservationResult struct {
 	Replayed bool
 	// Merge is set when SaveDedupe merged the save into an existing memory.
 	Merge *SaveMerge
-	// TopicChange is set when SaveDedupe saw a topic_key update replace a text
-	// with an unrelated one.
-	TopicChange *TopicChange
 }
 
 type UpdateObservationParams struct {
@@ -919,7 +916,7 @@ type Config struct {
 	SearchExpandBelow int
 	// SaveDedupe selects the duplicate handling of a save (see
 	// save_dedupe.go). The zero value is off; qbit-jay's commands select auto
-	// unless QBIT_JAY_SAVE_DEDUPE=off.
+	// only with QBIT_JAY_SAVE_DEDUPE=auto.
 	SaveDedupe SaveDedupeMode
 }
 
@@ -4746,11 +4743,10 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	var observationID int64
 	replayed := false
 	var merge *SaveMerge
-	var topicChange *TopicChange
 	dedupe := p.Dedupe && s.cfg.SaveDedupe == SaveDedupeAuto
 	err := s.withWriteTimings(p.Timings, func(tx *sql.Tx) error {
 		replayed = false
-		merge, topicChange = nil, nil
+		merge = nil
 		var managedConfirmed bool
 		if p.managedRuntime != nil {
 			if err := s.ensureManagedRuntimeWriteColumns(tx); err != nil {
@@ -4837,9 +4833,6 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 					return err
 				}
 				if err := s.captureObservationVersionTx(tx, prev); err != nil {
-					return err
-				}
-				if topicChange, err = s.topicChangeTx(tx, prev, title, content, dedupe); err != nil {
 					return err
 				}
 				if _, err := s.execHook(tx,
@@ -4956,7 +4949,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	if !replayed {
 		s.noteObservationWrites(1)
 	}
-	return AddObservationResult{ID: observationID, Replayed: replayed, Merge: merge, TopicChange: topicChange}, nil
+	return AddObservationResult{ID: observationID, Replayed: replayed, Merge: merge}, nil
 }
 
 func (s *Store) RecentObservations(project, scope string, limit int) ([]Observation, error) {

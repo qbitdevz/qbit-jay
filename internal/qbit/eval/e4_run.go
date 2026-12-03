@@ -386,18 +386,18 @@ type e4Replay struct {
 
 // e4SetSaveDedupe selects the save behaviour of M9 on the store config when the
 // tree has it (looked up by reflection so these files compile on upstream):
-// auto unless QBIT_JAY_SAVE_DEDUPE=off.
+// off unless QBIT_JAY_SAVE_DEDUPE=auto (the product default, L7).
 func e4SetSaveDedupe(cfg *store.Config) string {
 	f := reflect.ValueOf(cfg).Elem().FieldByName("SaveDedupe")
 	if !f.IsValid() {
 		return "not available"
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("QBIT_JAY_SAVE_DEDUPE")), "off") {
-		f.SetString("")
-		return "off"
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("QBIT_JAY_SAVE_DEDUPE")), "auto") {
+		f.SetString("auto")
+		return "auto"
 	}
-	f.SetString("auto")
-	return "auto"
+	f.SetString("")
+	return "off"
 }
 
 // replayE4 replays the stream through the MCP handler on a fresh store in dir,

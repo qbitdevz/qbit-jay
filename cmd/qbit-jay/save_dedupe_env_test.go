@@ -11,10 +11,11 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 		name, newName, legacy string
 		want                  store.SaveDedupeMode
 	}{
-		{"default is auto", "", "", store.SaveDedupeAuto},
-		{"auto", "auto", "", store.SaveDedupeAuto},
+		{"default is off", "", "", store.SaveDedupeOff},
+		{"auto is opt-in", "auto", "", store.SaveDedupeAuto},
 		{"off", "off", "", store.SaveDedupeOff},
-		{"unknown value selects the default", "sometimes", "", store.SaveDedupeAuto},
+		{"unknown value selects the default", "sometimes", "", store.SaveDedupeOff},
+		{"ENGRAM fallback auto", "", "auto", store.SaveDedupeAuto},
 		{"ENGRAM fallback off", "", "off", store.SaveDedupeOff},
 		{"QBIT_JAY wins over ENGRAM", "auto", "off", store.SaveDedupeAuto},
 		{"QBIT_JAY off wins over ENGRAM auto", "off", "auto", store.SaveDedupeOff},

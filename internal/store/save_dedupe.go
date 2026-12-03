@@ -1,10 +1,12 @@
 package store
 
-// Saving without duplicates (M9). Two behaviours, both off with
-// QBIT_JAY_SAVE_DEDUPE=off (the store's zero value), in which case a save is
-// byte-for-byte what upstream Engram does. They apply only to a save that asks
-// for them (AddObservationParams.Dedupe: MCP mem_save, whose response tells
-// the agent); the CLI, the HTTP API, imports and sync save as upstream does:
+// Saving without duplicates (M9), opt-in (L7): QBIT_JAY_SAVE_DEDUPE=auto turns
+// it on; the default, off (the store's zero value), is byte-for-byte what
+// upstream Engram does. It applies only to a save that asks for it
+// (AddObservationParams.Dedupe: MCP mem_save, whose response tells the agent);
+// the CLI, the HTTP API, imports and sync save as upstream does. A save with a
+// matching topic_key always updates that memory in place and keeps the replaced
+// text in its history (upstream), with no warning of any kind. Under auto:
 //
 //  1. A save with no matching topic_key is merged into a recent memory of the
 //     same project, scope, org and type only when no text is lost: its words
@@ -15,11 +17,6 @@ package store
 //     replaced text and any other title go to the memory's history. Anything
 //     less certain is not merged: the response marks likely duplicates among
 //     the candidates and the agent decides.
-//  2. A save whose topic_key matches updates that memory in place, as always,
-//     and the result says when the new text is mostly different words from the
-//     text it replaced (or its title and part of its text changed), so the
-//     agent can tell an update from another memory. The replaced text is in the
-//     history (upstream already captures it).
 
 import (
 	"database/sql"
@@ -33,23 +30,20 @@ import (
 type SaveDedupeMode string
 
 const (
-	// SaveDedupeOff (the zero value) is today's behaviour. The library default
-	// is off so a store opened in a test behaves as before; qbit-jay's commands
-	// select auto (the default) or off through QBIT_JAY_SAVE_DEDUPE.
+	// SaveDedupeOff (the zero value, and the default of qbit-jay's commands) is
+	// today's behaviour; QBIT_JAY_SAVE_DEDUPE=auto selects auto.
 	SaveDedupeOff SaveDedupeMode = ""
-	// SaveDedupeAuto merges provable repeats and reports topic changes.
+	// SaveDedupeAuto merges provable repeats and marks likely duplicates.
 	SaveDedupeAuto SaveDedupeMode = "auto"
 )
 
-// ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "off" (any case,
-// also 0, false, no) selects today's behaviour; "", "auto" and anything else
-// select auto.
+// ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "auto" (any
+// case) opts in; "", "off" and anything else select today's behaviour.
 func ParseSaveDedupeMode(v string) SaveDedupeMode {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "off", "0", "false", "no":
-		return SaveDedupeOff
+	if strings.EqualFold(strings.TrimSpace(v), "auto") {
+		return SaveDedupeAuto
 	}
-	return SaveDedupeAuto
+	return SaveDedupeOff
 }
 
 // Kinds of merge a save can make.
@@ -75,26 +69,7 @@ type SaveMerge struct {
 	ID   int64  `json:"id"`
 }
 
-// TopicChange says that a save with an existing topic_key replaced a text with
-// one that shares few words with it. The replaced text is the memory's version
-// PreviousVersion.
-type TopicChange struct {
-	PreviousVersion int     `json:"previous_version"`
-	Overlap         float64 `json:"overlap"`
-}
-
 const (
-	// topicChangeOverlap: a topic_key update whose words overlap the replaced
-	// text by less than this is reported. Overlap is the share of the shorter
-	// text's words found in the other: a real update, an edit or a note keeps
-	// most of them, another memory or a rewrite does not.
-	topicChangeOverlap = 0.6
-	// topicChangeTitleOverlap and topicChangeTitleCeiling: a memory that keeps
-	// its topic keeps its title, so a title that shares less than this with the
-	// replaced one, together with a text that changed by more than a tenth of
-	// its words, is reported as well.
-	topicChangeTitleOverlap = 0.6
-	topicChangeTitleCeiling = 0.9
 	// mergeMinChars: shorter texts say too little to call a repeat.
 	mergeMinChars = 40
 	// mergeMinRatio: the shorter text must be at least this share of the longer
@@ -142,8 +117,8 @@ func revisesNumbers(oldNorm string, nn map[string]struct{}) bool {
 	return true
 }
 
-// SaveDedupeEnabled reports whether this store merges repeats and reports topic
-// changes (QBIT_JAY_SAVE_DEDUPE is not off).
+// SaveDedupeEnabled reports whether this store merges repeats and marks likely
+// duplicates (QBIT_JAY_SAVE_DEDUPE=auto).
 func (s *Store) SaveDedupeEnabled() bool { return s.cfg.SaveDedupe == SaveDedupeAuto }
 
 // ContentOverlap is the share of the words of the shorter text that the other
@@ -306,24 +281,6 @@ func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey
 		return nil, err
 	}
 	return best, nil
-}
-
-// topicChangeTx reports a topic_key update that replaced a text with an
-// unrelated one. It runs after the replaced version was captured, so the
-// version number it reports is that capture's.
-func (s *Store) topicChangeTx(tx *sql.Tx, prev *Observation, title, content string, dedupe bool) (*TopicChange, error) {
-	if !dedupe {
-		return nil, nil
-	}
-	overlap := ContentOverlap(prev.Content, content)
-	if overlap >= topicChangeOverlap && !(ContentOverlap(prev.Title, title) < topicChangeTitleOverlap && overlap < topicChangeTitleCeiling) {
-		return nil, nil
-	}
-	var version int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM observation_versions WHERE observation_id = ?`, prev.ID).Scan(&version); err != nil {
-		return nil, err
-	}
-	return &TopicChange{PreviousVersion: version, Overlap: overlap}, nil
 }
 
 // applyMergeTx joins the save to its target and returns the memory's state for

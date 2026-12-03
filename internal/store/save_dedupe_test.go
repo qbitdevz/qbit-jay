@@ -55,8 +55,8 @@ func countLive(t *testing.T, s *Store) int {
 
 func TestParseSaveDedupeMode(t *testing.T) {
 	for in, want := range map[string]SaveDedupeMode{
-		"": SaveDedupeAuto, "auto": SaveDedupeAuto, "AUTO": SaveDedupeAuto, "weird": SaveDedupeAuto,
-		"off": SaveDedupeOff, "OFF": SaveDedupeOff, " off ": SaveDedupeOff, "0": SaveDedupeOff, "false": SaveDedupeOff, "no": SaveDedupeOff,
+		"auto": SaveDedupeAuto, "AUTO": SaveDedupeAuto, " auto ": SaveDedupeAuto,
+		"": SaveDedupeOff, "weird": SaveDedupeOff, "on": SaveDedupeOff, "off": SaveDedupeOff, "OFF": SaveDedupeOff, " off ": SaveDedupeOff, "0": SaveDedupeOff, "false": SaveDedupeOff, "no": SaveDedupeOff,
 	} {
 		if got := ParseSaveDedupeMode(in); got != want {
 			t.Errorf("ParseSaveDedupeMode(%q) = %q, want %q", in, got, want)
@@ -194,46 +194,29 @@ func TestSaveDedupeOffIsToday(t *testing.T) {
 	}
 	a := dedupeSave(t, s, "alpha", "project", "bugfix", "Cause A", "- Symptom: requests time out under load\n- Cause: the pool is too small\n- Fix: raise the pool to 40", "bugfix/t")
 	b := dedupeSave(t, s, "alpha", "project", "bugfix", "Cause B", "- Symptom: requests time out under load\n- Cause: a missing index forces a full scan\n- Fix: add an index on tenant and date", "bugfix/t")
-	if b.ID != a.ID || b.TopicChange != nil {
-		t.Fatalf("off: id %d (want %d) topic change %+v (want none)", b.ID, a.ID, b.TopicChange)
-	}
-}
-
-func TestSaveDedupeTopicKeyChangeWarns(t *testing.T) {
-	s := newDedupeStore(t, SaveDedupeAuto)
-	a := dedupeSave(t, s, "alpha", "project", "bugfix", "Timeouts under load", "- Symptom: requests time out under load\n- Cause: the connection pool is too small\n- Fix: raise the pool to 40 connections", "bugfix/timeouts")
-	if a.TopicChange != nil {
-		t.Fatalf("a first save warned: %+v", a.TopicChange)
-	}
-	b := dedupeSave(t, s, "alpha", "project", "bugfix", "Timeouts under load (index)", "- Symptom: requests time out under load\n- Cause: a missing index forces a full scan\n- Fix: added an index on tenant and date", "bugfix/timeouts")
 	if b.ID != a.ID {
-		t.Fatalf("a same-topic_key save no longer updates in place: %d vs %d", b.ID, a.ID)
-	}
-	if b.TopicChange == nil || b.TopicChange.PreviousVersion != 1 || b.TopicChange.Overlap >= 0.6 {
-		t.Fatalf("topic change = %+v, want previous version 1 and a low overlap", b.TopicChange)
-	}
-	versions, _ := s.GetObservationVersions(a.ID)
-	if len(versions) != 1 || !strings.Contains(versions[0].Content, "connection pool is too small") {
-		t.Fatalf("the previous content is not in the history: %+v", versions)
-	}
-	obs, _ := s.GetObservation(a.ID)
-	if !strings.Contains(obs.Content, "missing index") {
-		t.Fatalf("the row does not hold the new content: %q", obs.Content)
+		t.Fatalf("off: id %d, want the topic_key row %d", b.ID, a.ID)
 	}
 }
 
-func TestSaveDedupeTopicKeyLegitUpdateDoesNotWarn(t *testing.T) {
-	s := newDedupeStore(t, SaveDedupeAuto)
-	v1 := "**What**: Set the token expiry to 91 minutes.\n**Why**: so retries do not pile up.\n**Where**: internal/payments/config.go\n**Learned**: keep this aligned with the client contract."
-	v2 := "**What**: Set the token expiry to 108 minutes.\n**Why**: to cut support tickets.\n**Where**: internal/payments/config.go\n**Learned**: keep this aligned with the client contract. It was 91 minutes."
-	dedupeSave(t, s, "alpha", "project", "decision", "Token expiry", v1, "decision/token-expiry")
-	r := dedupeSave(t, s, "alpha", "project", "decision", "Token expiry updated", v2, "decision/token-expiry")
-	if r.TopicChange != nil {
-		t.Fatalf("a legitimate update warned: %+v", r.TopicChange)
-	}
-	r = dedupeSave(t, s, "alpha", "project", "decision", "Token expiry updated", v2, "decision/token-expiry")
-	if r.TopicChange != nil {
-		t.Fatalf("an identical re-save warned: %+v", r.TopicChange)
+// L7: there is no topic_changed warning; a save with a matching topic_key
+// updates in place under auto exactly as under off, history kept.
+func TestSaveDedupeTopicKeyUpdateIsUpstreamUnderAuto(t *testing.T) {
+	for _, mode := range []SaveDedupeMode{SaveDedupeAuto, SaveDedupeOff} {
+		s := newDedupeStore(t, mode)
+		a := dedupeSave(t, s, "alpha", "project", "bugfix", "Timeouts under load", "- Symptom: requests time out under load\n- Cause: the connection pool is too small\n- Fix: raise the pool to 40 connections", "bugfix/timeouts")
+		b := dedupeSave(t, s, "alpha", "project", "bugfix", "Timeouts under load (index)", "- Symptom: requests time out under load\n- Cause: a missing index forces a full scan\n- Fix: added an index on tenant and date", "bugfix/timeouts")
+		if b.ID != a.ID || b.Merge != nil || countLive(t, s) != 1 {
+			t.Fatalf("%q: same-topic_key save: %+v (first %d)", mode, b, a.ID)
+		}
+		versions, _ := s.GetObservationVersions(a.ID)
+		if len(versions) != 1 || !strings.Contains(versions[0].Content, "connection pool is too small") {
+			t.Fatalf("%q: the previous content is not in the history: %+v", mode, versions)
+		}
+		obs, _ := s.GetObservation(a.ID)
+		if !strings.Contains(obs.Content, "missing index") {
+			t.Fatalf("%q: the row does not hold the new content: %q", mode, obs.Content)
+		}
 	}
 }
 
