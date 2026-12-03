@@ -231,6 +231,7 @@ type twinCache struct {
 	mu    sync.Mutex
 	calls int64
 	by    map[twinKey]*twinWindowCache
+	read  int64 // rows read from the database into a window, for tests and profiles
 }
 
 type twinKey struct{ project, scope string }
@@ -406,6 +407,7 @@ func (s *Store) twinWindow(savedID int64, project, scope string) (map[int64]*twi
 			return nil, fmt.Errorf("FindTwins: window: %w", err)
 		}
 		w.rows[id] = newTwinRow(id, title, content, typ, syncID, topic)
+		c.read++
 	}
 	if err := rs.Err(); err != nil {
 		_ = rs.Close()

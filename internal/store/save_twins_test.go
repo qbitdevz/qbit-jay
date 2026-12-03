@@ -302,3 +302,63 @@ func TestTwinWordsOfLongTextUsesItsStart(t *testing.T) {
 		t.Errorf("a short text lost words: %v", got)
 	}
 }
+
+// twinProjects creates sessions for n more projects (p0, p1, ...).
+func twinProjects(t *testing.T, s *Store, n int) []string {
+	t.Helper()
+	out := make([]string, n)
+	for i := range out {
+		out[i] = "p" + string(rune('0'+i))
+		if err := s.CreateSession("s-"+out[i], out[i], "/tmp/"+out[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// An agent that works in many projects at once (the M11 workload has six) must
+// not make the store read the same rows again and again: every row of the
+// window is read from the database once, whatever the number of projects.
+func TestFindTwinsReadsEachRowOnceWhateverTheNumberOfProjects(t *testing.T) {
+	s := twinStore(t)
+	projects := twinProjects(t, s, 9) // more than the old cap of four windows
+	saved := 0
+	for i := 0; i < 90; i++ {
+		p := projects[i%len(projects)]
+		r := dedupeSave(t, s, p, "project", "decision", "Item "+string(rune('a'+i%26))+string(rune('a'+i/26)),
+			twinBackup+" Distinct number "+strings.Repeat("x", 1+i%7)+string(rune('a'+i%26)), "")
+		saved++
+		if _, err := s.FindTwins(r.ID, TwinOptions{Project: p, Scope: "project"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.twins.read; got > int64(saved) {
+		t.Errorf("%d rows were read from the database for %d saved memories: windows were rebuilt", got, saved)
+	}
+}
+
+// The window is shared by every project, so a twin is only ever one of the
+// saved memory's own project and scope, and it is found among the rows of
+// other projects saved in between.
+func TestFindTwinsStaysInItsOwnProjectAndScopeAmongMany(t *testing.T) {
+	s := twinStore(t)
+	projects := twinProjects(t, s, 6)
+	twin := dedupeSave(t, s, projects[0], "project", "decision", "Webhook delivery policy", twinHook, "")
+	otherProject := dedupeSave(t, s, projects[1], "project", "decision", "Webhook delivery policy", twinHook, "")
+	otherScope := dedupeSave(t, s, projects[0], "personal", "decision", "Webhook delivery policy", twinHook, "")
+	for i := 0; i < 20; i++ { // other projects save in between
+		p := projects[2+i%4]
+		r := dedupeSave(t, s, p, "project", "decision", "Backups "+string(rune('a'+i)), twinBackup+" Copy "+string(rune('a'+i)), "")
+		if _, err := s.FindTwins(r.ID, TwinOptions{Project: p, Scope: "project"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := dedupeSave(t, s, projects[0], "project", "decision", "Why callbacks are retried", twinHookOther, "")
+	res, err := s.FindTwins(saved.ID, TwinOptions{Project: projects[0], Scope: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := twinIDs(res.Extra); len(got) != 1 || got[0] != twin.ID {
+		t.Errorf("extra candidates %v, want only #%d (not #%d of another project, nor #%d of another scope)", got, twin.ID, otherProject.ID, otherScope.ID)
+	}
+}
