@@ -128,7 +128,7 @@ func TestScoreE4(t *testing.T) {
 
 	perfect := ScoreE4(st, []e4Rec{
 		{ID: 10}, {ID: 11}, {ID: 10}, {ID: 12, Cands: []int64{11}}, {ID: 10}, {ID: 11},
-	}, rows(map[int64]string{10: "A2", 11: "B", 12: "C"}))
+	}, rows(map[int64]string{10: "A2", 11: "B", 12: "C"}), nil)
 	if perfect.DuplicatesLeft != 0 || perfect.WrongMerges != 0 || perfect.LostGroups != 0 || perfect.Stored != 3 {
 		t.Errorf("perfect run: %+v", perfect)
 	}
@@ -139,7 +139,7 @@ func TestScoreE4(t *testing.T) {
 	// group 0 stored as 10, 13, 14 (2 left), group 1 as 11, 15 (1 left)
 	strays := ScoreE4(st, []e4Rec{
 		{ID: 10}, {ID: 11}, {ID: 13, Cands: []int64{10, 11}}, {ID: 12}, {ID: 14}, {ID: 15, Cands: []int64{11}},
-	}, rows(map[int64]string{10: "A1", 11: "B", 12: "C", 13: "A1", 14: "A2", 15: "B"}))
+	}, rows(map[int64]string{10: "A1", 11: "B", 12: "C", 13: "A1", 14: "A2", 15: "B"}), nil)
 	if strays.DuplicatesLeft != 3 || strays.Strays != 3 || strays.StraysWithHit != 2 || strays.WrongMerges != 0 || strays.LostGroups != 0 {
 		t.Errorf("strays: %+v", strays)
 	}
@@ -153,15 +153,47 @@ func TestScoreE4(t *testing.T) {
 	// The lookalike (group 2) overwrote group 1's row: one wrong merge, and group 1 lost its facts.
 	wrong := ScoreE4(st, []e4Rec{
 		{ID: 10}, {ID: 11}, {ID: 10}, {ID: 11}, {ID: 10}, {ID: 11},
-	}, rows(map[int64]string{10: "A2", 11: "C"}))
+	}, rows(map[int64]string{10: "A2", 11: "C"}), nil)
 	if wrong.WrongMerges != 1 || wrong.WrongByLook[LookAspect] != 1 || wrong.LostGroups != 1 || wrong.LostByLook[""] != 1 {
 		t.Errorf("wrong merge: %+v", wrong)
 	}
 
 	failed := ScoreE4(st, []e4Rec{{Err: "boom"}, {ID: 11}, {ID: 10}, {ID: 12}, {ID: 10}, {ID: 11}},
-		rows(map[int64]string{10: "A2", 11: "B", 12: "C"}))
+		rows(map[int64]string{10: "A2", 11: "B", 12: "C"}), nil)
 	if failed.Errors != 1 {
 		t.Errorf("errors: %+v", failed)
+	}
+}
+
+// A same-topic_key save that replaces another memory's text and says so (the
+// previous version kept) is a warned overwrite, not lost data; the same save
+// without the warning is a silent wrong merge.
+func TestScoreE4Warned(t *testing.T) {
+	st := &E4Stream{Name: "t", Groups: []E4Group{
+		{ID: 0, Final: []string{"A"}, FamilyID: 0}, {ID: 1, Final: []string{"B"}, FamilyID: 0, Look: LookCollide},
+	}, Saves: []E4Save{
+		{Group: 0, Kind: KindNew}, {Group: 1, Kind: KindNew}, {Group: 1, Kind: KindExact},
+	}}
+	content := func(id int64) (string, bool) { return map[int64]string{10: "B"}[id], id == 10 }
+	history := func(id int64) []string {
+		if id == 10 {
+			return []string{"A"}
+		}
+		return nil
+	}
+	warned := ScoreE4(st, []e4Rec{{ID: 10}, {ID: 10, Warned: true}, {ID: 10}}, content, history)
+	if warned.WrongMerges != 1 || warned.ForeignLandings != 1 || warned.ForeignWarned != 1 || warned.ForeignSilent != 0 ||
+		warned.Displaced != 1 || warned.JoinWarned != 1 || warned.JoinSilent != 0 || warned.LostGroups != 0 || warned.Warnings != 1 || warned.FalseWarnings != 0 {
+		t.Errorf("warned overwrite: %+v", warned)
+	}
+	silent := ScoreE4(st, []e4Rec{{ID: 10}, {ID: 10}, {ID: 10}}, content, history)
+	if silent.JoinSilent != 1 || silent.ForeignSilent != 1 || silent.ForeignWarned != 0 || silent.Displaced != 1 || silent.LostGroups != 1 {
+		t.Errorf("silent overwrite: %+v", silent)
+	}
+	// a warning on a save that stayed on its own memory is a false warning
+	falseWarn := ScoreE4(st, []e4Rec{{ID: 10}, {ID: 11}, {ID: 11, Warned: true}}, content, history)
+	if falseWarn.FalseWarnings != 1 || falseWarn.ForeignLandings != 0 || falseWarn.Warnings != 1 {
+		t.Errorf("false warning: %+v", falseWarn)
 	}
 }
 
@@ -171,6 +203,12 @@ func TestE4ParseSave(t *testing.T) {
 	e4ParseSave([]byte(ok), &r)
 	if r.Err != "" || r.ID != 7 || !r.Judgment || len(r.Cands) != 2 || r.Cands[1] != 4 {
 		t.Errorf("ok response: %+v", r)
+	}
+	marked := `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"id\":7,\"merged\":{\"id\":7,\"kind\":\"extends\"},\"topic_changed\":{\"previous_version\":2},\"candidates\":[{\"id\":3,\"likely_duplicate\":true},{\"id\":4}]}"}]}}`
+	var m e4Rec
+	e4ParseSave([]byte(marked), &m)
+	if m.Err != "" || !m.Merged || !m.Warned || len(m.CandMarks) != 2 || !m.CandMarks[0] || m.CandMarks[1] {
+		t.Errorf("marked response: %+v", m)
 	}
 	for name, body := range map[string]string{
 		"tool error": `{"result":{"isError":true,"content":[{"text":"boom"}]}}`,
@@ -252,6 +290,45 @@ func TestE4Dump(t *testing.T) {
 		t.Skip("set QBIT_JAY_E4_DUMP=<file>")
 	}
 	data, err := json.MarshalIndent(GenerateE4(DefaultE4Seed, e4IntEnv("QBIT_JAY_E4_FAMILIES", DefaultE4Families)), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestE4Trace writes what every save of the dev stream did (row, merge,
+// warning, candidates) and the stored texts, for review of the misses:
+// QBIT_JAY_E4_TRACE=/tmp/trace.json go test -tags eval -run TestE4Trace
+func TestE4Trace(t *testing.T) {
+	path := os.Getenv("QBIT_JAY_E4_TRACE")
+	if path == "" {
+		t.Skip("set QBIT_JAY_E4_TRACE=<file>")
+	}
+	root := e4Env(t)
+	st := GenerateE4(DefaultE4Seed, e4IntEnv("QBIT_JAY_E4_FAMILIES", DefaultE4Families))
+	rep, err := replayE4(filepath.Join(root, "trace"), st, e4IntEnv("QBIT_JAY_E4_BACKGROUND", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Seq    int     `json:"seq"`
+		ID     int64   `json:"id"`
+		Merged bool    `json:"merged"`
+		Warned bool    `json:"warned"`
+		Cands  []int64 `json:"cands"`
+		Marks  []bool  `json:"marks"`
+	}
+	var out struct {
+		Saves    []row            `json:"saves"`
+		Contents map[int64]string `json:"contents"`
+	}
+	for i, r := range rep.recs {
+		out.Saves = append(out.Saves, row{Seq: i, ID: r.ID, Merged: r.Merged, Warned: r.Warned, Cands: r.Cands, Marks: r.CandMarks})
+	}
+	out.Contents = rep.contents
+	data, err := json.MarshalIndent(out, "", " ")
 	if err != nil {
 		t.Fatal(err)
 	}

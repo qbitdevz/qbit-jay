@@ -33,6 +33,13 @@ type e4Rec struct {
 	Err      string
 	Judgment bool // judgment_required in the response
 	Dur      time.Duration
+	// Merged: the response says the save joined an existing memory (M9).
+	Merged bool
+	// Warned: the response says a topic_key update replaced the text with an
+	// unrelated one, the previous version kept (M9).
+	Warned bool
+	// CandMarks: candidates[i] carried likely_duplicate=true (M9).
+	CandMarks []bool
 }
 
 // E4Latency summarizes mem_save latency over every timed call.
@@ -61,6 +68,8 @@ type E4Result struct {
 	Compaction string `json:"fts_compaction"`
 	Errors     int    `json:"errors"`
 	FirstError string `json:"first_error,omitempty"`
+	// SaveDedupe is the mode of the store (M9): auto, off, or "not available".
+	SaveDedupe string `json:"save_dedupe"`
 
 	// Duplicates: memories that ground truth says are one but are stored as
 	// several. Left = sum over groups of (stored rows - 1).
@@ -77,6 +86,34 @@ type E4Result struct {
 	WrongByLook map[string]int `json:"wrong_merges_by_look"`
 	LostGroups  int            `json:"lost_groups"`
 	LostByLook  map[string]int `json:"lost_by_look"`
+	// Displaced: memories whose latest facts are not in the current text of
+	// their rows (the old "lost"); LostGroups is the part of them that is not
+	// in the history of a row whose overwrite was warned either.
+	Displaced int `json:"displaced_groups"`
+	// ForeignLandings: saves that landed on a row whose last writer was another
+	// memory (an overwrite, or a merge into another memory). Warned: the
+	// response said so; Silent: it did not (the figure that must be 0).
+	ForeignLandings int            `json:"foreign_landings"`
+	ForeignWarned   int            `json:"foreign_warned"`
+	ForeignSilent   int            `json:"foreign_silent"`
+	SilentByLook    map[string]int `json:"foreign_silent_by_look"`
+	// Warnings: saves whose response carried the topic change warning;
+	// FalseWarnings: those on a row the same memory last wrote.
+	Warnings        int            `json:"warnings"`
+	FalseWarnings   int            `json:"false_warnings"`
+	FalseWarnByKind map[string]int `json:"false_warnings_by_kind"`
+	// Marked candidates (likely_duplicate): entries on repeat saves and how many
+	// of them are the same memory; strays whose twin was marked.
+	MarkedCands     int `json:"marked_candidates"`
+	MarkedCandsHit  int `json:"marked_candidates_same_memory"`
+	MarkedCandsWrng int `json:"marked_candidates_other_memory"`
+	StraysMarked    int `json:"strays_with_marked_twin"`
+	// JoinWarned / JoinSilent split WrongMerges by whether the response of the
+	// save that put the second memory on the row carried the warning.
+	JoinWarned int `json:"wrong_merges_warned"`
+	JoinSilent int `json:"wrong_merges_silent"`
+	// MergedSaves: saves the response said joined an existing memory.
+	MergedSaves int `json:"merged_saves"`
 
 	// Candidates the agent was shown (judgment_required with candidates[]).
 	Strays          int     `json:"strays"` // repeats that left an extra row
@@ -120,12 +157,18 @@ func e4Latency(d []time.Duration) E4Latency {
 
 // ScoreE4 scores the recorded calls of a stream. content returns the stored
 // content of a row. It is a pure function so the metrics can be unit tested.
-func ScoreE4(st *E4Stream, recs []e4Rec, content func(id int64) (string, bool)) E4Result {
+//
+// history returns the earlier texts kept for a row (its versions); it may be
+// nil. They count as stored only for a row where a save was warned: a
+// preserved-and-warned overwrite is no data lost, an unannounced one is.
+func ScoreE4(st *E4Stream, recs []e4Rec, content func(id int64) (string, bool), history func(id int64) []string) E4Result {
 	res := E4Result{
 		Stream: st.Name, Seed: st.Seed, Saves: len(st.Saves), Groups: len(st.Groups), Possible: st.Possible(),
 		LeftByKind: map[string]int{}, LeftByKeyMode: map[string]int{}, MergedByKind: map[string]int{},
-		WrongByLook: map[string]int{}, LostByLook: map[string]int{},
+		WrongByLook: map[string]int{}, LostByLook: map[string]int{}, SilentByLook: map[string]int{}, FalseWarnByKind: map[string]int{},
 	}
+	lastGroup := map[int64]int{} // row -> the memory that wrote it last
+	warnedRow := map[int64]bool{}
 	groupIDs := make([][]int64, len(st.Groups)) // distinct rows per group, in order
 	idGroups := map[int64][]int{}               // row -> groups, in order
 	has := func(ids []int64, id int64) bool {
@@ -146,6 +189,26 @@ func ScoreE4(st *E4Stream, recs []e4Rec, content func(id int64) (string, bool)) 
 			continue
 		}
 		g := sv.Group
+		if r.Merged {
+			res.MergedSaves++
+		}
+		if lw, seen := lastGroup[r.ID]; seen && lw != g {
+			res.ForeignLandings++
+			if r.Warned {
+				res.ForeignWarned++
+			} else {
+				res.ForeignSilent++
+				res.SilentByLook[st.Groups[g].Look]++
+			}
+		} else if seen && r.Warned {
+			res.FalseWarnings++
+			res.FalseWarnByKind[sv.Kind]++
+		}
+		if r.Warned {
+			res.Warnings++
+			warnedRow[r.ID] = true
+		}
+		lastGroup[r.ID] = g
 		prior := append([]int64(nil), groupIDs[g]...)
 		if len(prior) > 0 {
 			if has(prior, r.ID) {
@@ -164,11 +227,25 @@ func ScoreE4(st *E4Stream, recs []e4Rec, content func(id int64) (string, bool)) 
 					res.StraysWithHit++
 				}
 			}
-			for _, c := range r.Cands {
+			strayMarked := false
+			for i, c := range r.Cands {
 				res.DupSaveCands++
-				if has(groupIDs[g], c) {
+				same := has(groupIDs[g], c)
+				if same {
 					res.DupSaveCandsHit++
 				}
+				if i < len(r.CandMarks) && r.CandMarks[i] {
+					res.MarkedCands++
+					if same {
+						res.MarkedCandsHit++
+						strayMarked = strayMarked || has(prior, c)
+					} else {
+						res.MarkedCandsWrng++
+					}
+				}
+			}
+			if strayMarked && !has(prior, r.ID) {
+				res.StraysMarked++
 			}
 		} else {
 			for _, c := range r.Cands {
@@ -193,6 +270,13 @@ func ScoreE4(st *E4Stream, recs []e4Rec, content func(id int64) (string, bool)) 
 			groupIDs[g] = append(groupIDs[g], r.ID)
 		}
 		if !e4Has(idGroups[r.ID], g) {
+			if len(idGroups[r.ID]) > 0 {
+				if r.Warned {
+					res.JoinWarned++
+				} else {
+					res.JoinSilent++
+				}
+			}
 			idGroups[r.ID] = append(idGroups[r.ID], g)
 		}
 	}
@@ -210,12 +294,30 @@ func ScoreE4(st *E4Stream, recs []e4Rec, content func(id int64) (string, bool)) 
 			all.WriteString(c)
 			all.WriteString("\n")
 		}
+		var kept strings.Builder
+		for _, id := range ids {
+			if warnedRow[id] && history != nil {
+				for _, h := range history(id) {
+					kept.WriteString(h)
+					kept.WriteString("\n")
+				}
+			}
+		}
+		displaced, lost := false, false
 		for _, f := range st.Groups[g].Final {
 			if len(ids) == 0 || !strings.Contains(all.String(), f) {
-				res.LostGroups++
-				res.LostByLook[st.Groups[g].Look]++
-				break
+				displaced = true
+				if len(ids) == 0 || !strings.Contains(kept.String(), f) {
+					lost = true
+				}
 			}
+		}
+		if displaced {
+			res.Displaced++
+		}
+		if lost {
+			res.LostGroups++
+			res.LostByLook[st.Groups[g].Look]++
 		}
 	}
 	for _, gs := range idGroups {
@@ -272,16 +374,36 @@ func e4Isolate(setenv func(k, v string), root string) {
 type e4Replay struct {
 	recs       []e4Rec
 	contents   map[int64]string
+	history    map[int64][]string
 	compaction string
+	dedupe     string
+}
+
+// e4SetSaveDedupe selects the save behaviour of M9 on the store config when the
+// tree has it (looked up by reflection so these files compile on upstream):
+// auto unless QBIT_JAY_SAVE_DEDUPE=off.
+func e4SetSaveDedupe(cfg *store.Config) string {
+	f := reflect.ValueOf(cfg).Elem().FieldByName("SaveDedupe")
+	if !f.IsValid() {
+		return "not available"
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("QBIT_JAY_SAVE_DEDUPE")), "off") {
+		f.SetString("")
+		return "off"
+	}
+	f.SetString("auto")
+	return "auto"
 }
 
 // replayE4 replays the stream through the MCP handler on a fresh store in dir,
 // after loading background unrelated rows.
 func replayE4(dir string, st *E4Stream, background int) (*e4Replay, error) {
-	s, err := store.New(store.Config{
+	cfg := store.Config{
 		DataDir: dir, MaxObservationLength: 50000, MaxContextResults: 20, MaxSearchResults: 20,
 		DedupeWindow: 15 * time.Minute,
-	})
+	}
+	dedupe := e4SetSaveDedupe(&cfg)
+	s, err := store.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open store: %w", err)
 	}
@@ -299,7 +421,7 @@ func replayE4(dir string, st *E4Stream, background int) (*e4Replay, error) {
 		return nil, err
 	}
 	srv := mcp.NewServerWithConfig(s, mcp.MCPConfig{}, mcp.ProfileAgent)
-	out := &e4Replay{recs: make([]e4Rec, len(st.Saves)), contents: map[int64]string{}, compaction: comp}
+	out := &e4Replay{recs: make([]e4Rec, len(st.Saves)), contents: map[int64]string{}, history: map[int64][]string{}, compaction: comp, dedupe: dedupe}
 	for i, sv := range st.Saves {
 		args := map[string]any{"title": sv.Title, "content": sv.Content, "type": sv.Type, "scope": sv.Scope, "project": sv.Project}
 		if sv.TopicKey != "" {
@@ -333,6 +455,13 @@ func replayE4(dir string, st *E4Stream, background int) (*e4Replay, error) {
 			return nil, fmt.Errorf("read back #%d: %w", r.ID, err)
 		}
 		out.contents[r.ID] = o.Content
+		vs, err := s.GetObservationVersions(r.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read versions of #%d: %w", r.ID, err)
+		}
+		for _, v := range vs {
+			out.history[r.ID] = append(out.history[r.ID], v.Title+"\n"+v.Content)
+		}
 	}
 	return out, nil
 }
@@ -396,10 +525,13 @@ func e4ParseSave(enc []byte, rec *e4Rec) {
 		return
 	}
 	var env struct {
-		ID         *int64 `json:"id"`
-		Judgment   bool   `json:"judgment_required"`
-		Candidates []struct {
-			ID int64 `json:"id"`
+		ID           *int64         `json:"id"`
+		Judgment     bool           `json:"judgment_required"`
+		Merged       map[string]any `json:"merged"`
+		TopicChanged map[string]any `json:"topic_changed"`
+		Candidates   []struct {
+			ID     int64 `json:"id"`
+			Likely bool  `json:"likely_duplicate"`
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &env); err != nil {
@@ -411,8 +543,10 @@ func e4ParseSave(enc []byte, rec *e4Rec) {
 		return
 	}
 	rec.ID, rec.Judgment = *env.ID, env.Judgment
+	rec.Merged, rec.Warned = env.Merged != nil, env.TopicChanged != nil
 	for _, c := range env.Candidates {
 		rec.Cands = append(rec.Cands, c.ID)
+		rec.CandMarks = append(rec.CandMarks, c.Likely)
 	}
 }
 
@@ -457,14 +591,15 @@ func RunE4(st *E4Stream, root string, rounds, background int) (E4Result, error) 
 	}
 	var first E4Result
 	var lat []time.Duration
-	compaction := ""
+	compaction, dedupe := "", ""
 	for r := 0; r < rounds; r++ {
 		rep, err := replayE4(filepath.Join(root, fmt.Sprintf("round-%d", r+1)), st, background)
 		if err != nil {
 			return first, err
 		}
-		compaction = rep.compaction
-		res := ScoreE4(st, rep.recs, func(id int64) (string, bool) { c, ok := rep.contents[id]; return c, ok })
+		compaction, dedupe = rep.compaction, rep.dedupe
+		res := ScoreE4(st, rep.recs, func(id int64) (string, bool) { c, ok := rep.contents[id]; return c, ok },
+			func(id int64) []string { return rep.history[id] })
 		for _, x := range rep.recs {
 			if x.Err == "" {
 				lat = append(lat, x.Dur)
@@ -480,6 +615,7 @@ func RunE4(st *E4Stream, root string, rounds, background int) (E4Result, error) 
 		}
 	}
 	first.Compaction = compaction
+	first.SaveDedupe = dedupe
 	first.Rounds = rounds
 	first.Background = background
 	first.Latency = e4Latency(lat)
@@ -493,6 +629,7 @@ func (r E4Result) Print(w io.Writer) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	row := func(k string, v any) { _, _ = fmt.Fprintf(tw, "%s\t%v\n", k, v) }
 	row("fts5 index before the stream", r.Compaction)
+	row("save dedupe (M9)", r.SaveDedupe)
 	row("errors", r.Errors)
 	row("stored rows", r.Stored)
 	row("duplicates left", fmt.Sprintf("%d (%.1f%% of the %d possible)", r.DuplicatesLeft, r.DuplicateRate*100, r.Possible))
@@ -500,7 +637,12 @@ func (r E4Result) Print(w io.Writer) {
 	row("  by topic_key behaviour", e4Map(r.LeftByKeyMode))
 	row("merged into the right row", e4Map(r.MergedByKind))
 	row("wrong merges (must be 0)", fmt.Sprintf("%d %s", r.WrongMerges, e4Map(r.WrongByLook)))
-	row("memories whose latest facts are lost", fmt.Sprintf("%d %s", r.LostGroups, e4Map(r.LostByLook)))
+	row("memories whose latest facts are lost", fmt.Sprintf("%d %s (%d not in their row's current text, %d of them kept in a warned row's history)", r.LostGroups, e4Map(r.LostByLook), r.Displaced, r.Displaced-r.LostGroups))
+	row("wrong merges, by the save that made them", fmt.Sprintf("%d warned, %d silent", r.JoinWarned, r.JoinSilent))
+	row("saves that landed on another memory's row", fmt.Sprintf("%d (%d warned, %d silent %s)", r.ForeignLandings, r.ForeignWarned, r.ForeignSilent, e4Map(r.SilentByLook)))
+	row("topic_changed warnings", fmt.Sprintf("%d (%d on a row the same memory last wrote %s)", r.Warnings, r.FalseWarnings, e4Map(r.FalseWarnByKind)))
+	row("saves the response says joined a memory", r.MergedSaves)
+	row("candidates marked likely_duplicate", fmt.Sprintf("%d (same memory %d, other %d); strays with a marked twin %d", r.MarkedCands, r.MarkedCandsHit, r.MarkedCandsWrng, r.StraysMarked))
 	row("candidate recall (strays shown their twin)", fmt.Sprintf("%d/%d = %.1f%%", r.StraysWithHit, r.Strays, r.CandRecall*100))
 	row("candidate precision (entries on repeat saves)", fmt.Sprintf("%d/%d = %.1f%%", r.DupSaveCandsHit, r.DupSaveCands, r.CandPrecision*100))
 	row("candidates on first saves", fmt.Sprintf("%d (to a lookalike of the family %d, to other memories %d)", r.FirstSaveCands, r.FirstToSibling, r.FirstToOther))
