@@ -14,8 +14,8 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 		name, newName, legacy string
 		want                  store.SaveDedupeMode
 	}{
-		{"default shows the twin candidates", "", "", store.SaveDedupeCandidates},
-		{"blank is the default", "  ", "", store.SaveDedupeCandidates},
+		{"default is off (L14: the twin candidates are opt-in)", "", "", store.SaveDedupeOff},
+		{"blank is the default", "  ", "", store.SaveDedupeOff},
 		{"auto is opt-in", "auto", "", store.SaveDedupeAuto},
 		{"off", "off", "", store.SaveDedupeOff},
 		{"candidates shows twins without merging", "candidates", "", store.SaveDedupeCandidates},

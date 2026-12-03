@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# M11 speed gate for mem_save (M9 T4): Engram, the fork with the product default
-# (QBIT_JAY_SAVE_DEDUPE=candidates) and the fork with it off, interleaved round by
+# M11 speed gate for mem_save (M9 T4): Engram, the fork with the twin candidates
+# (QBIT_JAY_SAVE_DEDUPE=candidates, the product default until L14, now opt-in) and the fork with it off, interleaved round by
 # round on the same machine, through the MCP handler, at the sizes of
 # QBIT_JAY_EVAL_SIZES (default 10000), fork compacted as in the M11 sections.
 # Measures only; it wraps m11-profile.sh, so run its `setup` and `build` phases

@@ -1,6 +1,6 @@
 {
   "contract_id": "engram.agent-contract/v1",
-  "digest": "36d29cc8f7b135b2c1e12d20ed05879222466754ee3ae455cae4e36606c4a6d4",
+  "digest": "5d802bee89a571dc50fdd6417330a56443a117a69afbcf243efcf23904daa94c",
   "operations": {
     "mem_capture_passive": {
       "annotations": {
@@ -683,7 +683,7 @@
           "topic_key can update an existing observation instead of inserting a new one",
           "optional current-prompt capture is nonfatal",
           "MCP detects conflict candidates after save; detection failure does not invalidate the saved observation",
-          "unless QBIT_JAY_SAVE_DEDUPE=off, MCP mem_save adds to its candidates up to two memories of the same project and scope, among the latest 500 rows, that say what the save says under another title, in other words or in the other language (found_by content, similarity), and marks a candidate likely_duplicate from a similarity of 0.7; nothing is merged and no memory is written differently",
+          "opt-in with QBIT_JAY_SAVE_DEDUPE=candidates (or auto; off by default, where mem_save answers as upstream does), MCP mem_save adds to its candidates up to two memories of the same project and scope, among the latest 500 rows, that say what the save says under another title, in other words or in the other language (found_by content, similarity), and marks a candidate likely_duplicate from a similarity of 0.7; nothing is merged and no memory is written differently",
           "opt-in with QBIT_JAY_SAVE_DEDUPE=auto (merging is off by default): a save whose text is the one of a recent memory of the same project, scope and type up to whitespace, or continues it from its first word on, joins it (merged field; punctuation, symbols and case are never ignored, and neither text loses a byte: the other one stays in the history), and a candidate that shares most of the words is marked likely_duplicate"
         ],
         "pi_differences": [

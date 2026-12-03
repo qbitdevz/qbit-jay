@@ -5,7 +5,7 @@
 #   pre       the fork before M9 at <pre-ref>
 #   post      the fork after (<post-ref>), QBIT_JAY_SAVE_DEDUPE=auto
 #   post-off  the fork after with QBIT_JAY_SAVE_DEDUPE=off (must equal pre)
-#   post-def  the fork after with QBIT_JAY_SAVE_DEDUPE=candidates (what the product does when it is unset since M9 T4; the evaluator itself reads unset as off, so it is passed explicitly)
+#   post-def  the fork after with QBIT_JAY_SAVE_DEDUPE=candidates (the product default from M9 T4 until L14, opt-in since; the evaluator reads unset as off, so it is passed explicitly)
 # Every tree is a real clone WITH a .git (the fork's project detection spawns
 # git per save otherwise, see BASELINE "The +13.7 % was the harness"). The E4
 # files (internal/qbit/eval/e4*.go and testdata/e4_heldout*.json) of
