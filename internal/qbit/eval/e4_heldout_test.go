@@ -105,8 +105,8 @@ func TestE4HeldoutRejectsBadFixtures(t *testing.T) {
 	}
 }
 
-// The committed fixture loads; it holds no pairs until the held-out worker
-// fills it, and TestE4Heldout skips meanwhile.
+// The committed fixture loads and is pinned: the loader checks the
+// fingerprint, so an edited pair fails here (a changed set is a new set).
 func TestE4HeldoutFixtureLoads(t *testing.T) {
 	st, f, err := LoadE4Heldout(filepath.Join("testdata", "e4_heldout.json"))
 	if err != nil {
@@ -114,6 +114,31 @@ func TestE4HeldoutFixtureLoads(t *testing.T) {
 	}
 	if st == nil && len(f.Pairs) != 0 {
 		t.Fatal("pairs without a stream")
+	}
+}
+
+// The authored set keeps its composition (150 pairs: 60 same, 30 update, 60
+// different, both languages). The pairs themselves are pinned by the
+// fingerprint; this only guards the counts the README documents.
+func TestE4HeldoutComposition(t *testing.T) {
+	_, f, err := LoadE4Heldout(filepath.Join("testdata", "e4_heldout.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Pairs) == 0 {
+		t.Skip("held-out set not authored yet")
+	}
+	rel := map[string]int{}
+	lang := map[string]int{}
+	for _, p := range f.Pairs {
+		rel[p.Relation]++
+		lang[p.Lang]++
+	}
+	if len(f.Pairs) != 150 || rel[PairSame] != 60 || rel[PairUpdate] != 30 || rel[PairDifferent] != 60 {
+		t.Errorf("composition changed: %d pairs, %v", len(f.Pairs), rel)
+	}
+	if lang["en"] == 0 || lang["es"] == 0 {
+		t.Errorf("both languages are required: %v", lang)
 	}
 }
 
