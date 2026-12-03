@@ -2725,6 +2725,139 @@ rules are safe, not effective: the next step is T4 (show the agent its twin).
 - The property test is seeded and finite (600 pairs); it is not a proof.
 - Dev-stream counters of the fork before are the L8 ones; this run reproduced them with the default.
 
+## M9 T4: candidate recall, the twin memory shown on save
+
+2026-12-03, WSL2 Ubuntu (ext4, 16 threads, `go1.26.11`, `GOTOOLCHAIN=local`), clones with their own `.git`,
+temporary `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`. Decision L10:
+mem_save shows the agent the memory a save probably repeats. Nothing is merged and no memory is written
+differently; only `candidates[]` and its marks change, additively (tool description and input schema unchanged,
+`docs/contracts/agent-contract-v1.json` regenerated for the new guarantee).
+
+### What it does
+
+`FindTwins` (`internal/store/save_twins.go`) runs after the title candidates of `FindCandidates` and adds up to two
+memories of the same project and scope that **say what the save says**: the words of each text without function
+words, stemmed (`queryexpand.Words`, new, built on the M4.1 stemmer and function-word list), where an English word
+counts as present in a Spanish text, and the other way round, when the **M4.1 vocabulary** (untouched, its hash is
+still pinned) pairs them; a word that is not made of letters only (a number, a path, an identifier) weighs double.
+Similarity is the Dice coefficient of the two weighted word sets. A memory is offered from 0.4 and a candidate is
+marked `likely_duplicate` from 0.7 (the title candidates too); marked ones go first, so `judgment_id` names the likely
+twin. Each added candidate has `similarity`, `found_by: "content"` and a pending relation like the others. It compares
+with the **latest 500 rows** of the project and scope; an older twin is still found by the title lookup when the titles
+share words. Default: on (`QBIT_JAY_SAVE_DEDUPE` unset or `candidates`); `off` is upstream byte for byte; `auto` is
+`candidates` plus the opt-in merges.
+
+### Ideas evaluated (dev stream only; the numbers that decided)
+
+| Idea | Result | Verdict |
+| --- | --- | --- |
+| Second full-text query by the content words of the save, ordered by bm25 | 4.6 ms (3 terms) to 10 ms (10 terms) a save at 2,000 rows; 2.2 ms without the rank and over the last 2,000 ids; **at 10,000 memories mem_save p50 95.8 against 72.9 ms** (3 rounds, p95 148.9 against 115.4). The title query is already 83 % of mem_save there (M11, "FindCandidates cost"); a second one costs as much | rejected: speed |
+| Read the latest 500 rows through `database/sql` and score them in Go | the driver costs about 25 microseconds a row: 8 ms for 500 rows, more than the whole comparison. With one aggregate query per save and the words cached: 1.4 ms and +3 % p95 | replaced |
+| **Keep the words of the latest rows in memory; read only the rows added since the last save** | 1.0 ms a call on a 500-row window (store benchmark, 690 allocations), 55 ms the first call of a process, about 9 MB a window | **kept** |
+| Title search only (today) | recall 87.5 % dev, 54.1 % held-out | baseline |
+| Drop function words, stem, English/Spanish pairs | median overlap of a twin with its original on the dev stream: retitle 0.92, edit 0.94, paraphrase 0.74, update 0.73, **translation 0.45 (min 0.23)**; the best distractor of the same project and scope has a median of 0.34 | kept; translations are the weak spot |
+| Dice, containment of the smaller text, the lower of the two sides | at 0.5: twins found 133 / 136 / 132 of 146, saves with a distractor above 41 / 45 / 35 of 145 | Dice |
+| Identifiers (numbers, paths) weigh 1 / 2 / 3 | at 0.5: 133 / 135 / 136 found, 41 / 33 / 29 distractors above; at 0.6: 125 / 125 / 127, 15 / 13 / 13 | 2 |
+| Offer from 0.4 / 0.5 / 0.6 | dev recall 60 / 58 / 57 of 64 | 0.4 |
+| Mark from 0.6 / 0.7 / 0.8 | marks 68 / 54 / 34, on the twin 63 / 52 / 34, strays with a marked twin 52 / 45 / 32 | 0.7 |
+| Cap on added candidates | 2 added, at most 4 tried (a pair may have a relation already) | 2 |
+| Rank by overlap | the added candidates are ordered by similarity and the marked ones go first | kept |
+
+### Results: recall, precision, marks (E4, 2,000 background rows, git trees)
+
+Counters are identical in every run (3 runs x 3 replays); `off` equals upstream `11521f4` to the digit.
+
+| Stream | Counter | Engram = `off` | `candidates` (default) | `auto` |
+| --- | --- | --- | --- | --- |
+| dev (354 saves, 64 strays) | **recall** (strays shown their twin) | 56/64 = 87.5 % | **60/64 = 93.8 %** | 40/43 = 93.0 % (43 strays left after the merges, as in L9) |
+| dev | **precision** (entries on repeat saves that are the same memory) | 69/214 = 32.2 % | **74/228 = 32.5 %** | 48/169 = 28.4 % (L9: 45/162 = 27.8 %) |
+| dev | twins marked `likely_duplicate` | 0 | **45/64 = 70.3 %** | 26/43 |
+| dev | marks / on the same memory / **wrong marks** | 0 | 54 / 52 / **2** | 33 / 31 / 2 |
+| dev | entries on first saves (flood), of them to lookalikes | 219, 52 | 225, 55 | 221, 52 |
+| dev | saves with candidates | 200 | 202 | 182 |
+| held-out (300 saves, 74 strays) | **recall** | 40/74 = 54.1 % | **68/74 = 91.9 %** | 68/74 = 91.9 % |
+| held-out | **precision** | 40/60 = 66.7 % | **68/88 = 77.3 %** | 68/88 = 77.3 % |
+| held-out | twins marked | 0 | **17/74 = 23.0 %** | 21/74 = 28.4 % |
+| held-out | marks / on the same memory / **wrong marks** | 0 | 17 / 17 / **0** | 21 / 21 / 0 |
+| held-out | entries on first saves, of them to lookalikes | 59, 41 | 61, 41 | 61, 41 |
+| held-out | saves with candidates | 95 | 121 | 121 |
+| both | duplicates left / wrong merges / facts lost | 64 / 12 / 12 dev, 74 / 0 / 0 held-out | the same | 43 / 12 / 12 dev, 74 / 0 / 0 held-out |
+
+Nothing is merged by `candidates`: stored rows, wrong merges (12 on the dev stream, all `lookalike_collide`, as upstream)
+and lost facts are those of Engram. **It beats Engram on E4**: recall +6.3 points (dev) and +37.8 points (held-out),
+precision not worse (+0.3 and +10.6), +6 and +2 entries on first saves. The held-out file was **not** read; its counters
+come from `TestE4` and `e4-baseline.sh`, which print totals only. The thresholds were set on the dev stream before any
+held-out figure existed; the held-out set was then run once with the first version of this code (all three modes) and again
+with the final code by the three-run baseline script (same counters), and nothing was tuned afterwards. Making `candidates`
+the default was decided after that run; the algorithm was not touched.
+
+What the held-out set still shows: 6 of 74 strays have no twin among the candidates, and 51 of the 68 shown are not marked:
+the marks are conservative (0.7 of a weighted Dice) because the dev stream's 2 wrong marks are lookalike memories that share
+the symptom and differ in the cause. Translations are the weak spot of the dev stream (its 4 misses are all translations).
+
+### Speed
+
+**M11 gate, `mem_save` p95 at 10,000 memories against Engram** (`scripts/qbit/m11-profile.sh`, flat corpus, MCP handler,
+fork compacted, `.git` in every tree, 12 interleaved rounds of 200 saves; `candidates` is
+`QBIT_JAY_SAVE_DEDUPE=candidates`, `off` the fork with it off, "before" the fork at `0bf8377`):
+
+| | Upstream | Fork before | Fork `off` | Fork `candidates` |
+| --- | --- | --- | --- | --- |
+| p95, median of the 12 rounds (min-max) ms | 108.3 (95.4-153.1) | 92.5 (89.6-159.2) | 90.0 (84.7-119.1) | 90.6 (86.6-118.5) |
+| against Engram, medians of the rounds | | -14.6 % | -16.9 % | **-16.3 %** |
+| against Engram, median of the 12 per-round differences | | -8.1 % | -13.7 % | -14.3 % |
+| against Engram, means | | -7.2 % | -16.7 % | -14.2 % |
+| p50, median ms (against Engram) | 69.7 | 55.4 (-20.5 %) | 54.8 (-19.7 %) | 57.2 (-17.7 %) |
+| store `mem_save` p50 / p95 ms | 1.84 / 8.64 | 1.84 / 9.06 | 1.83 / 8.76 | 1.91 / 9.08 |
+
+The twin lookup costs **+2.6 % p95 and +4.0 % p50** over the same fork with it off (about 2.4 ms of 55). **The gate (at
+least 15 % below Engram) is not clearly met by any column, the fork before included**: by the medians of the rounds
+`candidates` is at -16.3 %, by the paired differences at -14.3 %, and the spread between rounds (upstream 95 to 153 ms) is
+wider than the effect. Read it as "inside the noise of the thin margin the fork already had" (fork before -14.6 % in the M11
+sections), not as a proven pass. Earlier in the same session the first versions were measured with the same procedure and
+are not the product: the content full-text query (3 rounds, no compaction, +23 ms p50) and a per-save window query (12
+rounds, +3.1 % p95, +2.7 % p50; that session had the fork before at -9.3 % and upstream at 96 to 185 ms, which shows how
+noisy the machine was).
+
+**E4 latency** (`e4-baseline.sh`, 2,000 background rows, 3 runs x 3 replays, medians of the per-run p50 / p95 in ms; the
+fork `off` is the fork before; upstream ran in each batch, the second batch in brackets):
+
+| Stream | Upstream | Fork `off` | Fork `candidates` | `candidates` against `off` |
+| --- | --- | --- | --- | --- |
+| dev p50 / p95 | 17.60 / 27.53 (16.85 / 26.49) | 17.93 / 29.95 | 18.52 / 29.98 | +3.3 % / +0.1 % |
+| held-out p50 / p95 | 13.83 / 21.25 (13.87 / 22.65) | 15.03 / 26.06 | 17.12 / 30.18 | +13.9 % / +15.8 % |
+
+At 2,000 rows a save costs 15 ms and the lookup about 2 ms of it, so the relative cost is larger than at 10,000 rows. On the
+held-out stream the ranges of the per-run p95 do not overlap (29.1-30.3 against 22.6-28.0).
+
+**E1 and E2** (`TestEval`, sizes 1,000 and 10,000, `m11-profile.sh e12`), fork after against fork before: **IDENTICAL**
+(`diffe12.py`: E1 2 results, 6 rows; E2 4 results). True by construction too: the loaders save through `AddObservation`.
+
+### What is stored, and what is kept in memory
+
+`TestHandleSave_DefaultIsUpstream` and `TestHandleSave_Off*` keep proving that `off` is upstream. With `candidates` a save
+stores the same rows as with `off` (the counters above), plus up to two pending `memory_relations` rows for the added
+candidates, which is what the title candidates have always been. The window is kept per project and scope in the process
+(about 9 MB for 500 memories of 100 distinct words; at most 4 windows, the least recently used is dropped). A memory edited
+or deleted after its words were kept is read again before it is offered and dropped if it is gone or no longer similar
+(`TestFindTwinsReadsAgainWhatItOffers`); results do not depend on what is cached
+(`TestFindTwinsForAnOlderRowIgnoresNewerOnes`).
+
+### Not verified (T4)
+
+- **A new independent held-out set**: the parent runs it. The thresholds (0.4, 0.7, weight 2, 2 added candidates, 500 rows)
+  come from the dev stream, whose twins are templated; independent paraphrases are looser (a pair of paraphrases I wrote for
+  the unit tests scored 0.69 until I added two words), so expect fewer marks than on the dev stream.
+- The gate above. The cost grows with the window (500 rows) and with the saves that find a twin (a pending-relation insert
+  each); it does not grow with the size of the database.
+- A twin older than the latest 500 rows is shown only if its title shares words with the save's.
+- The first save of a process reads the window once (55 ms for 500 rows); the 9 MB was measured on synthetic text only.
+- Several agents saving at once, languages other than English and Spanish, the stdio transport, and `mem_judge` on the added
+  candidates (the harness never judges them).
+- `auto` on the held-out set was measured once, with the first version of the cache; later versions changed no counter of
+  the dev stream.
+- Windows: not run (WSL only).
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
