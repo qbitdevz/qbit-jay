@@ -1,6 +1,6 @@
 # qbit-jay Phase 1 — M4.1: query expansion (Spanish queries over English memories)
 
-Requirement: spec `docs/qbit-jay — Especificación para el agente de código.md`, Fase 1, M4.1 (moved from Fase 2 M4 option 1 by the user, PR #37), and the «Objetivo: mejor que Engram, medido» recovery row. Chosen by the user on 2026-12-02 after M11. Branch `feat/m41-query-expansion`.
+Requirement: spec `docs/qbit-jay-spec.md`, Fase 1, M4.1 (moved from Fase 2 M4 option 1 by the user, PR #37), and the «Objetivo: mejor que Engram, medido» recovery row. Chosen by the user on 2026-12-02 after M11. Branch `feat/m41-query-expansion`.
 
 ## Specs
 

@@ -11,4 +11,4 @@ Documents that belong to qbit-jay and not to Engram, the project it was original
 | [../INTEGRATION.md](../INTEGRATION.md) | Contract for configurators (qbit-ai, gentle-ai) and the gentle-ai compatibility inventory |
 | [../BRAND.md](../BRAND.md) | Where logo, palette and typography plug in |
 | [../../UPSTREAM-DELTA.md](../../UPSTREAM-DELTA.md) | Record of origin and compatibility guarantees, and where the code differs from Engram's starting commit |
-| [../qbit-jay — Especificación para el agente de código.md](<../qbit-jay — Especificación para el agente de código.md>) | Project specification |
+| [../qbit-jay-spec.md](<../qbit-jay-spec.md>) | Project specification |

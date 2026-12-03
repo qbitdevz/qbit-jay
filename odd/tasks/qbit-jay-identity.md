@@ -2,7 +2,7 @@
 
 Visual identity of qbit-jay: cartoon blue-jay mascot, logo and wordmark, palette and typography, README banner.
 Traceability: no business contract (`bcdd/contrato.md`) exists; this implements section 8.4 of
-`docs/qbit-jay — Especificación para el agente de código.md` ("El diseño ... lo decidirá el usuario en otra sesión") and the plug-in points in `docs/BRAND.md`. Path: `odd/tasks/qbit-jay-identity.md`.
+`docs/qbit-jay-spec.md` ("El diseño ... lo decidirá el usuario en otra sesión") and the plug-in points in `docs/BRAND.md`. Path: `odd/tasks/qbit-jay-identity.md`.
 
 ## Specs
 

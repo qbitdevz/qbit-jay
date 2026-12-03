@@ -21,6 +21,8 @@ Breaking changes are always marked with a `type:breaking-change` label and docum
 
 <!-- Changes that are merged but not yet released are tracked here until the next tag. -->
 
+- **fix(build):** `go install github.com/qbitdevz/qbit-jay/cmd/qbit-jay@latest` now works. The spec file had a non-ASCII name (`docs/qbit-jay — Especificación ...md`), which Go rejects in module zips, so v0.1.0 and v0.2.0 cannot be installed with `go install`. It is now `docs/qbit-jay-spec.md`, and a test checks every tracked path.
+
 ## v0.2.0 — 2026-12-04
 
 Phase 1: qbit-jay measured against Engram (`docs/qbit/BASELINE.md`) and changed where it could beat it. Data stays compatible with Engram and with v0.1.0; there is no migration. Numbers below are the maintainer's own benchmarks on synthetic corpora (10,000 memories unless noted), not a production guarantee; what did not beat Engram says so.

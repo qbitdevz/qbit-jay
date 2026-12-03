@@ -1,6 +1,6 @@
 # qbit-jay Phase 1 — M2: efficient version history
 
-Requirement: spec `docs/qbit-jay — Especificación para el agente de código.md`, Fase 1, M2 (H1, H3, G4). Chosen by the user on 2026-12-01 after M1. Branch `feat/m2-version-compression`.
+Requirement: spec `docs/qbit-jay-spec.md`, Fase 1, M2 (H1, H3, G4). Chosen by the user on 2026-12-01 after M1. Branch `feat/m2-version-compression`.
 
 ## Specs
 

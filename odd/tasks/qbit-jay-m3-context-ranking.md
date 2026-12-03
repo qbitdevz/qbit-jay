@@ -1,6 +1,6 @@
 # qbit-jay Phase 1 — M3: context by relevance
 
-Requirement: spec `docs/qbit-jay — Especificación para el agente de código.md`, Fase 1, M3 (H4, H13). Chosen by the user on 2026-12-01 after M2 was archived. Branch `feat/m3-context-ranking`.
+Requirement: spec `docs/qbit-jay-spec.md`, Fase 1, M3 (H4, H13). Chosen by the user on 2026-12-01 after M2 was archived. Branch `feat/m3-context-ranking`.
 
 ## Specs
 

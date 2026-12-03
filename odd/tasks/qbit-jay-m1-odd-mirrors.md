@@ -1,6 +1,6 @@
 # qbit-jay Phase 1 — M1: ODD mirrors without silent truncation
 
-Requirement: spec `docs/qbit-jay — Especificación para el agente de código.md`, Fase 1, M1 (fixes H2, G3; Phase 0 evidence L6 and the pinned truncation test in `internal/qbit/compat`). Chosen by the user on 2026-11-30 as the first Phase 1 improvement. Branch `feat/m1-odd-mirrors`.
+Requirement: spec `docs/qbit-jay-spec.md`, Fase 1, M1 (fixes H2, G3; Phase 0 evidence L6 and the pinned truncation test in `internal/qbit/compat`). Chosen by the user on 2026-11-30 as the first Phase 1 improvement. Branch `feat/m1-odd-mirrors`.
 
 ## Specs
 

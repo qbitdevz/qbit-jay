@@ -80,7 +80,7 @@ stays visible.
 | `UPSTREAM-DELTA.md` | This file |
 | `docs/BRAND.md` | Where logo, palette and typography plug in |
 | `docs/qbit/` | Fork documentation, including the performance baseline |
-| `docs/qbit-jay — Especificación para el agente de código.md` | Project specification |
+| `docs/qbit-jay-spec.md` | Project specification |
 | `odd/tasks/` | ODD feature documents |
 | `scripts/upstream-watch.sh`, `docs/qbit/UPSTREAM-WATCH.md` | Read-only monthly watch of Engram: lists upstream commits since the last reviewed one and flags fix/security/CVE/bug subjects. Replaces `scripts/sync-upstream.sh`, which was retired on 2026-12-03 |
 | `scripts/qbit/rewrite-module-path.sh` | Idempotent module path rewrite, kept from the original sync flow; nothing runs it automatically now |
