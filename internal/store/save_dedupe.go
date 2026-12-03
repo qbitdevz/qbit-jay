@@ -100,8 +100,8 @@ const (
 	mergeMinRatio = 0.6
 	// mergeScanRows and mergeScanSpan bound the lookup: the most recent
 	// memories of the project and scope, among the latest inserted rows.
-	mergeScanRows = 50
-	mergeScanSpan = 2000
+	mergeScanRows = 30
+	mergeScanSpan = 300
 	// reviseMinOverlap: a text that repeats the old numbers and adds new ones is
 	// a revision only when it also shares this much of its words with the old.
 	reviseMinOverlap = 0.7
@@ -121,10 +121,14 @@ func numberSet(norm string) map[string]struct{} {
 	return out
 }
 
-// revisesNumbers reports whether newText carries over every number of oldText
-// and adds at least one: the way a value change is written ("now 14, it was 6").
-func revisesNumbers(oldNorm, newNorm string) bool {
-	on, nn := numberSet(oldNorm), numberSet(newNorm)
+// revisesNumbers reports whether the new text, whose numbers are nn, carries
+// over every number of the old one and adds at least one: the way a value
+// change is written ("now 14, it was 6").
+func revisesNumbers(oldNorm string, nn map[string]struct{}) bool {
+	if len(nn) < 2 {
+		return false
+	}
+	on := numberSet(oldNorm)
 	if len(on) == 0 || len(nn) <= len(on) {
 		return false
 	}
@@ -241,12 +245,14 @@ func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey
 		return nil, nil
 	}
 	n := utf8.RuneCountInString(content)
+	newNumbers := numberSet(norm)
+	// +scope keeps SQLite on the type index (type, rowid): most rows share a scope, few share a type
 	rows, err := tx.Query(
 		`SELECT id, title, content, ifnull(topic_key, '')
 		 FROM observations
 		 WHERE id > (SELECT COALESCE(MAX(id), 0) FROM observations) - ?
 		   AND ifnull(project, '') = ifnull(?, '')
-		   AND scope = ?
+		   AND +scope = ?
 		   AND ifnull(org, '') = ifnull(?, '')
 		   AND type = ?
 		   AND deleted_at IS NULL
@@ -282,7 +288,7 @@ func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey
 			kind, ratio = SaveMergeExtends, float64(len(on))/float64(len(norm))
 		case strings.Contains(on, norm) && float64(len(norm)) >= mergeMinRatio*float64(len(on)):
 			kind, ratio = SaveMergeContained, float64(len(norm))/float64(len(on))
-		case !overflow && revisesNumbers(on, norm) && ContentOverlap(old, content) >= reviseMinOverlap:
+		case !overflow && revisesNumbers(on, newNumbers) && ContentOverlap(old, content) >= reviseMinOverlap:
 			kind, ratio = SaveMergeRevises, 0.5
 		default:
 			continue
