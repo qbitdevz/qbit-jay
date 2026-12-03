@@ -14,10 +14,15 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 		name, newName, legacy string
 		want                  store.SaveDedupeMode
 	}{
-		{"default is off", "", "", store.SaveDedupeOff},
+		{"default is off (L14: the twin candidates are opt-in)", "", "", store.SaveDedupeOff},
+		{"blank is the default", "  ", "", store.SaveDedupeOff},
 		{"auto is opt-in", "auto", "", store.SaveDedupeAuto},
 		{"off", "off", "", store.SaveDedupeOff},
-		{"unknown value selects the default", "sometimes", "", store.SaveDedupeOff},
+		{"candidates shows twins without merging", "candidates", "", store.SaveDedupeCandidates},
+		{"candidates is case and space insensitive", " Candidates ", "", store.SaveDedupeCandidates},
+		{"ENGRAM fallback candidates", "", "candidates", store.SaveDedupeCandidates},
+		{"QBIT_JAY off wins over ENGRAM candidates", "off", "candidates", store.SaveDedupeOff},
+		{"unknown value is off, not the default", "sometimes", "", store.SaveDedupeOff},
 		{"on is auto", "on", "", store.SaveDedupeAuto},
 		{"true is auto", "true", "", store.SaveDedupeAuto},
 		{"1 is auto", "1", "", store.SaveDedupeAuto},
@@ -25,6 +30,7 @@ func TestApplySaveDedupeEnv(t *testing.T) {
 		{"ENGRAM fallback yes", "", "yes", store.SaveDedupeAuto},
 		{"ENGRAM fallback auto", "", "auto", store.SaveDedupeAuto},
 		{"ENGRAM fallback off", "", "off", store.SaveDedupeOff},
+		{"ENGRAM fallback unknown value is off", "", "sometimes", store.SaveDedupeOff},
 		{"QBIT_JAY wins over ENGRAM", "auto", "off", store.SaveDedupeAuto},
 		{"QBIT_JAY off wins over ENGRAM auto", "off", "auto", store.SaveDedupeOff},
 	} {
@@ -47,7 +53,7 @@ func TestApplySaveDedupeEnvWarnsOnceAboutAnUnknownValue(t *testing.T) {
 	t.Cleanup(func() { saveDedupeWarnOut = old; resetSaveDedupeWarning() })
 
 	t.Setenv("ENGRAM_SAVE_DEDUPE", "")
-	for _, v := range []string{"", "auto", "on", "off", "0"} {
+	for _, v := range []string{"", "auto", "on", "off", "0", "candidates"} {
 		t.Setenv("QBIT_JAY_SAVE_DEDUPE", v)
 		applySaveDedupeEnv(store.FallbackConfig(t.TempDir()))
 	}

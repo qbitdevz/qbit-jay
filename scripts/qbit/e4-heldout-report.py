@@ -5,15 +5,18 @@ duplicates left against upstream, wrong merges, lost facts, warnings (the topic-
 likely_duplicate marks, candidate recall and precision, the rule behind every merge,
 and every pair where the fork after does worse than upstream.
 
-Usage: python3 scripts/qbit/e4-heldout-report.py <out-dir> [--verbatim h097,h121,...]
-Files read: up.json, pre.json, post.json, post-off.json (the first three are required).
+Usage: python3 scripts/qbit/e4-heldout-report.py <out-dir> [--fixture e4_heldout2.json] [--verbatim h097,h121,...]
+Files read: up.json, pre.json, post.json, post-def.json, post-off.json. up and one of post / post-def are required;
+post-def (the product default since M9 T4) is the "fork after" when present. --fixture names the fixture under
+internal/qbit/eval/testdata (default e4_heldout.json). With post-def the report ends with every wrong
+likely_duplicate mark and every missed twin, verbatim (M9 T4 held-out 2).
 """
 import json
 import os
 import sys
 from collections import defaultdict
 
-TREES = [("up", "Upstream"), ("pre", "Fork before"), ("post", "Fork after"), ("post-off", "Fork after, off")]
+TREES = [("up", "Upstream"), ("pre", "Fork before"), ("post", "Fork after"), ("post-def", "Fork after, default"), ("post-off", "Fork after, off")]
 SUBS = ["translation", "retitle", "paraphrase", "update", "lookalike", "two_keys", "personal", "cross_project_twin"]
 CMP = ("dup_left", "wrong_merges", "lost", "displaced", "warn_right", "warn_false", "silent_foreign")
 
@@ -93,14 +96,16 @@ def worse(up, post):
 def main():
     d = sys.argv[1]
     verb = sys.argv[sys.argv.index("--verbatim") + 1].split(",") if "--verbatim" in sys.argv else []
+    fixture_name = sys.argv[sys.argv.index("--fixture") + 1] if "--fixture" in sys.argv else "e4_heldout.json"
     data = load(d)
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "..", "..", "internal", "qbit", "eval", "testdata", "e4_heldout.json"), encoding="utf-8") as f:
+    with open(os.path.join(here, "..", "..", "internal", "qbit", "eval", "testdata", fixture_name), encoding="utf-8") as f:
         fixture = {x["id"]: x for x in json.load(f)["pairs"]}
     for k, r in data.items():
         print("%s: label %s, commit %s, save_dedupe %s, %d background rows, fingerprint %s" % (
             k, r["label"], r["commit"], r["save_dedupe"], r["background_rows"], r["fingerprint"][:12]))
-    up, post = data["up"], data["post"]
+    post_key = "post-def" if "post-def" in data else "post"
+    up, post = data["up"], data[post_key]
     n_of = lambda pred: sum(1 for p in up["pairs"] if pred(p))
 
     groups = [("same (%d)" % n_of(lambda p: p["relation"] == "same"), lambda p: p["relation"] == "same"),
@@ -123,11 +128,11 @@ def main():
     table("Per topic_key behaviour", keys, data)
 
     print("\n#### Duplicates left against upstream (target: at least 50 % fewer)\n")
-    print("| Group | Upstream | Fork before | Fork after | Fork after, off | Fork after against upstream |")
-    print("|---|---|---|---|---|---|")
+    print("| Group | Upstream | Fork before | Fork after | Fork after, default | Fork after, off | " + post_key + " against upstream |")
+    print("|---|---|---|---|---|---|---|")
     for gname, pred in groups[:2] + [("same+update (%d)" % n_of(lambda p: p["relation"] != "different"), lambda p: p["relation"] != "different")] + subs[:4] + keys[-2:]:
         v = [totals([p for p in data[k]["pairs"] if pred(p)])["dup_left"] if k in data else None for k, _ in TREES]
-        print("| %s | %s | %s |" % (gname, " | ".join("-" if x is None else str(x) for x in v), pct(v[2], v[0])))
+        print("| %s | %s | %s |" % (gname, " | ".join("-" if x is None else str(x) for x in v), pct(v[[k for k, _ in TREES].index(post_key)], v[0])))
 
     print("\n#### Totals (the dev-stream scorer, whole stream of 300 saves)\n")
     ks = [(k, n) for k, n in TREES if k in data]
@@ -184,7 +189,7 @@ def main():
             print("| %s | %s / %s | %s | %s | %s |" % (p["id"], p["relation"], p["sub"], p["key_mode"], rule(p), ", ".join(out)))
 
     u, a = idx(up), idx(post)
-    pre = idx(data["pre"]) if "pre" in data else {}
+    pre = idx(data["pre"]) if "pre" in data else u
     print("\n#### Pairs where the fork after does worse than upstream\n")
     n = 0
     for pid in sorted(a):
@@ -197,12 +202,47 @@ def main():
     print("\n%d pairs." % n)
     print("False topic-change warnings, removed in L7 (second save on a row the same memory wrote): %s" % (", ".join(pid for pid in sorted(a) if a[pid]["warn_false"]) or "none"))
     print("Pairs with fewer duplicates than upstream: %d" % sum(1 for pid in a if a[pid]["dup_left"] < u[pid]["dup_left"]))
-    if "post-off" in data and pre:
+    if "post-off" in data:
         o = idx(data["post-off"])
-        diff = lambda x, y: [pid for pid in a if any(x[pid][k] != y[pid][k] for k in CMP) or x[pid]["second"].get("candidates") != y[pid]["second"].get("candidates")
-                             or x[pid]["second"]["merged"] != y[pid]["second"]["merged"] or x[pid]["second"]["row"] != y[pid]["second"]["row"]]
-        print("Pairs where the fork after with off differs from the fork before: %s" % (", ".join(diff(o, pre)) or "none"))
-        print("Pairs where the fork before differs from upstream: %s" % (", ".join(diff(pre, u)) or "none"))
+        diff = lambda x, y: [pid for pid in a if any(x[pid][k] != y[pid][k] for k in CMP)
+                             or any(x[pid][w].get("candidates") != y[pid][w].get("candidates") or x[pid][w]["merged"] != y[pid][w]["merged"]
+                                    or x[pid][w]["row"] != y[pid][w]["row"] or x[pid][w].get("marks") != y[pid][w].get("marks") for w in ("first", "second"))]
+        print("Pairs where the fork after with off differs from %s: %s" % ("the fork before" if "pre" in data else "upstream", ", ".join(diff(o, pre)) or "none"))
+        if "pre" in data:
+            print("Pairs where the fork before differs from upstream: %s" % (", ".join(diff(pre, u)) or "none"))
+
+    if post_key == "post-def":
+        owners = defaultdict(list)
+        for pid, p in a.items():
+            for w in ("first", "second"):
+                owners[p[w]["row"]].append(pid)
+        show = lambda pid, w: "title `%s`, topic_key `%s`, content: %s" % (fixture[pid][w]["title"], fixture[pid][w].get("topic_key", ""), fixture[pid][w]["content"])
+        print("\n#### Every wrong likely_duplicate mark, fork after (default)\n")
+        nw = 0
+        for pid in sorted(a):
+            for w in ("first", "second"):
+                sv = a[pid][w]
+                for c, m in zip(sv.get("candidates") or [], sv.get("marks") or []):
+                    if m and (a[pid]["relation"] == "different" or c not in {a[pid]["first"]["row"], a[pid]["second"]["row"]}):
+                        nw += 1
+                        own = owners.get(c, ["?"])
+                        print("- **%s** %s save (%s / %s) marked row %d, owned by pair %s:" % (pid, w, a[pid]["relation"], a[pid]["sub"], c, ", ".join(own)))
+                        print("  - this save: %s" % show(pid, w))
+                        for o in own:
+                            if o in fixture:
+                                print("  - marked memory (%s first): %s" % (o, show(o, "first")))
+        print("\n%d wrong marks (the scorer counts %d)." % (nw, sum(a[x][w]["marks_other_memory"] for x in a for w in ("first", "second"))))
+        print("\n#### Every stray (same / update pair left as two rows) whose twin the second save did not list, fork after (default)\n")
+        nm = 0
+        for pid in sorted(a):
+            p = a[pid]
+            if p["relation"] != "different" and p["dup_left"] > 0 and not p["twin_in_candidates"]:
+                nm += 1
+                print("- **%s** (%s / %s, key mode %s, lang %s, project %s)" % (pid, p["relation"], p["sub"], p["key_mode"], p["lang"], p["project"]))
+                print("  - first: %s" % show(pid, "first"))
+                print("  - second: %s" % show(pid, "second"))
+                print("  - second save response: `%s`" % p["second"]["response"])
+        print("\n%d misses (%d translations)." % (nm, sum(1 for pid in a if a[pid]["sub"] == "translation" and a[pid]["dup_left"] > 0 and not a[pid]["twin_in_candidates"])))
 
     for pid in verb:
         if pid not in a:

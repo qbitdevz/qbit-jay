@@ -293,6 +293,9 @@ type Candidate struct {
 	// JudgmentID is the sync_id of the pending memory_relations row created
 	// for this (source, candidate) pair.
 	JudgmentID string
+	// Similarity is set for a twin candidate (FindTwinCandidates): the share of
+	// the words of the two texts found in both, 0..1. Zero for a title candidate.
+	Similarity float64
 }
 
 // Relation represents a row in memory_relations.
@@ -442,15 +445,6 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 	if err != nil {
 		return nil, fmt.Errorf("FindCandidates: FTS5 query: %w", err)
 	}
-	type rawCandidate struct {
-		id       int64
-		syncID   string
-		title    string
-		obsType  string
-		topicKey *string
-		score    float64
-	}
-
 	var raw []rawCandidate
 	for rows.Next() {
 		var rc rawCandidate
@@ -479,8 +473,25 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 		return nil, nil
 	}
 
+	return s.insertPendingCandidates(sourceSyncID, raw, opts.SkipInsert, opts.Timings)
+}
+
+// rawCandidate is a candidate row as read, before its pending relation exists.
+type rawCandidate struct {
+	id       int64
+	syncID   string
+	title    string
+	obsType  string
+	topicKey *string
+	score    float64
+}
+
+// insertPendingCandidates turns candidate rows into candidates, writing a
+// pending memory_relations row for each one that has no relation with the
+// source yet (none at all when skipInsert, then JudgmentID is empty).
+func (s *Store) insertPendingCandidates(sourceSyncID string, raw []rawCandidate, skipInsert bool, timings *CandidateTimings) ([]Candidate, error) {
 	// When SkipInsert=true, return candidates without writing any rows.
-	if opts.SkipInsert {
+	if skipInsert {
 		candidates := make([]Candidate, 0, len(raw))
 		for _, rc := range raw {
 			candidates = append(candidates, Candidate{
@@ -497,9 +508,9 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 	}
 
 	// Insert a pending relation row for each candidate.
-	if opts.Timings != nil {
+	if timings != nil {
 		started := time.Now()
-		defer func() { opts.Timings.Inserts = time.Since(started) }()
+		defer func() { timings.Inserts = time.Since(started) }()
 	}
 	candidates := make([]Candidate, 0, len(raw))
 	var insertErrors []error

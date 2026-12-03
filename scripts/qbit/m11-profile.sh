@@ -6,7 +6,9 @@
 # Usage: scripts/qbit/m11-profile.sh <phase> <upstream-repo-or-url> <upstream-ref> <fork-checkout> <work-dir>
 #
 # Phases (run them in this order; each is idempotent):
-#   setup    copy the fork (git-free) and a clone of upstream, adapt the eval
+#   setup    copy the fork (with its .git: use a clone, not a worktree; a copy without
+#            it sends project detection down a path that runs git on every save and
+#            inflates the fork) and a clone of upstream, adapt the eval
 #            package for upstream, compile the eval test binaries
 #   build    load the flat corpora (QBIT_JAY_EVAL_SIZES) once per tree
 #   measure  QBIT_JAY_M11_ROUNDS rounds (default 3), fork then upstream each
@@ -78,14 +80,18 @@ iso() {
 fork_commit="${QBIT_JAY_EVAL_COMMIT:-$(git_ -C "${fork_src}" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 
 # Files of the eval package that need fork-only code.
-fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go m11fc_test.go)
+# The M4.1 evaluators (m41_*.go) and the search expansion of load.go exist only in the fork.
+fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go m11fc_test.go m41_*.go)
 
 adapt_upstream_eval() { # <tree-root>
 	local root="$1"
 	mkdir -p "${root}/internal/qbit"
 	rm -rf "${root}/internal/qbit/eval"
 	cp -r "${work}/fork/internal/qbit/eval" "${root}/internal/qbit/"
-	for f in "${fork_only[@]}"; do rm -f "${root}/internal/qbit/eval/${f}"; done
+	for f in "${fork_only[@]}"; do rm -f "${root}"/internal/qbit/eval/${f}; done
+	# load.go opens the store with the fork's search expansion: upstream has neither the package nor the fields.
+	sed -i -e '/internal\/qbit\/env"/d' -e '/SearchExpand: store.ParseSearchExpandMode/d' \
+		-e '/QBIT_JAY_EVAL_EXPAND_BELOW/,/^\t}$/d' -e '/^\t"strconv"$/d' "${root}/internal/qbit/eval/load.go"
 	sed -i \
 		-e 's#github.com/qbitdevz/qbit-jay/#github.com/Gentleman-Programming/engram/v3/#' \
 		-e 's#store\.DatabaseFile#"engram.db"#' \
@@ -133,7 +139,7 @@ setup)
 	git_ -C "${work}/upstream" checkout --quiet -- . || exit 1
 	rm -rf "${work}/fork"
 	mkdir -p "${work}/fork"
-	(cd "${fork_src}" && tar --exclude=.git -cf - .) | tar -xf - -C "${work}/fork" || exit 1
+	(cd "${fork_src}" && tar -cf - .) | tar -xf - -C "${work}/fork" || exit 1
 	adapt_upstream_eval "${work}/upstream"
 	for tree in fork upstream; do
 		(cd "$(tree_dir "${tree}")" && go vet -tags eval ./internal/qbit/eval/ && go test -c -tags eval -o "$(eval_bin "${tree}")" ./internal/qbit/eval/) || exit 1
@@ -252,7 +258,7 @@ setuppre)
 	pre_src="${QBIT_JAY_PRE_SRC:?QBIT_JAY_PRE_SRC: checkout of the fork before M11}"
 	rm -rf "${work}/fork-pre"
 	mkdir -p "${work}/fork-pre"
-	(cd "${pre_src}" && tar --exclude=.git -cf - .) | tar -xf - -C "${work}/fork-pre" || exit 1
+	(cd "${pre_src}" && tar -cf - .) | tar -xf - -C "${work}/fork-pre" || exit 1
 	# Eval files of this tree that compile against the old store: the output digest.
 	cp "${work}/fork/internal/qbit/eval/m11digest_test.go" "${work}/fork-pre/internal/qbit/eval/" || exit 1
 	(cd "${work}/fork-pre" && go vet -tags eval ./internal/qbit/eval/ && go test -c -tags eval -o "$(eval_bin fork-pre)" ./internal/qbit/eval/) || exit 1
