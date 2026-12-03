@@ -14,9 +14,10 @@ User decision (verbatim, L1): «Independiente con vigilancia (recomendado)» —
 
 ## Tasks
 
-- [ ] T1 (S1-S5) Rewrite spec sections, retire sync, add the watch script and procedure, reframe delta/parity docs and README mentions. Route: worker. Commit: —
+- [x] T1 (S1-S5) Rewrite spec sections, retire sync, add the watch script and procedure, reframe delta/parity docs and README mentions. Route: worker. Commit: —
 - [ ] T2 Review, PR, merge. Route: inline. Commit: —
 
 ## Log
 
 - L1 (user, 2026-12-03): «Independiente con vigilancia (recomendado)» (verbatim above), in answer to: "Sobre Engram, mi recomendación es separarnos, pero sin cortar del todo." The user had written: "sobre los riesgos si consideras no sincronizar con engram y hacerlo como un proyecto totalmente aparte lo hacemos. la idea es que esto quede super."
+- L2 (worker, 2026-12-03): T1 done. Spec: sections 0, 1, 2 (principle 5, gate "Compatibilidad"), 5 (dated entry quoting L1 and a before/after table), 6 and 6.1 (origin, independence, hard compatibility requirements, monthly watch), 6.2 (module path cost, "no se renombra"), 6.4 (no contact-point budget; `UPSTREAM-DELTA.md` is a record), 11 (T0.4 note, new recurring monthly watch task and the delta convention), 12.1 (two risk rows) and 12.2 (Q2). `scripts/sync-upstream.sh` removed (no sync workflow existed under `.github/workflows`, so none to disable); new `scripts/upstream-watch.sh` (POSIX sh, read-only, `--no-tags`, FETCH_HEAD only) and `docs/qbit/UPSTREAM-WATCH.md` (last reviewed `11521f4`, monthly procedure, review log). `UPSTREAM-DELTA.md`, `docs/qbit/PARITY.md`, `docs/qbit/README.md` reframed; README, CONTRIBUTING and AGENTS.md say independent project originally forked from Engram. No test referenced `sync-upstream.sh`. `scripts/qbit/rewrite-module-path.sh` is outside the allowed surfaces and still mentions the removed script in a comment and an exclude path; it is kept and unused. No product code changed (S5).

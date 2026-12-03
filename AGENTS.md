@@ -1,5 +1,7 @@
 # Engram — Agent Skills Index
 
+> qbit-jay is an independent project, originally forked from Engram (MIT, credit to Gentleman Programming). It is compatible with Engram data and MCP tool names and does not sync with Engram; upstream is watched by hand once a month (`docs/qbit/UPSTREAM-WATCH.md`, `scripts/upstream-watch.sh`). The skills below are the rules this code was written with and still apply.
+
 Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md) for the issue-first workflow.
 
 The [contribution policy transition](docs/contribution-policy-transition.md) is **PRE-CUTOVER / NOT ACTIVE**; continue following the active issue-first requirements.
