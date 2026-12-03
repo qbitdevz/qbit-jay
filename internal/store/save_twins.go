@@ -28,6 +28,8 @@ package store
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -65,6 +67,13 @@ const (
 	twinTried = 2 * TwinMaxExtra
 )
 
+// twinLogOut receives the one-line notes of FindTwins; twinReadFault is a test
+// seam that makes the re-read of the memories to offer fail.
+var (
+	twinLogOut    io.Writer = os.Stderr
+	twinReadFault func() error
+)
+
 // twinLookback is a variable so that a test can shorten it.
 var twinLookback int64 = twinLookbackRows
 
@@ -85,6 +94,8 @@ type TwinOptions struct {
 // TwinSaved is what FindTwins needs of the saved memory.
 type TwinSaved struct {
 	Title, Content, SyncID string
+	// Org is the org the saved memory is stored with (empty: none).
+	Org string
 }
 
 // TwinResult is what FindTwins found.
