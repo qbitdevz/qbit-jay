@@ -1,6 +1,6 @@
 {
   "contract_id": "engram.agent-contract/v1",
-  "digest": "768e35dc48c57f4c24207eb940cd8b399f8e804c52f7ea4d51c28e22d9317be9",
+  "digest": "a643812c0d7a01caeb14793d34ca4beb768c157afd8c5afd49757074fe93a556",
   "operations": {
     "mem_capture_passive": {
       "annotations": {
@@ -682,10 +682,12 @@
           "type defaults to manual",
           "topic_key can update an existing observation instead of inserting a new one",
           "optional current-prompt capture is nonfatal",
-          "MCP detects conflict candidates after save; detection failure does not invalidate the saved observation"
+          "MCP detects conflict candidates after save; detection failure does not invalidate the saved observation",
+          "unless QBIT_JAY_SAVE_DEDUPE=off, a save whose text is, contains or is contained in a recent memory of the same project, scope and type joins it (merged field) and a topic_key update that replaced the text with an unrelated one says so (topic_changed field); the replaced text stays in the history"
         ],
         "pi_differences": [
           "HTTP/Pi save acknowledgement lacks MCP conflict candidates and judgment metadata",
+          "HTTP/Pi saves never merge repeats or report topic_changed",
           "Pi does not expose observation alias or MCP ambiguous-project recovery parameters",
           "Pi adds cwd target selection and host registration/acknowledgement recovery"
         ],

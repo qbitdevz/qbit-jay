@@ -1751,6 +1751,7 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 			Scope:             scope,
 			TopicKey:          topicKey,
 			Org:               org,
+			Dedupe:            true,
 		})
 		if timing != nil {
 			timing.save = time.Since(saveStarted)

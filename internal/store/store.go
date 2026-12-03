@@ -333,6 +333,11 @@ type AddObservationParams struct {
 	TopicKey          string             `json:"topic_key,omitempty"`
 	OperationID       string             `json:"operation_id,omitempty"`
 	Timings           *WriteTimings      `json:"-"`
+	// Dedupe asks the save to apply Config.SaveDedupe (merging repeats, reporting
+	// topic changes in AddObservationResult). Only a caller that tells the agent
+	// what happened sets it (MCP mem_save); every other caller saves exactly as
+	// upstream Engram does.
+	Dedupe bool `json:"-"`
 	// Org is a free-text grouping axis orthogonal to Scope (#776). Empty means unset.
 	Org            string `json:"org,omitempty"`
 	managedRuntime *managedRuntimeWrite
@@ -4742,6 +4747,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	replayed := false
 	var merge *SaveMerge
 	var topicChange *TopicChange
+	dedupe := p.Dedupe && s.cfg.SaveDedupe == SaveDedupeAuto
 	err := s.withWriteTimings(p.Timings, func(tx *sql.Tx) error {
 		replayed = false
 		merge, topicChange = nil, nil
@@ -4833,7 +4839,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 				if err := s.captureObservationVersionTx(tx, prev); err != nil {
 					return err
 				}
-				if topicChange, err = s.topicChangeTx(tx, prev, title, content); err != nil {
+				if topicChange, err = s.topicChangeTx(tx, prev, title, content, dedupe); err != nil {
 					return err
 				}
 				if _, err := s.execHook(tx,
@@ -4914,7 +4920,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 			return err
 		}
 
-		if s.cfg.SaveDedupe == SaveDedupeAuto {
+		if dedupe {
 			target, err := s.findMergeTargetTx(tx, p.Project, scope, p.Org, p.Type, topicKey, content)
 			if err != nil {
 				return err

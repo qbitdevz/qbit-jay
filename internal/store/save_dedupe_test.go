@@ -36,7 +36,7 @@ func dedupeSave(t *testing.T, s *Store, project, scope, typ, title, content, key
 	t.Helper()
 	r, err := s.AddObservationWithResult(AddObservationParams{
 		SessionID: "s-" + project, Type: typ, Title: title, Content: content,
-		Project: project, Scope: scope, TopicKey: key,
+		Project: project, Scope: scope, TopicKey: key, Dedupe: true,
 	})
 	if err != nil {
 		t.Fatalf("save %q: %v", title, err)
@@ -337,5 +337,18 @@ func TestSaveDedupeRevisionNeedsEveryOldNumberAndANewOne(t *testing.T) {
 		if r := dedupeSave(t, s, "alpha", "project", "decision", "New", tc.new, ""); r.Merge != nil && r.Merge.Kind == SaveMergeRevises {
 			t.Errorf("%s: merged as a revision", name)
 		}
+	}
+}
+
+func TestSaveDedupeOnlyForCallersThatAsk(t *testing.T) {
+	s := newDedupeStore(t, SaveDedupeAuto)
+	first := dedupeSave(t, s, "alpha", "project", "decision", "Export retry limit", dedupeBase, "")
+	// the CLI, the HTTP API and imports do not set Dedupe: nobody would tell the agent
+	r, err := s.AddObservationWithResult(AddObservationParams{SessionID: "s-alpha", Type: "decision", Title: "Retry cap", Content: dedupeBase, Project: "alpha", Scope: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ID == first.ID || r.Merge != nil || countLive(t, s) != 2 {
+		t.Fatalf("a save that did not ask was merged: %+v", r)
 	}
 }

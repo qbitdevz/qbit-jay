@@ -2,7 +2,9 @@ package store
 
 // Saving without duplicates (M9). Two behaviours, both off with
 // QBIT_JAY_SAVE_DEDUPE=off (the store's zero value), in which case a save is
-// byte-for-byte what upstream Engram does:
+// byte-for-byte what upstream Engram does. They apply only to a save that asks
+// for them (AddObservationParams.Dedupe: MCP mem_save, whose response tells
+// the agent); the CLI, the HTTP API, imports and sync save as upstream does:
 //
 //  1. A save with no matching topic_key is merged into a recent memory of the
 //     same project, scope, org and type only when no text is lost: its words
@@ -309,8 +311,8 @@ func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey
 // topicChangeTx reports a topic_key update that replaced a text with an
 // unrelated one. It runs after the replaced version was captured, so the
 // version number it reports is that capture's.
-func (s *Store) topicChangeTx(tx *sql.Tx, prev *Observation, title, content string) (*TopicChange, error) {
-	if s.cfg.SaveDedupe != SaveDedupeAuto {
+func (s *Store) topicChangeTx(tx *sql.Tx, prev *Observation, title, content string, dedupe bool) (*TopicChange, error) {
+	if !dedupe {
 		return nil, nil
 	}
 	overlap := ContentOverlap(prev.Content, content)
