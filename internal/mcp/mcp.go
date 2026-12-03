@@ -1741,7 +1741,7 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 		if timing != nil {
 			saveStarted = time.Now()
 		}
-		savedID, err := s.AddObservation(store.AddObservationParams{
+		saveResult, err := s.AddObservationWithResult(store.AddObservationParams{
 			ProjectProvenance: provenance,
 			SessionID:         sessionID,
 			Type:              typ,
@@ -1759,6 +1759,7 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 		if err != nil {
 			return mcp.NewToolResultError("Failed to save: " + err.Error()), nil
 		}
+		savedID := saveResult.ID
 		savedObservation, savedObservationErr := s.GetObservation(savedID)
 
 		var currentPrompt string
@@ -1796,6 +1797,7 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 		// Post-transaction conflict candidate detection (REQ-001).
 		// Detection failure does not fail the committed save, but must remain visible.
 		extra := map[string]any{"truncation": truncation}
+		msg += saveDedupeNotes(saveResult, topicKey, extra)
 		// Build CandidateOptions, forwarding any MCPConfig overrides.
 		// nil fields mean "use store defaults"; explicit pointer values override.
 		candOpts := store.CandidateOptions{
@@ -1845,6 +1847,7 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 				if c.TopicKey != nil {
 					entry["topic_key"] = *c.TopicKey
 				}
+				msg += likelyDuplicateNote(s, savedObservation, savedObservationErr, c, entry)
 				candList = append(candList, entry)
 			}
 			extra["candidates"] = candList
@@ -1859,6 +1862,63 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 		addImplicitGitProjectAdvisory(s, &detRes)
 		return respondWithProject(detRes, msg, extra), nil
 	}
+}
+
+// saveDedupeNotes turns what the store did about duplicates (M9) into additive
+// response fields and text. It returns "" and adds nothing when
+// QBIT_JAY_SAVE_DEDUPE=off, or when the save was neither merged nor a topic
+// change.
+func saveDedupeNotes(r store.AddObservationResult, topicKey string, extra map[string]any) string {
+	var msg string
+	if m := r.Merge; m != nil {
+		extra["merged"] = map[string]any{"id": m.ID, "kind": m.Kind}
+		switch m.Kind {
+		case store.SaveMergeSameContent:
+			msg += fmt.Sprintf("\nNot a new memory: this text is already stored as memory #%d; its duplicate count went up.", m.ID)
+		case store.SaveMergeContained:
+			msg += fmt.Sprintf("\nNot a new memory: this text is already stored as part of memory #%d.", m.ID)
+		case store.SaveMergeRevises:
+			msg += fmt.Sprintf("\nNot a new memory: this text revises memory #%d (it repeats that memory's numbers and adds new ones), which now holds it; the earlier text is in its history (mem_get_observation id=%d include_history=true). If it is another memory, save it under its own topic_key and restore the first one with mem_update.", m.ID, m.ID)
+		case store.SaveMergeExtends:
+			msg += fmt.Sprintf("\nNot a new memory: this text extends memory #%d, which now holds the fuller text; the earlier text is in its history.", m.ID)
+		}
+	}
+	if c := r.TopicChange; c != nil {
+		extra["topic_changed"] = map[string]any{
+			"id":               r.ID,
+			"previous_version": c.PreviousVersion,
+			"overlap":          math.Round(c.Overlap*100) / 100,
+		}
+		msg += fmt.Sprintf("\nCONTENT CHANGED — topic_key %q already held memory #%d and this save replaced its text with one that shares only %d%% of its words. The earlier text is kept as version %d (mem_get_observation id=%d include_history=true). If this is another memory, save it under its own topic_key and restore the first one with mem_update.",
+			topicKey, r.ID, int(math.Round(c.Overlap*100)), c.PreviousVersion, r.ID)
+	}
+	return msg
+}
+
+// likelyDuplicateOverlap is the share of words of the shorter text that a
+// candidate must have in common with the saved text to be marked as a likely
+// duplicate. It only marks; nothing is merged or hidden on its account.
+const likelyDuplicateOverlap = 0.8
+
+// likelyDuplicateNote adds overlap and, when high, likely_duplicate to a
+// candidate entry and returns the line that tells the agent. It adds nothing
+// when QBIT_JAY_SAVE_DEDUPE=off or the candidate cannot be read.
+func likelyDuplicateNote(s *store.Store, saved *store.Observation, savedErr error, c store.Candidate, entry map[string]any) string {
+	if !s.SaveDedupeEnabled() || savedErr != nil || saved == nil {
+		return ""
+	}
+	other, err := s.GetObservation(c.ID)
+	if err != nil {
+		return ""
+	}
+	overlap := store.ContentOverlap(saved.Content, other.Content)
+	entry["overlap"] = math.Round(overlap*100) / 100
+	if overlap < likelyDuplicateOverlap {
+		return ""
+	}
+	entry["likely_duplicate"] = true
+	return fmt.Sprintf("\nLIKELY DUPLICATE of memory #%d %q (%d%% of the words of the shorter text are in both). If it is the same memory, update that one (mem_update id=%d) or save again with its topic_key and keep only one; if not, judge it with mem_judge.",
+		c.ID, c.Title, int(math.Round(overlap*100)), c.ID)
 }
 
 func handleSuggestTopicKey() server.ToolHandlerFunc {

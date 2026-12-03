@@ -352,6 +352,11 @@ type WriteTimings struct {
 type AddObservationResult struct {
 	ID       int64
 	Replayed bool
+	// Merge is set when SaveDedupe merged the save into an existing memory.
+	Merge *SaveMerge
+	// TopicChange is set when SaveDedupe saw a topic_key update replace a text
+	// with an unrelated one.
+	TopicChange *TopicChange
 }
 
 type UpdateObservationParams struct {
@@ -907,6 +912,10 @@ type Config struct {
 	// SearchExpandBelow is how few original results trigger the expansion;
 	// zero selects the default (2). Only tests and the evaluators set it.
 	SearchExpandBelow int
+	// SaveDedupe selects the duplicate handling of a save (see
+	// save_dedupe.go). The zero value is off; qbit-jay's commands select auto
+	// unless QBIT_JAY_SAVE_DEDUPE=off.
+	SaveDedupe SaveDedupeMode
 }
 
 func DefaultConfig() (Config, error) {
@@ -4731,8 +4740,11 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 
 	var observationID int64
 	replayed := false
+	var merge *SaveMerge
+	var topicChange *TopicChange
 	err := s.withWriteTimings(p.Timings, func(tx *sql.Tx) error {
 		replayed = false
+		merge, topicChange = nil, nil
 		var managedConfirmed bool
 		if p.managedRuntime != nil {
 			if err := s.ensureManagedRuntimeWriteColumns(tx); err != nil {
@@ -4821,6 +4833,9 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 				if err := s.captureObservationVersionTx(tx, prev); err != nil {
 					return err
 				}
+				if topicChange, err = s.topicChangeTx(tx, prev, title, content); err != nil {
+					return err
+				}
 				if _, err := s.execHook(tx,
 					`UPDATE observations
 					 SET session_id = ?,
@@ -4899,6 +4914,22 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 			return err
 		}
 
+		if s.cfg.SaveDedupe == SaveDedupeAuto {
+			target, err := s.findMergeTargetTx(tx, p.Project, scope, p.Org, p.Type, topicKey, content)
+			if err != nil {
+				return err
+			}
+			if target != nil {
+				obs, err = s.applyMergeTx(tx, target, title, content, normHash)
+				if err != nil {
+					return err
+				}
+				observationID = target.id
+				merge = &SaveMerge{Kind: target.kind, ID: target.id}
+				return s.recordObservationSaveOperationTx(tx, p.OperationID, fingerprint, observationID, obs)
+			}
+		}
+
 		observationID, err = s.insertObservationTx(tx, p, title, content, scope, topicKey, normHash)
 		if err != nil {
 			return err
@@ -4919,7 +4950,7 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 	if !replayed {
 		s.noteObservationWrites(1)
 	}
-	return AddObservationResult{ID: observationID, Replayed: replayed}, nil
+	return AddObservationResult{ID: observationID, Replayed: replayed, Merge: merge, TopicChange: topicChange}, nil
 }
 
 func (s *Store) RecentObservations(project, scope string, limit int) ([]Observation, error) {

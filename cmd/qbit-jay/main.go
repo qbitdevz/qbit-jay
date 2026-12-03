@@ -818,6 +818,7 @@ func main() {
 	cfg = applyDocumentEnv(cfg)
 	cfg = applyFTSCompactEnv(cfg, os.Args[1])
 	cfg = applySearchExpandEnv(cfg)
+	cfg = applySaveDedupeEnv(cfg)
 
 	if os.Args[1] == "instance-id" {
 		id, err := store.EnsureInstanceID(cfg.DataDir)
