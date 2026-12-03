@@ -2261,11 +2261,64 @@ Every run uses a throwaway `HOME`, `USERPROFILE`, data and agent directories and
 trees were run from a checkout with a `.git`** (see "The +13.7 % was the harness"
 below).
 
-### What it does
+### Decision L7: opt-in, and no `topic_changed` (2026-12-03, after the held-out run)
+
+The user chose «Opt-in y apuntar a candidatos» after the held-out run below (duplicates 74 -> 72 against a
+target of at most 37; 11 false `topic_changed`). Done in `4b9c3ce`:
+
+- `QBIT_JAY_SAVE_DEDUPE` defaults to **`off`** (`ENGRAM_SAVE_DEDUPE` fallback kept); only `auto` opts in, any
+  other value is `off`. With the default, `mem_save` answers and stores what upstream does: the 300 saves of
+  the held-out set give the same responses (random sync and judgment ids and the `review_after` clock
+  aside) as upstream `11521f4` and the fork before `0c27fce`, 300 of 300, and the same rows; the dev stream
+  and the held-out stream give the counters of the fork before to the digit (tables below, "Counters after L7").
+  Unit proof: `TestHandleSave_DefaultIsUpstream` (default against explicit `off`, save by save, response and
+  stored rows), `TestApplySaveDedupeEnv`, `TestParseSaveDedupeMode`.
+- The `topic_changed` field, the `CONTENT CHANGED` text, `TopicChange` and its tests are removed, also under
+  `auto`. A save with a matching `topic_key` updates in place and keeps the replaced text as a version, which
+  is upstream's behaviour (`TestSaveDedupeTopicKeyUpdateIsUpstreamUnderAuto`,
+  `TestHandleSave_NoTopicChangeWarning`). The rows in the "What it does" table and the tables below that
+  mention the warning describe the state before this decision.
+- Kept under `auto` only: the merge rules (`same_content`, `contained`, `extends`, `revises`) and the
+  `overlap` / `likely_duplicate` candidate marks. **`likely_duplicate` stays**: on the held-out set 7 marks,
+  all 7 on the twin and none on another memory; on the dev stream 18 marks, 16 on the same memory. It is
+  precise, additive, and costs a read per candidate only when opted in; its weakness is recall (7 of the 72
+  strays on the held-out set have a marked twin), which is what T4 is for. `overlap` stays because the mark
+  is its threshold and the agent can read the margin.
+- Consequence to know: under `auto` the 12 dev-stream `lookalike_collide` saves (a different memory saved
+  under an existing `topic_key`) are no longer announced; they land on the row exactly as in upstream
+  (12 wrong merges, 12 memories with their latest facts replaced, all silent), with the replaced text in the
+  version history. That is upstream's behaviour and the dev-stream counters of the fork before.
+- The agent contract guarantee now says the detection is opt-in; the artifact was regenerated
+  (`go run ./tools/agent-contract`), the tool description and input schema are unchanged.
+- The E4 evaluator follows the product default: `off` unless `QBIT_JAY_SAVE_DEDUPE=auto`
+  (`scripts/qbit/e4-heldout.sh` passes `auto` and `off` explicitly; `e4-baseline.sh` now measures `off`).
+  The evaluator still reads `topic_changed` from a response, so the older trees can be compared; it is 0 now.
+
+**Counters after L7** (WSL Ubuntu on the Linux filesystem, Go 1.26.11, trees with a `.git`, 2,000 background
+rows, 1 replay, `TestE4`, temporary `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`,
+`QBIT_JAY_NO_IMPORT=1`; latency is one replay and not a measurement):
+
+| | Fork before (`0c27fce`, from above) | `4b9c3ce` default (off) | `4b9c3ce` `auto` |
+| --- | --- | --- | --- |
+| **Dev stream** stored rows / duplicates left | 203 / 64 | **203 / 64** | 170 / 31 |
+| wrong merges / memories with latest facts lost | 12 / 12 | **12 / 12** | 12 / 12, all silent now |
+| candidate recall / precision | 56/64 / 69/214 | **56/64 / 69/214** | 25/31 / 29/127 |
+| merged saves / `likely_duplicate` (same / other) | 0 / 0 | 0 / 0 | 34 / 18 (16 / 2) |
+| `topic_changed` | 0 | 0 | 0 (was 33) |
+| **Held-out** stored rows / duplicates left | 284 / 74 | **284 / 74** | 282 / 72 |
+| wrong merges / lost / silent landings | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| candidate recall / precision | 40/74 / 40/60 | **40/74 / 40/60** | 38/72 / 38/58 |
+| merged saves / `likely_duplicate` (same / other) | 0 / 0 | 0 / 0 | 2 (both `revises`) / 7 (7 / 0) |
+| `topic_changed` | 0 | 0 | 0 (was 11) |
+
+The per-pair run (`scripts/qbit/e4-heldout.sh` on upstream, `0c27fce` and `4b9c3ce`, `off` and `auto`)
+agrees with the table. The 12 collisions are not covered by the held-out set, as before.
+
+### What it did before L7
 
 | Case | Behaviour |
 | --- | --- |
-| Same `topic_key` as a memory of the project and scope | Updates in place, as before (L3). The replaced text is kept as a version (upstream already did that). New: when the text shares under 60 % of its words with the replaced one, or the title also changed (under 60 % in common) and more than a tenth of the words changed, the response adds `topic_changed {id, previous_version, overlap}` and a `CONTENT CHANGED` line |
+| Same `topic_key` as a memory of the project and scope | Updates in place, as before (L3). The replaced text is kept as a version (upstream already did that). **Removed in L7:** when the text shares under 60 % of its words with the replaced one, or the title also changed (under 60 % in common) and more than a tenth of the words changed, the response added `topic_changed {id, previous_version, overlap}` and a `CONTENT CHANGED` line |
 | No matching `topic_key`, text provably the same | Merged into the memory (`merged {id, kind}`, a `Not a new memory` line): `same_content` (same words; the other title goes to the history), `contained` (all inside it), `extends` (contains it and adds: the memory takes the longer text, the earlier one goes to the history) |
 | No matching `topic_key`, text repeats every number (2+ digits) of the memory's and adds one, 70 % of the words shared | `revises`: the memory takes the new text, the earlier one goes to the history; the response says how to undo it. The only merge that acts on a guess |
 | Anything else (paraphrase, translation, update that does not quote the old number) | Saved as before. Candidates whose words overlap the saved text by 0.8 or more carry `likely_duplicate: true` and `overlap`, and the response says `LIKELY DUPLICATE of memory #id` |
