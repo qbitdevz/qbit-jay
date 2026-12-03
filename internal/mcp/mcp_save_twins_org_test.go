@@ -24,6 +24,9 @@ func TestHandleSave_TitleCandidateOfAnotherOrgIsNeverMarked(t *testing.T) {
 			if _, ok := c["similarity"]; ok {
 				t.Errorf("a candidate of another org has a content similarity: %v", c)
 			}
+			if _, ok := c["overlap"]; ok {
+				t.Errorf("a candidate of another org has an overlap: %v", c)
+			}
 			// the same org is still marked
 			same := saveEnvelope(t, s, map[string]any{"title": "Export job retry limit again", "type": "decision", "org": "acme", "content": "We decided the retry limit of the export job is 5 attempts, as the provider throttles beyond that. Applies to internal/export."})
 			if c := candidateEntry(t, same, acme["id"]); c["likely_duplicate"] != true {
