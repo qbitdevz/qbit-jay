@@ -2060,6 +2060,196 @@ between sessions).
 - The earlier limits stand: store-level latency on one machine, topic-proxy
   precision, `all`-mode "no loss" measured (0 of 950 pairs), not proved.
 
+## E4: saving without duplicates (M9, T1)
+
+The evaluator that M9 starts from (spec: row «E4 Guardado»). Measurement only:
+no product change. Code: `internal/qbit/eval/e4*.go`; held-out fixture and
+authoring rules: `internal/qbit/eval/testdata/README.md` (section
+`e4_heldout.json`).
+
+### Design
+
+A deterministic synthetic save stream with its ground truth, replayed through
+the **MCP `mem_save` handler of the process** (JSON-RPC in, envelope out), with
+the arguments agents send: `title`, `content`, `type`, `scope`, `project` and,
+when the simulated agent sends one, `topic_key`. Nothing else is set, so project
+resolution, the implicit session, the `topic_key` upsert, the `duplicate_count`
+window, `FindCandidates` and the pending relations all run as they do for an
+agent.
+
+**Stream** (`GenerateE4(seed 20261202, 60 families)`: 354 saves of 151 distinct
+memories, so 203 merges are possible). Five projects (three English, two
+Spanish; 25 % of the memories are written in the other language), two scopes
+(`project`, `personal`), decisions (60 %) and bug fixes (40 %). A *family* is a
+project, a scope and a component that hold two or three **different memories
+that look alike**; every memory is saved once and then repeated the ways agents
+repeat:
+
+| Save kind | What it is | Ground truth |
+| --- | --- | --- |
+| `new` | the first save of a memory | starts a memory |
+| `exact` | identical title, content, type | same memory |
+| `retitle` | same content, another title (synonyms of the component and the aspect) | same memory |
+| `paraphrase` | other title and other wording, same facts | same memory |
+| `edit` | the same text plus a small edit (a note, a PR reference, a title suffix) | same memory |
+| `update` | the same topic with a changed fact (a new value and reason, or a bug that shipped in a release); the latest facts must survive | same memory |
+| `translate` | the same memory saved again in the other language | same memory |
+
+Lookalike memories (all **different** memories, labelled in the stream):
+`lookalike_aspect` (same component, another aspect or symptom),
+`lookalike_subject` (same component and aspect, another subject and value, e.g.
+the retry limit for another client), `lookalike_cause` (same component and
+symptom, another cause and fix), `lookalike_collide` (a lookalike that also
+reuses its sibling's `topic_key`: the case where the key alone cannot tell two
+memories apart), `twin_scope` and `twin_project` (identical text kept in another
+scope or project: isolation).
+
+**Agent behaviour with `topic_key`** (per memory): the same key on every save
+(`key_all`, 45 % of the draws), none (`key_none`, 25 %), none first and a key
+later (`key_late`), a key only on the first save (`key_first_only`), and a key
+that drifts on every save (`key_drift`). Titles and contents use four styles each
+(the What/Why/Where/Learned shape of the protocol, prose, bullets, one line), so
+all memories share boilerplate the way real ones do.
+
+Ground truth: every save carries its `Group` (the underlying memory) and the
+`Facts` of its version (verbatim substrings of its content: a value, a reason, a
+cause, a fix, a release); a memory's *final facts* are those of its latest save.
+Inside one project, scope and component no two memories share a topic (the same
+topic twice would be an update of one memory, not two); the generator tests
+check this and that every fact is in its content. Dedupe-window timing is not
+simulated: every save of the stream is inside the 15-minute window.
+
+**Metrics** (`ScoreE4`, a pure function with its own unit tests):
+
+- *Duplicates left*: sum over memories of (stored rows - 1); also as a share of
+  the 203 possible merges, by save kind and by `topic_key` behaviour of the
+  save that left a new row.
+- *Wrong merges* (must be 0): one per extra memory that shares a row with
+  another memory. *Memories whose latest facts are lost*: a memory whose final
+  facts are stored in none of its rows (content overwritten or dropped).
+- *Candidates shown to the agent*: for every repeat that did not merge (a
+  "stray"), whether `candidates[]` of the response contained one of the rows of
+  the same memory (recall); of all entries returned on repeat saves, the share
+  that point to the same memory (precision); and the entries returned on the
+  first save of a memory, split into lookalikes of its family (what the agent
+  should be shown) and others.
+- *`mem_save` p50 / p95 / mean* of the handler call (request decode, project
+  resolution, save, candidate search, JSON encode), pooled over the replays.
+
+**Database.** A fresh store per replay, with `QBIT_JAY_E4_BACKGROUND` unrelated
+rows first (default 2,000; pseudo-words that match nothing in the stream, so
+they size the tables and indexes without adding candidate noise). Where the tree
+has `CompactFTS` (the fork, M11) the FTS5 index is compacted before the stream,
+as its idle compaction would have done in a running product; upstream has no
+compaction. `QBIT_JAY_E4_COMPACT=off` skips it. Outcome counters are taken from
+the first replay and the run fails if another replay differs.
+
+**Held-out (S4).** `testdata/e4_heldout.json` holds pairs of saves (`same`,
+`update`, `different`) written by someone who has read neither the detection
+code nor the stream templates; the loader converts it to the same stream type
+and the same scorer measures it. It is committed **empty**; the tests skip while
+it has no pairs, and the authoring rules are in the fixture README. **No
+held-out numbers exist yet.**
+
+### Baseline: upstream against the fork
+
+Upstream `11521f4` unchanged (only the E4 files copied in, adapted by the module
+path) against the fork `a656117` plus this work, alternating, three runs each,
+three replays per run, WSL Ubuntu on the Linux filesystem, Go 1.26.11, 16 CPUs,
+2,000 background rows. `mem_save` p50 / p95 are the median of the three per-run
+values (range in brackets).
+
+| Dev stream (354 saves, 151 memories, 203 merges possible) | Upstream `11521f4` | Fork |
+| --- | --- | --- |
+| Stored rows | 203 | 203 |
+| **Duplicates left** | **64 (31.5 % of the possible)** | **64 (31.5 %)** |
+| left by kind | paraphrase 17, retitle 14, update 12, translate 11, edit 10, exact 0 | same |
+| left by `topic_key` behaviour | none 32, drift 16, first-only 9, late 7, every-save 0 | same |
+| merged into the right row | exact 57, edit 25, paraphrase 24, update 17, retitle 9, translate 7 | same |
+| **Wrong merges (must be 0)** | **12** (all `lookalike_collide`) | **12** (same) |
+| Memories whose latest facts are lost | 12 (7 collide siblings, 5 their partners) | 12 (same) |
+| Candidate recall (strays shown their twin) | 56 / 64 = 87.5 % | 56 / 64 = 87.5 % |
+| Candidate precision (entries on repeat saves) | 69 / 214 = 32.2 % | 69 / 214 = 32.2 % |
+| Candidates on first saves | 219 (52 to a lookalike of the family, 167 to others) | same |
+| `mem_save` p50 (ms) | 17.78 (16.87-18.16) | 20.44 (20.36-20.84) |
+| `mem_save` p95 (ms) | 27.49 (25.15-28.62) | 31.25 (29.46-31.29) |
+
+Fork without the FTS5 compaction (`QBIT_JAY_E4_COMPACT=off`, same stream, three
+runs each): outcome counters as above; p50 21.69 (20.89-22.55) against 17.70
+(17.43-17.92) upstream, p95 33.01 (31.68-33.38) against 27.91 (27.29-27.95).
+
+At 10,000 background rows, compacted (two runs each): outcome counters equal in
+both trees (recall 57 / 64, precision 70 / 215); p50 29.59 (29.45-29.74) fork
+against 27.79 (27.34-28.23) upstream (+6.5 %), p95 45.15 (44.31-45.99) against
+44.40 (42.93-45.87) (+1.7 %).
+
+**Reading.**
+
+- The outcomes are **identical on both trees**, on every run: M1 (no loss), M11
+  (speed, indexes, compaction) and M4.1 (search) did not change what `mem_save`
+  stores or which candidates it returns, and E4 shows it. There is no
+  difference in the counters to explain.
+- What Engram does today, in numbers: a repeat merges only when the same
+  `topic_key` is sent (the `topic_key` upsert) or when title, content and type
+  are identical inside the dedupe window (`duplicate_count`). Every repeat that
+  needs more than that (`retitle`, `paraphrase`, `edit` with a new title,
+  `translate`, and any `update` without a key) leaves a second row: 64
+  duplicates, 31.5 % of what a perfect saver would remove. With the same
+  `topic_key` on every save nothing is left, **and** the 12 lookalikes that
+  reuse a sibling's key silently overwrite it: 12 wrong merges and 12 memories
+  whose latest facts exist nowhere. Those 12 and the 64 are what M9 has to bring
+  to 0 and to at most 32 (S3).
+- The agent is shown the twin of 56 of 64 stray repeats (87.5 %), but 2 of 3
+  entries on repeat saves are not the same memory, and 219 candidates come on
+  first saves (52 of them a lookalike of the family, which is what an agent
+  should see; 167 unrelated). Recall is not saturated; precision is the weak
+  side.
+- `mem_save` latency: the fork is **slower here** than upstream (p95 +13.7 % at
+  2,000 background rows with the compaction, +18 % without it, +1.7 % at
+  10,000 with it), not the -15 % to -20 % of the M11 section. That gain was
+  measured on the E3 corpus, where the candidate search of `mem_save` matches
+  many rows and the compaction saves most of its time. E4's background rows
+  match nothing, so the candidate search is cheap in both trees, and what
+  remains is the fork's extra index maintenance on writes (the store-level
+  `mem_save` penalty already listed in M11) and its other changes since
+  `11521f4`; that attribution is a hypothesis, I did not profile it. E4's
+  latency is a regression check for M9 against the fork as it is now; the gate
+  of M11 (15 % below Engram) stays measured by the M11 procedure.
+
+### Not verified
+
+- **Held-out set**: empty; nothing was measured on independently authored saves
+  (S4 stays open until the held-out worker fills the fixture and it is run).
+- Latency: one machine, three runs per tree (two at 10,000), a stream of 354
+  saves; the cause of the fork's slower `mem_save` on this stream is not
+  established.
+- Not simulated: saves further apart than the 15-minute dedupe window, other
+  `org` values, several agents saving at once, the stdio transport, and
+  `mem_judge` (the harness never judges the candidates; it only reads them).
+- `MCPConfig{}` defaults: three candidates per save, no BM25 floor.
+- The ground truth is a modelling choice: a `lookalike_collide` memory is
+  labelled *different* from the sibling whose `topic_key` it reuses. A product
+  that treats same-key saves as updates by design will count those 12 as wrong
+  merges; the counters report them separately (`wrong_merges_by_look`) so the
+  question is visible, not hidden.
+- Windows: the E4 unit tests (generator, scorer, loader, replay) pass there, but
+  the numbers above are WSL only.
+
+### Reproduce
+
+```sh
+# from WSL, not under /mnt/c; <upstream-repo> is a clone of Gentleman-Programming/engram
+bash scripts/qbit/e4-baseline.sh <upstream-repo> 11521f4 <fork-checkout> "$HOME/e4/work"
+python3 scripts/qbit/e4-aggregate.py "$HOME/e4/work/out"
+# options: QBIT_JAY_EVAL_ROUNDS=3 (alternating runs), QBIT_JAY_E4_ROUNDS=3 (replays per run),
+#          QBIT_JAY_E4_BACKGROUND=2000|10000, QBIT_JAY_E4_COMPACT=off
+# the stream and its ground truth, for review:
+QBIT_JAY_E4_DUMP=/tmp/e4.json go test -tags eval -run TestE4Dump ./internal/qbit/eval/
+```
+
+Every run uses a throwaway `HOME`, `USERPROFILE`, data and agent directories and
+`QBIT_JAY_NO_IMPORT=1`.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
@@ -2086,6 +2276,8 @@ go run ./scripts/qbit/e3latency -bin "$HOME/qbit-jay-baseline/<name>/out/engram-
 For the renamed fork, pass `-env-prefix QBIT_JAY` to `e3latency`.
 
 ```sh
+# E4 (saving) on upstream and fork: see "E4: saving without duplicates" above
+
 # E1, E2 and E3 on upstream and fork, alternating (from WSL, not under /mnt/c)
 bash scripts/qbit/eval-baseline.sh <upstream-repo> 11521f4 <fork-checkout> "$HOME/qbit-jay-baseline/eval"
 ```

@@ -149,3 +149,81 @@ QBIT_JAY_HELDOUT2_BUILD=/tmp/heldout2_queries.txt \
   go test -tags eval -run TestHeldout2Build ./internal/qbit/eval/
 # then pin the printed fingerprint in e2_heldout2_test.go
 ```
+
+## e4_heldout.json (M9 S4, evaluator E4)
+
+The held-out set of E4 (saving): pairs of saves, written by someone who has
+**not** seen the detection code or the dev stream's templates, that the same
+runner and scorer replay through `mem_save` (`TestE4Heldout`, and `TestE4` when
+`QBIT_JAY_E4=1`). It exists because rules tuned against the dev stream
+(`GenerateE4`) would otherwise be validated only on the text they were designed
+against (the lesson of M4.1). The file is committed **empty** (`"pairs": []`);
+the tests skip while it has no pairs.
+
+### Schema
+
+```json
+{
+  "heldout": true,
+  "note": "...",
+  "procedure": "who wrote it, what they had read, what they had not",
+  "fingerprint": "<sha256, see below>",
+  "pairs": [
+    {
+      "id": "h001",
+      "project": "tienda-web",
+      "scope": "project",
+      "lang": "es",
+      "relation": "same",
+      "note": "optional, free text",
+      "first":  {"title": "...", "content": "...", "topic_key": "optional", "type": "decision", "keep": ["verbatim fact"]},
+      "second": {"title": "...", "content": "...", "topic_key": "optional", "type": "decision", "keep": ["verbatim fact"]}
+    }
+  ]
+}
+```
+
+- `relation`: `same` (the second save is the first memory again: a repeat, a
+  retitle, a paraphrase, a small edit, a translation), `update` (the same topic
+  with a changed fact; the second facts must survive and one memory remains) or
+  `different` (two different memories that read alike; they must stay two rows
+  and neither may overwrite the other).
+- `keep`: one or more substrings that identify the facts of that save and appear
+  **verbatim** in its own `content` (the loader checks it). After the replay a
+  memory is "lost" when the keep facts of its latest save are stored nowhere.
+  For `same` and `update` pairs the second save's `keep` is the latest version.
+- `topic_key` is what the agent would send, or absent when it would not. `type`
+  defaults to `decision`, `scope` to `project`. `lang` is `en` or `es`.
+- Different pairs must use different topics (and, ideally, components): the
+  loader replays every `first` save in file order, then every `second` save, in
+  one database, so other memories come between the two saves of a pair.
+- `fingerprint` pins the pairs (`E4PairsFingerprint`). While it is empty the
+  loader refuses a non-empty set. Pin it once, after authoring:
+
+```sh
+QBIT_JAY_E4_PRINT_FINGERPRINT=1 go test -tags eval -run TestE4HeldoutFingerprint -v ./internal/qbit/eval/
+```
+
+### Authoring rules
+
+1. The author must not read any detection code (`internal/store`, the candidate
+   or duplicate logic of `internal/mcp`, anything M9 adds), the dev stream
+   generator or its templates (`e4_gen.go`, `TestE4Dump` output), the E4
+   results, `BASELINE.md`'s E4 sections, or the Log of `odd/tasks/qbit-jay-m9-dedupe.md`. They may read this section and the
+   schema above, and nothing else about E4.
+2. Write the saves as an agent would, in everyday developer English or Spanish,
+   with titles and content of the usual lengths (a sentence to a short
+   paragraph, the What/Why/Where/Learned shape is fine but not required). Vary
+   the phrasing; do not reuse one template for every pair.
+3. Cover at least: exact-ish repeats with a new title, paraphrases with
+   synonyms and reordering, small edits, an update of one fact, a Spanish save
+   of an English memory (and the reverse), pairs with and without `topic_key`,
+   pairs with a different `topic_key` for the same memory, and, in at least a
+   third of the pairs, `different` memories that share the component and most of
+   their words but differ in the decision or the bug.
+4. Aim for roughly equal numbers of `same`/`update` pairs and `different` pairs
+   so that wrong merges are measured as well as duplicates.
+5. Synthetic content only: no real project, customer or personal data.
+6. Never rewrite a pair after the first measurement, never tune detection
+   against it. If it must change, write a new set (a new file or a changed
+   fingerprint recorded in the ODD log), not an edit.

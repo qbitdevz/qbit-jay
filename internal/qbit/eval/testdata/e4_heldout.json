@@ -1,0 +1,7 @@
+{
+  "heldout": true,
+  "note": "E4 held-out set (S4 of M9): pairs of saves written independently of the detection code and of the dev stream templates. Empty until the held-out worker fills it; the tests skip while there are no pairs. Authoring rules and schema: testdata/README.md, section e4_heldout.json.",
+  "procedure": "",
+  "fingerprint": "",
+  "pairs": []
+}
