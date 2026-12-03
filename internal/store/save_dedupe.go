@@ -101,7 +101,7 @@ const (
 	// mergeScanRows and mergeScanSpan bound the lookup: the most recent
 	// memories of the project and scope, among the latest inserted rows.
 	mergeScanRows = 30
-	mergeScanSpan = 300
+	mergeScanSpan = 150
 	// reviseMinOverlap: a text that repeats the old numbers and adds new ones is
 	// a revision only when it also shares this much of its words with the old.
 	reviseMinOverlap = 0.7
