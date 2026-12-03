@@ -2997,6 +2997,152 @@ QBIT_JAY_GATE_ROUNDS=20 bash scripts/qbit/m11-gate.sh <clone> 11521f4 <clone> <w
 python3 -I scripts/qbit/m11/gate-stats.py <work>/m11/out
 ```
 
+## M9 T4 speed: where the twin lookup costs, what was done about it, and the gate again (L13, L14)
+
+2026-12-03, WSL2 Ubuntu (ext4, 16 threads, `go1.26.11`, `GOTOOLCHAIN=local`), clones with their own `.git`, temporary
+`HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`; nothing of the real `~/.engram`,
+`~/.qbit-jay` or `~/.pi` was touched, no `git init` ran in a home. Decision L13: optimize the search first, until `mem_save`
+with the twin candidates on is at least 15 % below Engram again, measured the L12 way (20 interleaved rounds, bootstrap CI);
+if not reached, the candidates stay optional. Base `fe1735e`; changes in `8b93c85` (test, counter) and `c3c6848` (code), the
+default in the commit after them.
+
+### 1. Profile: where the +10 % p95 / +3.4 ms p50 went
+
+10,000-memory flat corpus of the M11 sections (6 projects: `web-shop` 30, `mobile-app` 20, `data-platform` 20, `internal-tools` 15,
+`billing-api` 10, `docs-site` 5), MCP handler, fork compacted, 230 `mem_save` calls (30 warm-up, 200 timed) per process,
+`QBIT_JAY_SAVE_DEDUPE=candidates` and `off` (`QBIT_JAY_M11_PROF`: CPU and allocation profile of the `mcp/save` phase). The
+counts come from a scratch copy of the tree (not committed) that logs one line per `FindTwins` call: wall time, whether a window
+was created or another evicted, rows read.
+
+**The cache-eviction hypothesis is confirmed.** The window was kept for at most four projects and scopes
+(`twinCacheProjects = 4`); the workload uses six, so the least recently used window was dropped and the next save of that
+project read its 500 ids again:
+
+| 230 saves at 10,000 memories (before, `fe1735e`) | |
+| --- | --- |
+| windows created / evicted | **56 (24 % of the saves) / 52** (6 would be the cold start) |
+| rows read from the database and tokenized | **4,372** (19 a call; a save needs 1) |
+| a call that rebuilds a window | **8.54 ms** (7.20 ms of it the window, 75 rows read on average, up to 146) |
+| a call that does not | 1.87 ms (0.29 ms the window) |
+| `FindTwins` wall per save: mean / p50 / p95 / max | 3.49 / 1.98 / 10.28 / 34.48 ms |
+
+The rebuilds are 56 x 8.54 / 230 = **2.1 ms of the 3.5 ms mean (59 %)** and they are a quarter of the saves, so they fill the
+whole p95 tail: the mean cost (3.5 ms) is the +3.4 ms of the p50 in L12, and the tail is the +10 % at p95. Profile of the
+`mcp/save` phase: `FindTwins` 0.63 s of 10.93 s of CPU samples (5.8 %: the window 0.32 s, `twinWordsOf` 0.26 s, the
+generation-fence `stat` 0.15 s) and **119 MB of the 259 MB allocated (46 %)**: `queryexpand.Words` 70 MB (tokenizing the
+rebuilt rows), and 22 MB in `twinSimilarity`, which built the set of forms of both texts again for every row it compared
+(about 100 rows a save). The rest of the save is FTS5 (`FindCandidates` is 82 % of the samples of `off`; the fork's other work
+is 12.6 %, in pieces of at most 2.7 %: session lookup, project detection, the insert, the fence), the figure M11 T5 gave.
+
+### 2. What changed (results unchanged)
+
+- **One shared window**: the prepared rows of the latest 500 ids of every project and scope live in one map (`twinCache.rows`,
+  bounded by the id range, so by one window of memory however many projects are in use); each project and scope remembers how
+  far it has been read (`twinCache.seen`). A row is read and tokenized once, when its project and scope first look at it.
+- A text is prepared once (`twinText`: forms, weights, their sum) instead of two maps per comparison; the rows to offer are
+  read again in one query instead of one each; the MCP handler hands over the memory it already read (`TwinOptions.Saved`), so
+  `FindTwins` does not read it again; the window query reads three columns, not six.
+- A save that lands on a row the window already holds (a `topic_key` update) refreshes that row's words, so the kept words are
+  not older than the save (see the next section for what this changes).
+- The counter `twinCache.read` (rows read from the database) is the seam of the tests: `TestFindTwinsReadsEachRowOnceWhateverTheNumberOfProjects`
+  (90 saves over nine projects: **405 rows read before, at most 90 now**, RED on `8b93c85`, GREEN on `c3c6848`),
+  `TestFindTwinsStaysInItsOwnProjectAndScopeAmongMany` (a twin is only of the save's own project and scope in a shared
+  window) and `TestFindTwinsGivenTheSavedMemoryAnswersAsWhenItReadsIt`. The nine earlier cache tests (twin found, translated,
+  limits, offered twice, judged pairs, lookback, re-read of what is offered, older row, long text) pass unchanged.
+
+After, same workload: **windows created 6 (the cold start, inside the warm-up), evicted 0, rows read 720** (4,372 before);
+`FindTwins` per save mean / p50 / p95 / max **2.03 / 1.67 / 4.06 / 13.7 ms** (the max is the first save of a project, inside the
+warm-up; the 200 timed saves: mean 1.84, p95 3.60 ms); CPU 0.34 s of 10.85 s (**3.1 %**), allocations 38.7 MB of 175 MB
+(**22 %**, the 22 MB of `twinSimilarity` gone). Where the 1.9 ms of a save goes now (mean / p50 / p95 in microseconds, a second
+instrumented run): the window query 559 / 307 / 724, reading and tokenizing the ~3 title candidates that are outside the window
+(658 of them in 230 saves, 625 distinct, so nothing to cache) 567 / 424 / 1,257, the pending-relation inserts of the offered
+twins 328 / 276 / 1,005, reading them again 128, scanning the window 115, tokenizing the save 115. Each is a database round
+trip of 0.3 ms or more through `database/sql` (one connection, `SetMaxOpenConns(1)`, so nothing can overlap with the title query).
+`GOGC=off` does not change the gap between `candidates` and `off`, so the remainder is not garbage collection.
+
+### 3. Same results, save by save
+
+`TestE4SaveTrace` (`internal/qbit/eval/e4_trace_test.go`) replays one E4 stream through the MCP handler (2,000 background rows,
+`candidates`) and writes the response of every save with the random ids masked (sync, judgment and review dates). Compared
+with `cmp`:
+
+| Build | E4 dev (354 saves) | e4_heldout (300) | e4_heldout2 (300) |
+| --- | --- | --- | --- |
+| `fe1735e` run twice | identical | identical | identical |
+| old code with the window rebuilt on every call (cap 0) against the new code | **identical** | **identical** | **identical** |
+| `fe1735e` as shipped (cap 4) against the new code | candidate ids, order, marks, found_by and text identical; **5 saves differ in the `similarity` number of a title candidate** (0.18 to 0.22, 0.20 to 0.13, 0.23 to 0.21, 0.21 to 0.26, 0.26 to 0.25; every one below 0.4, so no mark and no extra) | identical | identical |
+| old code with 64 windows (no eviction) against the cap-0 code | differs | identical | differs |
+
+So the new code is the old code with a window that is always fresh, byte for byte on 954 saves. The five dev saves differ from
+the shipped build because the shipped one scored a title candidate with words kept from before that memory was updated by a
+`topic_key` save, or not, depending on which window had been evicted in between: the result depended on how many projects had
+been in use. The new code refreshes the row when the save lands on it, so it does not. The lists, the marks and the text are
+the same on every one of the 954 saves; E1 and E2 were not run: no code they use changed (`FindTwins` is only called from the
+MCP `mem_save`).
+
+### 4. The speed gate again
+
+L12 method: `scripts/qbit/m11-gate.sh` (20 rounds, the three variants in each with the starting one rotating, 200 timed saves
+per variant and round, 30 warm-up, flat 10,000-memory corpus, fork compacted, `.git` in both trees), statistics
+`scripts/qbit/m11/gate-stats.py` (bootstrap 95 % CI, 10,000 resamples of the rounds, seed 20261203). Trees: Engram `11521f4`,
+HEAD `c3c6848` with `QBIT_JAY_SAVE_DEDUPE=off` and with `candidates`. All 60 runs exited 0. **The run was noisy**: rounds 12
+and 13 (and round 1) have a p95 of 267 to 1,086 ms in every variant, which is the machine and not a variant (the median of
+the rounds is the figure the gate uses, and the CI is wide for that reason).
+
+| 20 rounds | Engram | HEAD `off` | HEAD `candidates` |
+| --- | --- | --- | --- |
+| p95, median of the rounds (min-max) ms | 127.94 (101.66-686.01) | 101.75 (80.10-1085.82) | 108.50 (90.52-578.88) |
+| p50, median of the rounds (min-max) ms | 75.33 (66.14-92.63) | 59.92 (53.69-71.90) | 61.97 (56.36-93.32) |
+
+| p95 | difference of the medians | paired median | paired mean | CI of the median | CI of the mean | rounds faster |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`candidates` against Engram** | -15.2 % | **-13.4 %** | -14.3 % | **-16.7 to -8.8 %** | -21.7 to -6.7 % | 19 of 20 |
+| `off` against Engram | -20.5 % | -20.9 % | -10.8 % | -27.6 to -14.2 % | -22.7 to +3.6 % | 16 of 20 |
+| `candidates` against `off` (the lookup) | +6.6 % | +9.0 % | +4.8 % | +2.7 to +11.4 % | -9.0 to +17.2 % | 5 of 20 |
+
+| p50 | difference of the medians | paired median | paired mean | CI of the median | CI of the mean | rounds faster |
+| --- | --- | --- | --- | --- | --- | --- |
+| `candidates` against Engram | -17.7 % | -17.7 % | -17.8 % | -19.6 to -15.5 % | -20.3 to -15.1 % | 19 of 20 |
+| `off` against Engram | -20.5 % | -20.7 % | -21.5 % | -23.1 to -19.0 % | -22.9 to -20.1 % | 20 of 20 |
+| `candidates` against `off` (the lookup) | +3.4 % | +3.6 % | +4.8 % | +2.1 to +5.7 % | +1.5 to +8.6 % | 3 of 20 |
+
+Supplement (post hoc, not the gate): without rounds 1, 12 and 13, 17 rounds. p95: `candidates` against Engram -13.5 % paired
+(CI -17.5 to -9.8 %), `off` against Engram -20.8 % (CI -26.0 to -13.4 %), the lookup +8.6 % (CI +1.7 to +11.2 %); p50:
+`candidates` against Engram -17.8 % (CI -20.4 to -15.5 %), the lookup +3.5 % (CI +2.1 to +5.2 %). Two 6-round trial runs on the
+way (after the shared window, and with the final code) gave the lookup at p50 +4.0 % and +2.8 % paired and at p95 +8.8 % and
++8.1 %, with the same noise (one round at 179 ms for Engram in the second, one at 197 ms for the candidates in the first).
+
+**Verdict: the gate is NOT MET.** `candidates` against Engram at p95 has its whole CI above -15 % (upper end -8.8 %; -9.8 % without the
+noisy rounds). `off` does not meet it either in this run (upper end -14.2 %, -13.4 % without the noisy rounds; L12: -10.8 %), so
+the fork's own margin at p95 is about 14 to 15 % and any cost added to a save leaves it short of 15 %: the lookup cannot make up
+for it. What the work bought: the lookup at p50 went from +6.0 % (CI +3.5 to +8.0 %) to +3.6 % (+2.1 to +5.7 %), from 3.4 ms to
+about 2 ms, and at p95 from +10.1 % (+9.7 to +15.1 %) to +9.0 % (+2.7 to +11.4 %): the rebuilds are gone, the p95 gap is not
+(the tail of the lookup itself is 4 ms: the window query, the title candidates outside the window and the relation inserts,
+each a round trip of 0.3 ms or more). Further cuts would be a merged window and title-candidate read and fewer round
+trips, worth perhaps 0.5 ms (about 1 %), not the 6 to 9 points needed; the title query that is 80 % of the save is the
+result of the M11 T5 work and cannot be made cheaper without changing which candidates `mem_save` lists.
+
+### 5. Decision (L14)
+
+The user's rule for this case: if the 15 % is not reached, the candidates stay optional. The product default is `off`
+(`cmd/qbit-jay/save_dedupe_env.go`: unset or empty is `SaveDedupeOff`; `TestApplySaveDedupeEnv` was changed first and failed on the
+old default); `QBIT_JAY_SAVE_DEDUPE=candidates` turns the twin candidates on (recall 50.7 % to 92.8 %, precision 71.4 % to
+82.1 % on held-out 2). `DOCS.md` and the agent contract guarantee (`internal/mcp/agent_contract.go`, `docs/contracts/agent-contract-v1.json`,
+digest regenerated) now say opt-in. The evaluator still reads an unset variable as `off`, which is the product default again.
+With `off` `mem_save` is Engram's byte for byte and its p95 is about 14 to 21 % below it (the gate's 15 % is met by the
+medians, not by the whole CI, as before).
+
+Reproduce (WSL, a clone with its own `.git`):
+
+```sh
+QBIT_JAY_E4_TRACE=<file> QBIT_JAY_E4_TRACE_STREAM=dev|heldout|heldout2 QBIT_JAY_SAVE_DEDUPE=candidates \
+  go test -tags eval ./internal/qbit/eval/ -run TestE4SaveTrace -v        # then cmp two builds' files
+QBIT_JAY_EVAL_SIZES=10000 bash scripts/qbit/m11-profile.sh setup <upstream-clone> 11521f4 <clone> <work>
+QBIT_JAY_EVAL_SIZES=10000 bash scripts/qbit/m11-profile.sh build <upstream-clone> 11521f4 <clone> <work>
+QBIT_JAY_GATE_ROUNDS=20 bash scripts/qbit/m11-gate.sh <upstream-clone> 11521f4 <clone> <work>
+python3 -I scripts/qbit/m11/gate-stats.py <work>/out
+```
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
