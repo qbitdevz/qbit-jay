@@ -61,7 +61,9 @@ echo
 echo "$COUNT new upstream commit(s) since the last review."
 echo
 echo "== Candidates: subjects mentioning fix, security, CVE or bug =="
-FLAGGED="$(printf '%s\n' "$LOG" | grep -i -E 'fix|secur|cve|bug' || true)"
+# Match on the subject only (after the first ": "), at word starts, so author
+# names and words like "prefix" or "debug" do not flag a commit.
+FLAGGED="$(printf '%s\n' "$LOG" | awk '{ s = $0; sub(/^[^:]*: /, "", s); if (tolower(s) ~ /(^|[^a-z])(fix|secur|cve|bug)/) print }' || true)"
 if [ -n "$FLAGGED" ]; then
   printf '%s\n' "$FLAGGED" | sed 's/^/  * /'
 else
