@@ -40,6 +40,11 @@ type e4Rec struct {
 	Warned bool
 	// CandMarks: candidates[i] carried likely_duplicate=true (M9).
 	CandMarks []bool
+	// MergedKind: the rule the response names for a merge (same_content,
+	// contained, extends, revises); Text: the response envelope as sent. Both
+	// serve the per-pair held-out report, not the scorer.
+	MergedKind string
+	Text       string
 }
 
 // E4Latency summarizes mem_save latency over every timed call.
@@ -413,6 +418,20 @@ func replayE4(dir string, st *E4Stream, background int) (*e4Replay, error) {
 			return nil, fmt.Errorf("create session: %w", err)
 		}
 	}
+	// Projects of a held-out set are not the dev stream's five: the handler
+	// refuses a project no session backs, so they exist too, as for an agent.
+	known := map[string]bool{}
+	for _, p := range e4Projects {
+		known[p.name] = true
+	}
+	for _, sv := range st.Saves {
+		if !known[sv.Project] {
+			known[sv.Project] = true
+			if err := s.CreateSession("e4-"+sv.Project, sv.Project, "/synthetic/"+sv.Project); err != nil {
+				return nil, fmt.Errorf("create session: %w", err)
+			}
+		}
+	}
 	if err := e4Background(s, background); err != nil {
 		return nil, err
 	}
@@ -544,6 +563,10 @@ func e4ParseSave(enc []byte, rec *e4Rec) {
 	}
 	rec.ID, rec.Judgment = *env.ID, env.Judgment
 	rec.Merged, rec.Warned = env.Merged != nil, env.TopicChanged != nil
+	rec.Text = resp.Result.Content[0].Text
+	if k, ok := env.Merged["kind"].(string); ok {
+		rec.MergedKind = k
+	}
 	for _, c := range env.Candidates {
 		rec.Cands = append(rec.Cands, c.ID)
 		rec.CandMarks = append(rec.CandMarks, c.Likely)
