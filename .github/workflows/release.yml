@@ -27,9 +27,10 @@ jobs:
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
 
-      # The changelog starts at the previous release tag reachable from this
-      # tag (never an upstream one), and a hand-written header at
-      # .github/release-notes/<tag>.md is used when the file exists.
+      # The changelog starts at the previous version tag reachable from this
+      # tag, and a hand-written header at .github/release-notes/<tag>.md is used
+      # when the file exists. This relies on origin carrying only qbit-jay tags:
+      # never push Engram's (v1.x-v3.x) tags here, they would match v[0-9]*.
       - name: Previous tag and release header
         id: opts
         env:
