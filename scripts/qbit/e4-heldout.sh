@@ -5,9 +5,10 @@
 #   pre       the fork before M9 at <pre-ref>
 #   post      the fork after (<post-ref>), QBIT_JAY_SAVE_DEDUPE=auto
 #   post-off  the fork after with QBIT_JAY_SAVE_DEDUPE=off (must equal pre)
+#   post-def  the fork after with QBIT_JAY_SAVE_DEDUPE unset (the product default, candidates since M9 T4)
 # Every tree is a real clone WITH a .git (the fork's project detection spawns
 # git per save otherwise, see BASELINE "The +13.7 % was the harness"). The E4
-# files (internal/qbit/eval/e4*.go and testdata/e4_heldout.json) of
+# files (internal/qbit/eval/e4*.go and testdata/e4_heldout*.json) of
 # <fork-checkout> are copied into every tree, so one evaluator measures all.
 # Throwaway HOME, USERPROFILE, QBIT_JAY_DATA_DIR, PI_CODING_AGENT_DIR and
 # QBIT_JAY_NO_IMPORT=1: nothing of the real ~/.engram, ~/.qbit-jay or ~/.pi is
@@ -16,7 +17,8 @@
 # Usage: scripts/qbit/e4-heldout.sh <repo> <up-ref> <pre-ref> <post-ref> <fork-checkout> <work-dir>
 # Then:  python3 scripts/qbit/e4-heldout-report.py <work-dir>/out
 # Environment: QBIT_JAY_E4_BACKGROUND (default 2000), QBIT_JAY_GOROOT (optional Go root),
-#   QBIT_JAY_E4_HELDOUT_RUNS (default "up pre post post-off": which runs to do),
+#   QBIT_JAY_E4_HELDOUT_RUNS (default "up pre post post-off": which runs to do; post-def is opt-in),
+#   QBIT_JAY_E4_HELDOUT_FILE (fixture under testdata, default e4_heldout.json; e4_heldout2.json is the second set),
 #   QBIT_JAY_E4_HELDOUT_BLOCK=N (diagnostic order: pairs in blocks of N, files get a -bN suffix)
 set -uo pipefail
 repo="${1:?repository (a clone holding the three refs)}"
@@ -45,7 +47,7 @@ mk up "${up_ref}" && mk pre "${pre_ref}" && mk post "${post_ref}" || exit 1
 copy() { # tree
 	mkdir -p "$1/internal/qbit/eval/testdata"
 	cp "${src}"/internal/qbit/eval/e4*.go "$1/internal/qbit/eval/" || return 1
-	cp "${src}/internal/qbit/eval/testdata/e4_heldout.json" "$1/internal/qbit/eval/testdata/" || return 1
+	cp "${src}"/internal/qbit/eval/testdata/e4_heldout*.json "$1/internal/qbit/eval/testdata/" || return 1
 }
 rm -rf "${work}/up/internal/qbit"
 copy "${work}/up" && copy "${work}/pre" && copy "${work}/post" || exit 1
@@ -65,6 +67,7 @@ run() { # name tree dedupe
 		ENGRAM_DATA_DIR="${iso}/data" PI_CODING_AGENT_DIR="${iso}/pi" QBIT_JAY_NO_IMPORT=1 \
 		${mode:+QBIT_JAY_SAVE_DEDUPE=${mode}} QBIT_JAY_EVAL_LABEL="${name}" QBIT_JAY_EVAL_COMMIT="${commit}" \
 		QBIT_JAY_E4_BACKGROUND="${QBIT_JAY_E4_BACKGROUND:-2000}" \
+		${QBIT_JAY_E4_HELDOUT_FILE:+QBIT_JAY_E4_HELDOUT_FILE=${QBIT_JAY_E4_HELDOUT_FILE}} \
 		QBIT_JAY_E4_HELDOUT_PAIRS="${work}/out/${name}${sfx}.json" \
 		${QBIT_JAY_E4_HELDOUT_BLOCK:+QBIT_JAY_E4_HELDOUT_BLOCK=${QBIT_JAY_E4_HELDOUT_BLOCK}} \
 		go test -tags eval -count=1 -timeout 30m ./internal/qbit/eval/ -run 'TestE4HeldoutPairs$' -v) >"${work}/out/${name}${sfx}.log" 2>&1
@@ -76,6 +79,7 @@ run() { # name tree dedupe
 case "${runs}" in *" up "*) run up up "" ;; esac
 case "${runs}" in *" pre "*) run pre pre "" ;; esac
 case "${runs}" in *" post "*) run post post auto ;; esac
+case "${runs}" in *" post-def "*) run post-def post "" ;; esac
 case "${runs}" in *" post-off "*) run post-off post off ;; esac
 [ "${failed}" -ne 0 ] && { echo "${failed} runs failed" >&2; exit 1; }
 exit 0

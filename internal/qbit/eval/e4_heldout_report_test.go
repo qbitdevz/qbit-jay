@@ -90,6 +90,16 @@ var e4HeldoutTranslations = map[string]bool{
 	"h035": true, "h038": true, "h042": true, "h047": true, "h054": true,
 }
 
+// e4IsHeldout2Translation: the author's list of the second set (e4_heldout2_test.go).
+func e4IsHeldout2Translation(id string) bool {
+	for _, x := range e4Heldout2Translated {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
 var e4WordRe = regexp.MustCompile(`[\p{L}\p{N}]+`)
 
 func e4Jaccard(a, b string) float64 {
@@ -121,7 +131,7 @@ func e4Jaccard(a, b string) float64 {
 func e4PairSub(p E4Pair) string {
 	switch p.Relation {
 	case PairSame:
-		if e4HeldoutTranslations[p.ID] {
+		if e4HeldoutTranslations[p.ID] || e4IsHeldout2Translation(p.ID) {
 			return "translation"
 		}
 		if e4Jaccard(p.First.Content, p.Second.Content) >= 0.7 {
@@ -288,7 +298,12 @@ func TestE4HeldoutPairs(t *testing.T) {
 	if path == "" {
 		t.Skip("set QBIT_JAY_E4_HELDOUT_PAIRS=<file.json>")
 	}
-	st, f, err := LoadE4Heldout(filepath.Join("testdata", "e4_heldout.json"))
+	// QBIT_JAY_E4_HELDOUT_FILE names the fixture under testdata (default: the first set).
+	file := os.Getenv("QBIT_JAY_E4_HELDOUT_FILE")
+	if file == "" {
+		file = "e4_heldout.json"
+	}
+	st, f, err := LoadE4Heldout(filepath.Join("testdata", filepath.Base(file)))
 	if err != nil {
 		t.Fatal(err)
 	}
