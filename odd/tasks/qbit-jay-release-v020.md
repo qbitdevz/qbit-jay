@@ -13,10 +13,11 @@ User decision (verbatim, L1): «Release v0.2.0 (recomendado)» — "Publicar las
 
 ## Tasks
 
-- [ ] T1 (S1-S3) Changelog, release notes, previous-tag fix, dry run. Route: worker. Commit: —
+- [x] T1 (S1-S3) Changelog, release notes, previous-tag fix, dry run. Route: worker. Commit: see `git log` of `release/v0.2.0` (`docs: CHANGELOG v0.2.0...`, `ci: ...`)
 - [ ] T2 Review, PR, merge, tag v0.2.0, watch release workflow. Route: inline. Commit: —
 - [ ] T3 (S4) Verify installers and tap/bucket. Route: worker. Commit: —
 
 ## Log
 
 - L1 (user, 2026-12-04): «Release v0.2.0 (recomendado)» (verbatim above).
+- L2 (worker, 2026-12-03, T1): S1 `CHANGELOG.md`: `Unreleased` is empty and `v0.2.0 — 2026-12-04` has on by default / opt-in / compatibility notes / project, numbers from `docs/qbit/BASELINE.md` with what did not beat Engram (search expansion cost on Spanish workloads, `any` unchanged, M11 no gain on high-match workloads, M3 latency with git signals, M9 speed gate -13.4 % not met); the upstream sections stay under `## Engram base (inherited, shipped in v0.1.0)`; preamble no longer points to Engram's releases page. S2 `.github/release-notes/v0.2.0.md` (English summary, opt-in how-to, upgrade note, Spanish paragraph) passed to GoReleaser as `--release-header` by a new `release.yml` step that also sets `GORELEASER_PREVIOUS_TAG` to `git describe --match 'v[0-9]*' <tag>^` (user correction: origin carries only qbit-jay tags, so this is a small guard, not a fix); `.goreleaser.yaml` changelog now also skips scoped `docs(x):`/`test(x):`/`ci(x):` and `Merge ` commits. Installers: both use `releases/latest/download`, no tag reading, nothing changed. S3 (WSL, Linux-fs clone of origin with its own `.git`, only tag `v0.1.0`, branch fetched from a bundle, goreleaser v2.20.3, Go 1.26.11, temp HOME): `goreleaser check` exits 1 only because `brews` is deprecated (valid config, same on the base; release still succeeds); `GORELEASER_CURRENT_TAG=v0.2.0 GORELEASER_PREVIOUS_TAG=v0.1.0 goreleaser release --snapshot --clean --skip=publish --release-header=...` built the six archives, checksums, formula and manifest; linux binary prints `qbit-jay 0.2.0-SNAPSHOT-<sha>`. Snapshot mode does not print the generated changelog; the range was checked with git instead: `v0.1.0..HEAD` is 147 commits, 59 after the filters, first `chore(eval): measure version history compression...`, last `refactor(store,cmd): one ParseSaveDedupeMode...` (sorted asc), no upstream commit.
