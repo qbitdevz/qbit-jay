@@ -1,12 +1,12 @@
 # Changelog
 
-All notable changes to Engram are documented here.
+All notable changes to qbit-jay are documented here. Entries below `## Engram base` come from upstream Engram and shipped in the fork's starting point (v0.1.0).
 
 This project follows [Conventional Commits](https://www.conventionalcommits.org/) and uses [GoReleaser](https://goreleaser.com/) to auto-generate GitHub Release notes from commit history on each tag push.
 
 ## Where to Find Release Notes
 
-Full release notes with changelogs per version live on the **[GitHub Releases page](https://github.com/Gentleman-Programming/engram/releases)**.
+Full release notes with changelogs per version live on the **[GitHub Releases page](https://github.com/qbitdevz/qbit-jay/releases)**.
 
 GoReleaser generates them automatically from commits, filtering by type:
 
@@ -21,13 +21,36 @@ Breaking changes are always marked with a `type:breaking-change` label and docum
 
 <!-- Changes that are merged but not yet released are tracked here until the next tag. -->
 
-### qbit-jay Phase 1
+## v0.2.0 — 2026-12-04
 
-- **feat(store):** ODD mirrors (`topic_key` matching `odd/*/tasks`, configurable with `QBIT_JAY_DOCUMENT_TOPIC_PATTERNS`) are stored up to 1,000,000 bytes (`QBIT_JAY_DOCUMENT_MAX_LENGTH`) without truncation; above it `mem_save`/`mem_update` fail with an explicit error and nothing is saved. Other memories keep the 50,000-byte truncation.
-- **feat(context):** opt-in relevance ranking for session context (`QBIT_JAY_CONTEXT_RANKER=relevance`) using the git branch, modified files, working subfolder, active ODD mirrors and an optional `query`, inside the same byte budget; the default stays upstream's recency. Measured in `docs/qbit/BASELINE.md` (M3).
-- **feat(dashboard):** `qbit-jay serve` shows `/dashboard/context`: what will be injected, in order, with the reason for each memory.
-- **feat(plugins):** session-start and compaction hooks pass their working directory as `cwd`.
+Phase 1: qbit-jay measured against Engram (`docs/qbit/BASELINE.md`) and changed where it could beat it. Data stays compatible with Engram and with v0.1.0; there is no migration. Numbers below are the maintainer's own benchmarks on synthetic corpora (10,000 memories unless noted), not a production guarantee; what did not beat Engram says so.
+
+### On by default
+
+- **feat(search) — Spanish queries over English memories (M4.1).** When a search returns no result or one, `mem_search`, `GET /search` and `qbit-jay search` append results from a Spanish to English vocabulary and a looser match, each marked `match: expanded` or `match: approximate`; original results come first and are never repeated. Function words (`de`, `la`, `the`, ...) are dropped from `match_mode=all` queries. Spanish→English recall@5 went from 0 % (Engram) to 78.3 % on the E2 set and 82.7 % / 65.3 % on two held-out sets written without the vocabulary; Spanish→Spanish and English→English also rise (E2 overall 49.3 % to 86.2 %). **Limits:** the vocabulary knows about half of the Spanish words of unseen queries, most appended results on unseen sets are the `approximate` tier, and `match_mode=any` is unchanged from Engram (the function-word gain there was removed to avoid losing results). **Cost:** on a mostly-Spanish workload the p95 of `mem_search` is 24 to 30 % *higher* than Engram's because many searches trigger the expansion; on English keyword queries it is 58 to 62 % lower. `QBIT_JAY_SEARCH_EXPAND=off` turns it off.
+- **perf(store) — speed (M11).** New context indexes and automatic background compaction of the full-text index (`QBIT_JAY_FTS_COMPACT=off` disables it). MCP p95 against Engram at 10,000 memories: `mem_context` -63.6 %, `mem_search` -65.6 %, `mem_save` -20.2 % (-15.8 % pooled over eight rounds, a thin margin against a noisy Engram). **Did not beat Engram everywhere:** on a workload where every word matches thousands of memories, `mem_search` and `mem_save` are equal to Engram (+0.5 % / -1.4 %; only `mem_context` stays -72 %); store-level `mem_save` is slightly slower (more indexes to maintain); binary +3.7 %, database +4 %, MCP start +9.7 % and peak RSS +13 to 20 % over Engram. Search and save gains need the compaction to have run.
+- **feat(store) — ODD mirrors without truncation (M1).** Memories whose `topic_key` matches `odd/*/tasks` (`QBIT_JAY_DOCUMENT_TOPIC_PATTERNS`) are stored up to 1,000,000 bytes (`QBIT_JAY_DOCUMENT_MAX_LENGTH`) instead of Engram's 50,000-byte cut; above it `mem_save`/`mem_update` fail with an explicit error and nothing is saved. Other memories keep the 50,000-byte limit. A behaviour change, not a speed claim: no benchmark against Engram, and `mem_context` output is unchanged for such mirrors.
 - **fix(cloud):** autosync splits push pages by bytes so pages of large mirrors no longer hit the server's 8 MiB limit forever.
+- **feat(plugins):** session-start and compaction hooks pass their working directory as `cwd`.
+
+### Opt-in (off by default)
+
+- **feat(context) — relevance ranking (M3):** `QBIT_JAY_CONTEXT_RANKER=relevance` chooses session context with the git branch, modified files, working subfolder, active ODD mirrors and an optional `query`, inside the same byte budget; `qbit-jay serve` shows `/dashboard/context` with the reason for each memory. In the synthetic realistic world it beats recency by +18.1 points at 1,000 memories and +6.8 at 10,000 (16,384-byte budget), but with git signals `mem_context` p95 is +24 to +39 % over recency and a `query` alone is below recency at 10,000 memories (-4.3 points). It stays off because of that cost and because the right default for `query` is still open.
+- **feat(save) — twin candidates (M9):** `QBIT_JAY_SAVE_DEDUPE=candidates` makes MCP `mem_save` list, among `candidates[]`, up to two memories that say the same under another title, in other words or in the other language, marking close ones `likely_duplicate`; nothing is merged. On an independent set it finds 92.8 % of the twins (Engram's candidate list: 50.7 %) with 82.1 % precision and 0 wrong marks out of 10. `=auto` also merges a save into a recent memory that says exactly the same without losing text (duplicates left on the dev stream 64 to 31, but only 74 to 72 on the held-out set, short of the target of 37). **Did not beat Engram:** the speed target for `mem_save` (p95 at least 15 % below Engram) is not met with candidates on (-13.4 %; `off` is -20.9 %), which is why it is opt-in; same-`topic_key` collisions of different memories still replace the older text silently, as in Engram (kept in the version history).
+
+### Compatibility notes
+
+- `mem_save` (with `QBIT_JAY_SAVE_DEDUPE` set) and `mem_search` gain additive fields: `candidates[]` entries with `similarity` and `likely_duplicate`, and `match` on results the query as written did not return. With the defaults of the opt-in features and `QBIT_JAY_SEARCH_EXPAND=off`, responses are Engram's.
+- `rank` of a `match_mode=all` search whose only short words are function words is now a real FTS5 bm25 value (it was `0`, newest first, from the substring scan). Results of the substring scan and appended results keep `rank` `0`.
+- Oversized-query guard: a query of more than 768 terms, or one containing `/` (topic-key style), is answered as written and never expanded.
+- `mem_context` gains an optional `query` and `cwd`, ignored unless the relevance ranker is on.
+- Database: the new indexes are created at first start and `observations_fts_config` gets `usermerge=2`; Engram ignores both. Opening the database with Engram or v0.1.0 keeps working.
+
+### Project
+
+- qbit-jay is independent from Engram (own releases, module and docs); upstream is watched by hand once a month (`docs/qbit/UPSTREAM-WATCH.md`, `scripts/upstream-watch.sh`). Merged PRs #35 to #45.
+
+## Engram base (inherited, shipped in v0.1.0)
 
 ### Fixed
 
