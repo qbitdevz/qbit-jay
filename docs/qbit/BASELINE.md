@@ -2664,6 +2664,67 @@ python3 scripts/qbit/e4-heldout-report.py <work>/out --verbatim h097,h121,h104,h
 # diagnostic order: QBIT_JAY_E4_HELDOUT_BLOCK=10 QBIT_JAY_E4_HELDOUT_RUNS="up post" bash scripts/qbit/e4-heldout.sh ...
 ```
 
+## M9 fix (L9): a merge never loses a byte
+
+2026-12-03. The independent verifier and the native review found data loss under `QBIT_JAY_SAVE_DEDUPE=auto`
+(the default, `off`, was clean). Every defect was written as a failing test first (`000739f`), then fixed
+(`11a1a13`). Dev stream and held-out set re-run in WSL (Linux fs, clones with their own `.git`, temporary
+`HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`), 2,000 background
+rows, one round; latency not re-measured.
+
+**What was wrong and what changed.**
+
+| Defect | Cause | Fix |
+|---|---|---|
+| D1 (high) `a == b` / `a != b`, `> 5` / `< 5`, a check mark / a cross, `C++` / `C#`, `-5` / `5`, CJK with `。` merged, and with equal titles the new text was dropped | equality and containment ran on a text with punctuation, symbols and signs stripped | equality and continuation are decided on the text with whitespace collapsed and nothing else; **case is not ignored** either ("US" and "us", "A" and "a" can differ in meaning, and the cost is only a missed merge); a repeat that differs by a byte or a title keeps this save's title and text in the history; upstream's own window rule (same title, hash that lowercases) also keeps the new bytes in the history under `auto` |
+| D2 (medium) "Never deploy on friday unless..." -> "Deploy on friday unless..." was dropped as `contained` | a shorter text found inside a memory was treated as a repeat | `contained` removed: only `same_content` and `extends` remain, and `extends` needs the new text to **start with** the old one and go on after a space or sentence stop (a negation in front, `C` -> `C++`, `5` -> `5%`, `5` -> `5.5` do not extend). Safe option: a repeat missed is a duplicate, a statement dropped is lost knowledge |
+| D3 `revises` merged "region eu" with "region us ... 12 replicas" and two different nightly jobs | number heuristic that replaces text on a guess | `revises` removed (it fired twice on the held-out set, rightly, and wrongly on the verifier's cases); such saves are stored and their candidates keep `overlap` and `likely_duplicate` |
+| D4 / R1 / R3 a keyed save merged into a keyless memory did not attach its `topic_key` | the update did not touch the key | the key is attached when the memory has none (so the next save under it updates in place); two explicit keys never merge, a `-v2` one included (the family rule is gone, it dropped the new key) |
+| R4 an error of the duplicate lookup failed the whole save | `return err` | the save degrades to a plain insert; one log line per run, no query and no text |
+| R3 (sync) a merge's sync mutation | not proved | `TestSaveDedupeMergeEnqueuesTheSameSyncMutation`: after every merge the last `observation` upsert of the memory equals the row (content, title, `duplicate_count`, `revision_count`, `topic_key`), one mutation per save, as the normal path; no code change needed |
+| R3-001 `on`, `true`, `1`, `yes` silently meant off | only `auto` opted in | they mean `auto` (the user typed an explicit yes; the feature only adds fields and stays opt-in), `off`, `false`, `0`, `no` and empty mean off, any other value is off and prints one warning on stderr |
+| scripts | `e4-heldout.sh` exited 1 on success; the report and DOCS still said `topic_changed` | `exit 0`; labels say the topic-change warning was removed in L7 |
+
+"No byte of either text is lost" is checked by `TestSaveDedupeNeverLosesABytePropertyStyle`: 600 seeded
+pairs built from 11 base texts by 14 mutations (operator swaps, signs, symbols, case, spacing, negation
+in front, a note at the end, a cut-off front, CJK stops, `++`), with and without titles and keys; after
+the second save both texts, byte for byte, are the content of a live row or of a version, a merge happened
+only when the new text equals the old up to whitespace or starts with it, and a keyed merge left its key on
+the memory. At least 20 of the 600 pairs must merge so that the test cannot pass by never merging.
+
+**Results (the L8 counters are in the E4 section above).**
+
+| Stream | Counter | Baseline (upstream = fork before) | Default (`off`) | `auto` before the fix (L8) | `auto` after the fix |
+|---|---|---|---|---|---|
+| dev (354 saves, 203 possible merges) | duplicates left | 64 | **64** | 31 | **43** (-32.8 %) |
+| dev | rows holding two memories | 12 (`lookalike_collide`) | 12 | 12 | 12, all `lookalike_collide` (the same `topic_key` overwrites as upstream; **0 from a merge rule**) |
+| dev | memories whose latest facts are lost | 12 | 12 | 0 (kept in the history of a warned row; the warning is gone since L7) | 12 (the same `topic_key` overwrites as upstream, old text in the version history) |
+| dev | saves that landed on another memory's row | 27 | 27 | | 27 (identical: no rule added one) |
+| dev | merges by rule | 0 | 0 | 34 (four rules) | **21: 13 `same_content`, 8 `extends`** |
+| dev | `likely_duplicate` marks | 0 | 0 | 18 | 30 (28 on the same memory, 2 on another) |
+| dev | candidate recall / precision | 56/64, 69/214 | 56/64, 69/214 | | 37/43, 45/162 |
+| held-out (150 pairs) | duplicates left | 74 | **74** | 72 | **74** (0 % fewer; target at most 37: **not met**, as before) |
+| held-out | wrong merges / lost facts / foreign landings | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| held-out | merges by rule | 0 | 0 | 2 (`revises`) | **0** |
+| held-out | `likely_duplicate` marks | 0 | 0 | 7 | 8 (all on the twin) |
+| held-out | candidate recall / precision | 40/74, 40/60 | 40/74, 40/60 | | 40/74, 40/60 |
+
+Default equals the fork before and upstream: `TestE4` with the default gives the L8 counters to the digit
+on both streams (dev 203 rows, 64 left, 12 wrong, 12 lost, recall 56/64, precision 69/214; held-out 284
+rows, 74 left, 0 wrong, 40/74, 40/60), and `e4-heldout.sh` over the pinned pairs (upstream `11521f4`, fork
+before `0c27fce`, the fix `82f60fe`, `auto` and `off`) reports no pair where `off` differs from the fork
+before or the fork before from upstream. With `auto` the held-out totals are the same as without it except
+for the 8 marks. **So S3 is not met by saving alone and 50 % fewer duplicates than Engram is only reached
+on the dev stream's repeats that copy the old text, at -32.8 % now; the held-out result stays 0 %.** The
+rules are safe, not effective: the next step is T4 (show the agent its twin).
+
+### Not verified (fix)
+
+- Latency: not re-measured after the fix (the lookup does less work, but the window rule now reads the
+  stored content of a repeat under `auto`; one primary-key read).
+- The property test is seeded and finite (600 pairs); it is not a proof.
+- Dev-stream counters of the fork before are the L8 ones; this run reproduced them with the default.
+
 ## Not measured or not passing
 
 | Item | State | What it needs |
