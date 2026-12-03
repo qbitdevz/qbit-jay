@@ -975,6 +975,7 @@ type Store struct {
 	generation              *databaseGeneration
 	hooks                   storeHooks
 	readinessDB             *sql.DB
+	twins                   twinCache // words of the recent memories, for the twin candidates of a save (M9 T4)
 
 	dbPath  string         // the exact database file this store opened; the compactor opens the same one
 	tierLog tierFailureLog // failing expansion tiers, logged once per class and interval (search_expand_log.go)

@@ -46,18 +46,26 @@ const (
 	// SaveDedupeOff (the zero value, and the default of qbit-jay's commands) is
 	// today's behaviour; QBIT_JAY_SAVE_DEDUPE=auto selects auto.
 	SaveDedupeOff SaveDedupeMode = ""
-	// SaveDedupeAuto merges provable repeats and marks likely duplicates.
+	// SaveDedupeCandidates only shows: the response of a save lists the memory
+	// it probably repeats (FindTwins) and marks it likely_duplicate. Nothing is
+	// merged and no memory is written differently.
+	SaveDedupeCandidates SaveDedupeMode = "candidates"
+	// SaveDedupeAuto merges provable repeats and marks likely duplicates; it
+	// shows the candidates of SaveDedupeCandidates too.
 	SaveDedupeAuto SaveDedupeMode = "auto"
 )
 
 // ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "auto", "on",
-// "true", "1" and "yes" (any case) opt in; "", "off", "false", "0" and "no"
+// "true", "1" and "yes" (any case) opt in to merging and candidates;
+// "candidates" to the candidates alone; "", "off", "false", "0" and "no"
 // select today's behaviour. Any other value selects it too, with known false:
 // whoever set it deserves a warning, not a silent no-op.
 func ParseSaveDedupeMode(v string) (mode SaveDedupeMode, known bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "auto", "on", "true", "1", "yes":
 		return SaveDedupeAuto, true
+	case "candidates":
+		return SaveDedupeCandidates, true
 	case "", "off", "false", "0", "no":
 		return SaveDedupeOff, true
 	}
@@ -95,6 +103,12 @@ const (
 // SaveDedupeEnabled reports whether this store merges repeats and marks likely
 // duplicates (QBIT_JAY_SAVE_DEDUPE=auto).
 func (s *Store) SaveDedupeEnabled() bool { return s.cfg.SaveDedupe == SaveDedupeAuto }
+
+// SaveCandidatesEnabled reports whether a save shows the twin memories it
+// probably repeats (QBIT_JAY_SAVE_DEDUPE=candidates, or auto).
+func (s *Store) SaveCandidatesEnabled() bool {
+	return s.cfg.SaveDedupe == SaveDedupeCandidates || s.cfg.SaveDedupe == SaveDedupeAuto
+}
 
 // ContentOverlap is the share of the words of the shorter text that the other
 // text has: 1 when one text's words are all in the other, 0 when they share

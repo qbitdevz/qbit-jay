@@ -11,7 +11,7 @@ import (
 
 const (
 	twinHook      = "Outbound webhooks are retried 7 times with exponential backoff, the first retry after 30 seconds, because customer endpoints are often down while they deploy. Code: internal/webhooks/dispatcher.go"
-	twinHookOther = "Callbacks to customer endpoints are retried 7 times with exponential backoff, first retry after 30 seconds, since those endpoints go down during their own deploys. See internal/webhooks/dispatcher.go"
+	twinHookOther = "Outbound webhook callbacks to customer endpoints are retried 7 times with exponential backoff, the first retry after 30 seconds, since those endpoints are often down while they deploy. See internal/webhooks/dispatcher.go"
 
 	twinSessionEN = "Session cookies expire after 12 hours of inactivity; the refresh endpoint rotates the token and the server clears the cache. Implemented in internal/auth/session.go"
 	twinSessionES = "La sesión caduca tras 12 horas de inactividad; el endpoint de refresco rota el token y el servidor limpia la caché. Implementado en internal/auth/session.go"
@@ -190,27 +190,34 @@ func TestFindTwinsSkipsAPairThatWasAlreadyJudged(t *testing.T) {
 }
 
 func TestFindTwinsLooksOnlyAtRecentMemories(t *testing.T) {
-	s := twinStore(t)
-	old := dedupeSave(t, s, "alpha", "project", "decision", "Webhook delivery policy", twinHook, "")
-	for i := 0; i < 5; i++ {
-		dedupeSave(t, s, "alpha", "project", "decision", "Filler "+string(rune('a'+i)), twinBackup+" Filler number "+string(rune('a'+i)), "")
+	build := func() (s *Store, oldID, savedID int64) {
+		s = twinStore(t)
+		old := dedupeSave(t, s, "alpha", "project", "decision", "Webhook delivery policy", twinHook, "")
+		for i := 0; i < 5; i++ {
+			dedupeSave(t, s, "alpha", "project", "decision", "Filler "+string(rune('a'+i)), twinBackup+" Filler number "+string(rune('a'+i)), "")
+		}
+		saved := dedupeSave(t, s, "alpha", "project", "decision", "Why callbacks are retried", twinHookOther, "")
+		return s, old.ID, saved.ID
 	}
-	saved := dedupeSave(t, s, "alpha", "project", "decision", "Why callbacks are retried", twinHookOther, "")
-	// the lookback is by row id: a memory further back than twinLookback saves is not searched
+	find := func(s *Store, id int64) []int64 {
+		res, err := s.FindTwins(id, TwinOptions{Project: "alpha", Scope: "project"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return twinIDs(res.Extra)
+	}
+	// the lookback is by row id: a memory further back than twinLookback rows is not searched
 	prev := twinLookback
 	t.Cleanup(func() { twinLookback = prev })
 	twinLookback = 3
-	res, err := s.FindTwins(saved.ID, TwinOptions{Project: "alpha", Scope: "project"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hasID(twinIDs(res.Extra), old.ID) {
+	s, oldID, savedID := build()
+	if hasID(find(s, savedID), oldID) {
 		t.Error("a memory older than the lookback was searched")
 	}
 	twinLookback = prev
-	res, err = s.FindTwins(saved.ID, TwinOptions{Project: "alpha", Scope: "project"})
-	if err != nil || !hasID(twinIDs(res.Extra), old.ID) {
-		t.Errorf("with the default lookback the twin is not found: %v %v", twinIDs(res.Extra), err)
+	s, oldID, savedID = build()
+	if got := find(s, savedID); !hasID(got, oldID) {
+		t.Errorf("with the default lookback the twin is not found: %v", got)
 	}
 }
 
@@ -221,5 +228,58 @@ func TestFindTwinsOnAShortSaveFindsNothingAndDoesNotFail(t *testing.T) {
 	res, err := s.FindTwins(saved.ID, TwinOptions{Project: "alpha", Scope: "project"})
 	if err != nil || len(res.Extra) != 0 {
 		t.Errorf("short save: %v, %v", res.Extra, err)
+	}
+}
+
+// The words of the recent memories are kept between saves: what changed after
+// they were kept must not be offered as it was.
+func TestFindTwinsReadsAgainWhatItOffers(t *testing.T) {
+	s := twinStore(t)
+	old := dedupeSave(t, s, "alpha", "project", "decision", "Webhook delivery policy", twinHook, "")
+	gone := dedupeSave(t, s, "alpha", "project", "decision", "Webhook delivery policy copy", twinHook+" Copy.", "")
+	first := dedupeSave(t, s, "alpha", "project", "decision", "Why callbacks are retried", twinHookOther, "")
+	if res, err := s.FindTwins(first.ID, TwinOptions{Project: "alpha", Scope: "project"}); err != nil || len(res.Extra) != TwinMaxExtra {
+		t.Fatalf("setup: %v %v", twinIDs(res.Extra), err)
+	}
+	// both are kept now; one is deleted and the other rewritten into something else
+	if err := s.DeleteObservation(gone.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	other := twinBackup
+	if _, err := s.UpdateObservation(old.ID, UpdateObservationParams{Content: &other}); err != nil {
+		t.Fatal(err)
+	}
+	second := dedupeSave(t, s, "alpha", "project", "decision", "Callback retry rules", twinHookOther+" Second look.", "")
+	res, err := s.FindTwins(second.ID, TwinOptions{Project: "alpha", Scope: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{old.ID, gone.ID} {
+		if hasID(twinIDs(res.Extra), id) {
+			t.Errorf("#%d was offered after it was deleted or rewritten", id)
+		}
+	}
+	if !hasID(twinIDs(res.Extra), first.ID) {
+		t.Errorf("the save made since is not found: %v", twinIDs(res.Extra))
+	}
+}
+
+// A save that lands on an older row (a topic_key update) is compared with the
+// rows before it only, whatever the store has kept from later saves.
+func TestFindTwinsForAnOlderRowIgnoresNewerOnes(t *testing.T) {
+	s := twinStore(t)
+	older := dedupeSave(t, s, "alpha", "project", "decision", "Webhook delivery policy", twinHook, "")
+	newer := dedupeSave(t, s, "alpha", "project", "decision", "Why callbacks are retried", twinHookOther, "")
+	later := dedupeSave(t, s, "alpha", "project", "decision", "Backups", twinBackup, "")
+	if _, err := s.FindTwins(later.ID, TwinOptions{Project: "alpha", Scope: "project"}); err != nil { // keeps both rows, relates neither
+		t.Fatal(err)
+	}
+	_ = newer
+	res, err := s.FindTwins(older.ID, TwinOptions{Project: "alpha", Scope: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Extra) != 0 {
+		t.Errorf("the oldest row was offered a later one: %v", twinIDs(res.Extra))
 	}
 }

@@ -13,7 +13,7 @@ import (
 
 const (
 	mcpTwinHook      = "Outbound webhooks are retried 7 times with exponential backoff, the first retry after 30 seconds, because customer endpoints are often down while they deploy. Code: internal/webhooks/dispatcher.go"
-	mcpTwinHookOther = "Callbacks to customer endpoints are retried 7 times with exponential backoff, first retry after 30 seconds, since those endpoints go down during their own deploys. See internal/webhooks/dispatcher.go"
+	mcpTwinHookOther = "Outbound webhook callbacks to customer endpoints are retried 7 times with exponential backoff, the first retry after 30 seconds, since those endpoints are often down while they deploy. See internal/webhooks/dispatcher.go"
 	mcpTwinBackup    = "Nightly backups run at 02:00 UTC and keep the last 14 snapshots in the archive bucket; older ones are pruned by the lifecycle rule. Config in deploy/backup.yaml"
 	mcpTwinSessionEN = "Session cookies expire after 12 hours of inactivity; the refresh endpoint rotates the token and the server clears the cache. Implemented in internal/auth/session.go"
 	mcpTwinSessionES = "La sesión caduca tras 12 horas de inactividad; el endpoint de refresco rota el token y el servidor limpia la caché. Implementado en internal/auth/session.go"

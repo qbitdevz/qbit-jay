@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1820,6 +1821,22 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 			msg += "\nCONFLICT DETECTION INCOMPLETE — observation saved; pending relations may be partially persisted. Returned candidates include only confirmed pending judgments."
 		}
 
+		// Twin candidates (M9 T4): the memory this save probably repeats, found by
+		// what it says and not by its title. Additive; nothing is merged.
+		var twins store.TwinResult
+		if s.SaveCandidatesEnabled() && saveResult.Merge == nil {
+			shown := make([]int64, len(candidates))
+			for i, c := range candidates {
+				shown[i] = c.ID
+			}
+			var twinErr error
+			twins, twinErr = s.FindTwins(savedID, store.TwinOptions{Project: project, Scope: scope, Shown: shown})
+			if twinErr != nil {
+				fmt.Fprintf(os.Stderr, "qbit-jay: FindTwins error (non-fatal): %v\n", twinErr)
+			}
+			candidates = orderTwinCandidates(candidates, twins)
+		}
+
 		// Fetch the saved observation's sync_id for the envelope (REQ-001).
 		var savedSyncID string
 		if savedObservationErr == nil {
@@ -1848,7 +1865,20 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 				if c.TopicKey != nil {
 					entry["topic_key"] = *c.TopicKey
 				}
-				msg += likelyDuplicateNote(s, savedObservation, savedObservationErr, c, entry)
+				note := likelyDuplicateNote(s, savedObservation, savedObservationErr, c, entry)
+				if sim, ok := twins.Similarity[c.ID]; ok {
+					entry["similarity"] = math.Round(sim*100) / 100
+					if c.Similarity > 0 {
+						entry["found_by"] = "content"
+					}
+					if sim >= store.TwinMarkSimilarity {
+						entry["likely_duplicate"] = true
+						if note == "" {
+							note = twinDuplicateNote(c, sim)
+						}
+					}
+				}
+				msg += note
 				candList = append(candList, entry)
 			}
 			extra["candidates"] = candList
@@ -1880,6 +1910,30 @@ func saveDedupeNotes(r store.AddObservationResult, extra map[string]any) string 
 		}
 	}
 	return msg
+}
+
+// orderTwinCandidates adds the twins to the candidates of the title lookup and
+// puts the likely duplicates first, most similar first: the first candidate is
+// the one the response names in judgment_id. The others keep their order, the
+// title candidates before the twins.
+func orderTwinCandidates(title []store.Candidate, twins store.TwinResult) []store.Candidate {
+	all := append(append([]store.Candidate{}, title...), twins.Extra...)
+	sort.SliceStable(all, func(i, j int) bool {
+		si, sj := twins.Similarity[all[i].ID], twins.Similarity[all[j].ID]
+		mi, mj := si >= store.TwinMarkSimilarity, sj >= store.TwinMarkSimilarity
+		if mi != mj {
+			return mi
+		}
+		return mi && si > sj
+	})
+	return all
+}
+
+// twinDuplicateNote is the line that tells the agent a candidate found by its
+// content says what the save says.
+func twinDuplicateNote(c store.Candidate, similarity float64) string {
+	return fmt.Sprintf("\nLIKELY DUPLICATE of memory #%d %q (%d%% of the words in common, also across English and Spanish). If it is the same memory, update that one (mem_update id=%d) or save again with its topic_key and keep only one; if not, judge it with mem_judge.",
+		c.ID, c.Title, int(math.Round(similarity*100)), c.ID)
 }
 
 // likelyDuplicateOverlap is the share of words of the shorter text that a
