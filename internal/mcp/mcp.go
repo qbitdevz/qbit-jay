@@ -1833,6 +1833,9 @@ func handleSave(s *store.Store, cfg MCPConfig, activity *SessionActivity) server
 			twinOpts := store.TwinOptions{Project: project, Scope: scope, Shown: shown}
 			if savedObservationErr == nil && savedObservation != nil {
 				twinOpts.Saved = &store.TwinSaved{Title: savedObservation.Title, Content: savedObservation.Content, SyncID: savedObservation.SyncID}
+				if savedObservation.Org != nil {
+					twinOpts.Saved.Org = *savedObservation.Org
+				}
 			}
 			twins, twinErr = s.FindTwins(savedID, twinOpts)
 			if twinErr != nil {
@@ -1956,6 +1959,9 @@ func likelyDuplicateNote(s *store.Store, saved *store.Observation, savedErr erro
 	if err != nil {
 		return ""
 	}
+	if orgOf(other.Org) != orgOf(saved.Org) {
+		return "" // the title search ignores org; a memory of another org is never marked as a duplicate
+	}
 	overlap := store.ContentOverlap(saved.Content, other.Content)
 	entry["overlap"] = math.Round(overlap*100) / 100
 	if overlap < likelyDuplicateOverlap {
@@ -1964,6 +1970,14 @@ func likelyDuplicateNote(s *store.Store, saved *store.Observation, savedErr erro
 	entry["likely_duplicate"] = true
 	return fmt.Sprintf("\nLIKELY DUPLICATE of memory #%d %q (%d%% of the words of the shorter text are in both). If it is the same memory, update that one (mem_update id=%d) or save again with its topic_key and keep only one; if not, judge it with mem_judge.",
 		c.ID, c.Title, int(math.Round(overlap*100)), c.ID)
+}
+
+// orgOf is the org of a memory as the store compares it: none is empty.
+func orgOf(org *string) string {
+	if org == nil {
+		return ""
+	}
+	return *org
 }
 
 func handleSuggestTopicKey() server.ToolHandlerFunc {

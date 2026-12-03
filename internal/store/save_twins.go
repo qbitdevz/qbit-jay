@@ -28,6 +28,7 @@ package store
 
 import (
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"sort"
@@ -231,39 +232,101 @@ func twinNeedles(words []queryexpand.Word) []queryexpand.Word {
 // twinRow is a memory of the window as the store keeps it.
 type twinRow struct {
 	id    int64
-	owner twinKey // the project and scope it belongs to
+	owner twinKey // the project, scope and org it belonged to when it was read
+	hash  uint64  // of the title and the start of the content the words were made from
 	twinText
 }
 
-// twinCache holds the prepared rows of the latest twinLookback ids, of every
-// project and scope together, and how far each project and scope has been read.
-// A row belongs to one project and scope, so the memory it takes is that of one
-// window (about 9 MB for 500 rows, BASELINE, M9 T4) however many projects are in
-// use.
-type twinCache struct {
-	mu   sync.Mutex
-	rows map[int64]*twinRow // live rows by id; ids at or below the last low mark are dropped
-	seen map[twinKey]int64  // per project and scope: every row with a lower id has been looked at
-	read int64              // rows read from the database, for tests and profiles
+// twinSpan is the part of the id range that has been read for one project,
+// scope and org: every live row of it with lo < id <= hi is in the cache, unless
+// the cache dropped it since (prunedAt is the cache's prune mark at that time).
+type twinSpan struct {
+	lo, hi   int64
+	prunedAt int64
 }
 
-type twinKey struct{ project, scope string }
+// twinCache holds the prepared rows of the latest twinLookback ids, of every
+// project, scope and org together, and how far each has been read. A row
+// belongs to one of them, so the memory it takes is that of one window (about
+// 9 MB for 500 rows, BASELINE, M9 T4) however many projects are in use.
+type twinCache struct {
+	mu     sync.Mutex
+	rows   map[int64]*twinRow // live rows by id
+	span   map[twinKey]twinSpan
+	pruned int64 // rows with an id at or below it have been dropped, until a span reads them again
+	read   int64 // rows read from the database, for tests and profiles
+	logged map[string]bool
+}
 
-// twinSeenKeys bounds the project and scope pairs remembered (a few bytes each).
-const twinSeenKeys = 4096
+type twinKey struct{ project, scope, org string }
 
-// FindTwins looks for memories of the saved one's project and scope that say
-// the same thing in other words or in the other language, among the latest
+// twinSpanKeys bounds the spans remembered (a few bytes each).
+const twinSpanKeys = 4096
+
+// twinCut is the part of a content the words are made of: its first
+// twinMaxChars characters (the database cuts the same way; the tokenizer then
+// keeps at most the first twinMaxChars bytes of them, which is never more than
+// the characters give).
+func twinCut(content string) string {
+	if len(content) <= twinMaxChars {
+		return content
+	}
+	n := 0
+	for i := range content {
+		if n == twinMaxChars {
+			return content[:i]
+		}
+		n++
+	}
+	return content
+}
+
+func twinHash(title, cut string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(title))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(cut))
+	return h.Sum64()
+}
+
+// twinLogOnce says once per kind of failure that the lookup could not read a
+// memory again; never the query or the error text.
+func (s *Store) twinLogOnce(class string) {
+	c := &s.twins
+	c.mu.Lock()
+	if c.logged == nil {
+		c.logged = map[string]bool{}
+	}
+	seen := c.logged[class]
+	c.logged[class] = true
+	c.mu.Unlock()
+	if !seen {
+		_, _ = fmt.Fprintf(twinLogOut, "qbit-jay: FindTwins: %s failed (non-fatal; the save is kept and no twin is offered; logged once)\n", class)
+	}
+}
+
+// twinFresh is a memory as it is now.
+type twinFresh struct {
+	title, typ, syncID string
+	topic              *string
+	at                 twinKey
+	text               twinText
+}
+
+// FindTwins looks for memories of the saved one's project, scope and org that
+// say the same thing in other words or in the other language, among the latest
 // twinLookback rows, and returns up to TwinMaxExtra of them that the agent
-// does not already see, with a pending relation each.
+// does not already see, with a pending relation each. The kept words only
+// choose whom to look at: every memory that is offered or scored is read again,
+// and counts only if it is still live and still of that project, scope and org.
 func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 	res := TwinResult{Similarity: map[int64]float64{}}
-	var title, content, syncID, project, scope string
+	var title, content, syncID, project, scope, org string
 	if opts.Saved != nil && opts.Project != "" && opts.Scope != "" {
-		title, content, syncID = opts.Saved.Title, opts.Saved.Content, opts.Saved.SyncID
+		title, content, syncID, org = opts.Saved.Title, opts.Saved.Content, opts.Saved.SyncID, opts.Saved.Org
 	} else if err := s.db.QueryRow(
-		`SELECT title, content, ifnull(sync_id,''), ifnull(project,''), scope FROM observations WHERE id = ?`, savedID,
-	).Scan(&title, &content, &syncID, &project, &scope); err != nil {
+		`SELECT title, content, ifnull(sync_id,''), ifnull(project,''), scope, ifnull(org,'') FROM observations WHERE id = ?`, savedID,
+	).Scan(&title, &content, &syncID, &project, &scope, &org); err != nil {
 		return res, fmt.Errorf("FindTwins: read saved memory: %w", err)
 	}
 	if opts.Project != "" {
@@ -277,43 +340,14 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 		return res, nil // a few words say too little to compare
 	}
 	saved := newTwinText(words)
-	rows, err := s.twinWindow(savedID, twinKey{project, scope}, &saved)
+	where := twinKey{project, scope, org}
+	rows, err := s.twinWindow(savedID, where, &saved, twinHash(title, twinCut(content)))
 	if err != nil {
 		return res, err
 	}
 	shown := map[int64]bool{}
-	for _, id := range opts.Shown {
-		shown[id] = true
-	}
-	inWindow := map[int64]*twinRow{}
-	if len(shown) > 0 {
-		for _, r := range rows {
-			if shown[r.id] {
-				inWindow[r.id] = r
-			}
-		}
-	}
-	var unread []any
-	for _, id := range opts.Shown {
-		if r, ok := inWindow[id]; ok {
-			res.Similarity[id] = twinSimilarity(&saved, &r.twinText)
-		} else {
-			unread = append(unread, id)
-		}
-	}
-	if len(unread) > 0 { // shown candidates that are not in the window (the title lookup finds older ones)
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(unread)), ",")
-		if rs, err := s.db.Query(`SELECT id, title, content FROM observations WHERE id IN (`+marks+`)`, unread...); err == nil {
-			for rs.Next() {
-				var id int64
-				var t, c string
-				if rs.Scan(&id, &t, &c) == nil {
-					other := newTwinText(twinWordsOf(t, c))
-					res.Similarity[id] = twinSimilarity(&saved, &other)
-				}
-			}
-			_ = rs.Close()
-		}
+	for _, sid := range opts.Shown {
+		shown[sid] = true
 	}
 	needles := twinNeedles(words)
 	type hit struct {
@@ -350,121 +384,223 @@ func (s *Store) FindTwins(savedID int64, opts TwinOptions) (TwinResult, error) {
 	if len(hits) > twinTried {
 		hits = hits[:twinTried]
 	}
-	if len(hits) == 0 {
+	// One read of everything that is scored or offered, as it is now.
+	var args []any
+	seenID := map[int64]bool{}
+	for _, sid := range opts.Shown {
+		if !seenID[sid] {
+			seenID[sid] = true
+			args = append(args, sid)
+		}
+	}
+	for _, h := range hits {
+		if !seenID[h.id] {
+			seenID[h.id] = true
+			args = append(args, h.id)
+		}
+	}
+	if len(args) == 0 {
 		return res, nil
 	}
-	// the kept words may be older than the memory: read the ones to offer again, in one query
-	type current struct {
-		title, content, typ, syncID string
-		topic                       *string
+	fresh, err := s.twinReread(args)
+	if err != nil {
+		s.twinLogOnce("re-reading the memories to compare")
+		return res, nil
 	}
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(hits)), ",")
-	ids := make([]any, len(hits))
-	for i, h := range hits {
-		ids[i] = h.id
-	}
-	fresh := map[int64]current{}
-	if rs, err := s.db.Query(
-		`SELECT id, title, content, type, ifnull(sync_id,''), topic_key FROM observations WHERE id IN (`+marks+`) AND deleted_at IS NULL`, ids...,
-	); err == nil {
-		for rs.Next() {
-			var id int64
-			var c current
-			if rs.Scan(&id, &c.title, &c.content, &c.typ, &c.syncID, &c.topic) == nil {
-				fresh[id] = c
-			}
+	for _, sid := range opts.Shown {
+		// a candidate of another org (or one that moved) is not scored: it cannot be marked
+		if f, ok := fresh[sid]; ok && f.at == where {
+			res.Similarity[sid] = twinSimilarity(&saved, &f.text)
 		}
-		_ = rs.Close()
 	}
+	var stale []int64 // kept rows that are gone or moved
+	for _, h := range hits {
+		if f, ok := fresh[h.id]; !ok || f.at != where {
+			stale = append(stale, h.id)
+		}
+	}
+	defer s.twinDrop(stale)
 	for _, h := range hits {
 		if len(res.Extra) >= TwinMaxExtra {
 			break
 		}
-		cur, ok := fresh[h.id]
-		if !ok {
-			continue // deleted since
+		f, ok := fresh[h.id]
+		if !ok || f.at != where {
+			continue // deleted or moved since
 		}
-		again := newTwinText(twinWordsOf(cur.title, cur.content))
-		sim := twinSimilarity(&saved, &again)
+		sim := twinSimilarity(&saved, &f.text)
 		if sim < TwinMinSimilarity {
 			continue
 		}
-		h.sim = sim
 		added, err := s.insertPendingCandidates(syncID, []rawCandidate{{
-			id: h.id, syncID: cur.syncID, title: cur.title, obsType: cur.typ, topicKey: cur.topic,
+			id: h.id, syncID: f.syncID, title: f.title, obsType: f.typ, topicKey: f.topic,
 		}}, false, nil)
 		if err != nil {
 			return res, err
 		}
 		for _, c := range added {
-			c.Similarity = h.sim
+			c.Similarity = sim
 			res.Extra = append(res.Extra, c)
-			res.Similarity[c.ID] = h.sim
+			res.Similarity[c.ID] = sim
 		}
 	}
 	return res, nil
 }
 
-// twinWindow returns the kept rows of the project and scope among the latest
-// twinLookback rows before savedID (and any later ones kept from another save),
-// reading only those of this project and scope added since the last call. A save
-// that landed on a row already kept (a topic_key update) brings that row's words
-// as they are now (saved), so the kept ones are not older than the save.
-func (s *Store) twinWindow(savedID int64, key twinKey, saved *twinText) ([]*twinRow, error) {
+// twinReread reads the live memories with these ids as they are now: only the
+// start of the content, and the words of the kept row when the text is the one
+// they were made from.
+func (s *Store) twinReread(args []any) (map[int64]twinFresh, error) {
+	if twinReadFault != nil {
+		if err := twinReadFault(); err != nil {
+			return nil, err
+		}
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	rs, err := s.db.Query(
+		fmt.Sprintf(`SELECT id, title, substr(content, 1, %d), type, ifnull(sync_id,''), topic_key, ifnull(project,''), scope, ifnull(org,'')
+		 FROM observations WHERE deleted_at IS NULL AND id IN (`, twinMaxChars)+marks+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rs.Close() }()
+	// Read everything and close the rows before touching the cache: the window
+	// holds its lock while it reads, and there is one database connection.
+	type reread struct {
+		id      int64
+		f       twinFresh
+		content string
+	}
+	var got []reread
+	for rs.Next() {
+		var r reread
+		if err := rs.Scan(&r.id, &r.f.title, &r.content, &r.f.typ, &r.f.syncID, &r.f.topic, &r.f.at.project, &r.f.at.scope, &r.f.at.org); err != nil {
+			return nil, err
+		}
+		got = append(got, r)
+	}
+	if err := rs.Err(); err != nil {
+		return nil, err
+	}
+	_ = rs.Close()
+	out := make(map[int64]twinFresh, len(got))
+	for _, r := range got {
+		if kept := s.twinKept(r.id); kept != nil && kept.hash == twinHash(r.f.title, twinCut(r.content)) {
+			r.f.text = kept.twinText
+		} else {
+			r.f.text = newTwinText(twinWordsOf(r.f.title, r.content))
+		}
+		out[r.id] = r.f
+	}
+	return out, nil
+}
+
+func (s *Store) twinKept(rid int64) *twinRow {
+	c := &s.twins
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rows[rid]
+}
+
+// twinDrop forgets kept rows that turned out to be gone or moved.
+func (s *Store) twinDrop(gone []int64) {
+	if len(gone) == 0 {
+		return
+	}
+	c := &s.twins
+	c.mu.Lock()
+	for _, rid := range gone {
+		delete(c.rows, rid)
+	}
+	c.mu.Unlock()
+}
+
+// twinWindow returns the kept rows of the project, scope and org among the
+// latest twinLookback rows before savedID (and later ones kept from another
+// save), reading only what this combination has not read yet: the rows added
+// since its last call and, for a save on an older row, the rows between its own
+// lower bound and the lowest one read before. A save that landed on a row
+// already kept (a topic_key update) brings that row's words as they are now.
+func (s *Store) twinWindow(savedID int64, where twinKey, saved *twinText, savedHash uint64) ([]*twinRow, error) {
 	c := &s.twins
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.rows == nil {
 		c.rows = map[int64]*twinRow{}
-		c.seen = map[twinKey]int64{}
+		c.span = map[twinKey]twinSpan{}
 	}
 	low := savedID - twinLookback
-	for id := range c.rows {
-		if id <= low {
-			delete(c.rows, id)
+	if low > c.pruned {
+		for rid := range c.rows {
+			if rid <= low {
+				delete(c.rows, rid)
+			}
 		}
+		c.pruned = low
 	}
-	if r, ok := c.rows[savedID]; ok {
-		c.rows[savedID] = &twinRow{id: savedID, owner: r.owner, twinText: *saved}
+	if _, ok := c.rows[savedID]; ok {
+		c.rows[savedID] = &twinRow{id: savedID, owner: where, hash: savedHash, twinText: *saved}
 	}
-	from := max(c.seen[key], low)
-	rs, err := s.db.Query(
-		`SELECT id, title, content
-		 FROM observations
-		 WHERE id > ? AND id < ? AND ifnull(project,'') = ifnull(?,'') AND +scope = ? AND deleted_at IS NULL`,
-		from, savedID, nullableString(key.project), key.scope)
-	if err != nil {
-		return nil, fmt.Errorf("FindTwins: window: %w", err)
+	sp, ok := c.span[where]
+	if !ok || sp.hi < low {
+		sp = twinSpan{lo: low, hi: low, prunedAt: c.pruned}
 	}
-	for rs.Next() {
-		var id int64
-		var title, content string
-		if err := rs.Scan(&id, &title, &content); err != nil {
-			_ = rs.Close()
-			return nil, fmt.Errorf("FindTwins: window: %w", err)
+	if c.pruned > sp.prunedAt { // rows at or below the prune mark are gone from the cache
+		sp.lo = max(sp.lo, c.pruned)
+		sp.prunedAt = c.pruned
+	}
+	if len(c.span) >= twinSpanKeys { // a rare crowd of projects: start over (the rows stay, none is read twice)
+		c.span = map[twinKey]twinSpan{}
+	}
+	if low < sp.lo { // a save on an older row: the rows below what was read
+		if err := s.twinLoad(where, low, sp.lo); err != nil {
+			return nil, err
 		}
-		if _, ok := c.rows[id]; ok {
-			continue
+		sp.lo = low
+	}
+	if savedID-1 > sp.hi {
+		if err := s.twinLoad(where, sp.hi, savedID-1); err != nil {
+			return nil, err
 		}
-		c.rows[id] = &twinRow{id: id, owner: key, twinText: newTwinText(twinWordsOf(title, content))}
-		c.read++
+		sp.hi = savedID - 1
 	}
-	if err := rs.Err(); err != nil {
-		_ = rs.Close()
-		return nil, fmt.Errorf("FindTwins: window: %w", err)
-	}
-	if err := rs.Close(); err != nil {
-		return nil, fmt.Errorf("FindTwins: window: %w", err)
-	}
-	if len(c.seen) >= twinSeenKeys { // a rare crowd of projects: start over (the rows stay, none is read twice)
-		c.seen = map[twinKey]int64{}
-	}
-	c.seen[key] = max(c.seen[key], savedID-1)
+	c.span[where] = sp
 	var out []*twinRow
 	for _, r := range c.rows {
-		if r.owner == key {
+		if r.owner == where && r.id > low {
 			out = append(out, r)
 		}
 	}
 	return out, nil
+}
+
+// twinLoad reads the rows of the project, scope and org with from < id <= to
+// into the cache (c.mu held). Only the start of the content is read.
+func (s *Store) twinLoad(where twinKey, from, to int64) error {
+	c := &s.twins
+	rs, err := s.db.Query(
+		fmt.Sprintf(`SELECT id, title, substr(content, 1, %d)
+		 FROM observations
+		 WHERE id > ? AND id <= ? AND ifnull(project,'') = ifnull(?,'') AND +scope = ? AND ifnull(org,'') = ? AND deleted_at IS NULL`, twinMaxChars),
+		from, to, nullableString(where.project), where.scope, where.org)
+	if err != nil {
+		return fmt.Errorf("FindTwins: window: %w", err)
+	}
+	defer func() { _ = rs.Close() }()
+	for rs.Next() {
+		var rid int64
+		var title, content string
+		if err := rs.Scan(&rid, &title, &content); err != nil {
+			return fmt.Errorf("FindTwins: window: %w", err)
+		}
+		if _, ok := c.rows[rid]; ok {
+			continue
+		}
+		c.rows[rid] = &twinRow{id: rid, owner: where, hash: twinHash(title, twinCut(content)), twinText: newTwinText(twinWordsOf(title, content))}
+		c.read++
+	}
+	if err := rs.Err(); err != nil {
+		return fmt.Errorf("FindTwins: window: %w", err)
+	}
+	return nil
 }
