@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/qbitdevz/qbit-jay/internal/store"
@@ -64,3 +65,5 @@ func TestApplySaveDedupeEnvWarnsOnceAboutAnUnknownValue(t *testing.T) {
 		t.Fatalf("warning %q: want one line naming the variable, the value and auto", w)
 	}
 }
+
+func resetSaveDedupeWarning() { saveDedupeWarnOnce = sync.Once{} }

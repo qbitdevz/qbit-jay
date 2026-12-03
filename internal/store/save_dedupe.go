@@ -51,17 +51,10 @@ const (
 )
 
 // ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "auto", "on",
-// "true", "1" and "yes" (any case) opt in; "", "off", "false", "0", "no" and
-// anything else select today's behaviour.
-func ParseSaveDedupeMode(v string) SaveDedupeMode {
-	m, _ := ParseSaveDedupeModeChecked(v)
-	return m
-}
-
-// ParseSaveDedupeModeChecked is ParseSaveDedupeMode and also says whether the
-// value is one the variable knows (on or off in any of its spellings, or
-// empty); an unknown value is off, and worth a warning to whoever set it.
-func ParseSaveDedupeModeChecked(v string) (SaveDedupeMode, bool) {
+// "true", "1" and "yes" (any case) opt in; "", "off", "false", "0" and "no"
+// select today's behaviour. Any other value selects it too, with known false:
+// whoever set it deserves a warning, not a silent no-op.
+func ParseSaveDedupeMode(v string) (mode SaveDedupeMode, known bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "auto", "on", "true", "1", "yes":
 		return SaveDedupeAuto, true

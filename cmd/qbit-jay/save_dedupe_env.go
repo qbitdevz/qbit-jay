@@ -15,8 +15,6 @@ var saveDedupeWarnOut io.Writer = os.Stderr
 
 var saveDedupeWarnOnce sync.Once
 
-func resetSaveDedupeWarning() { saveDedupeWarnOnce = sync.Once{} }
-
 // applySaveDedupeEnv applies QBIT_JAY_SAVE_DEDUPE (ENGRAM_SAVE_DEDUPE as the
 // upstream-name fallback): "auto" (also "on", "true", "1", "yes") opts in to
 // merging a save into a memory that already says the same thing and marking
@@ -26,7 +24,7 @@ func resetSaveDedupeWarning() { saveDedupeWarnOnce = sync.Once{} }
 // for an opt-in that silently did nothing.
 func applySaveDedupeEnv(cfg store.Config) store.Config {
 	v := env.Get("SAVE_DEDUPE")
-	mode, known := store.ParseSaveDedupeModeChecked(v)
+	mode, known := store.ParseSaveDedupeMode(v)
 	if !known {
 		saveDedupeWarnOnce.Do(func() {
 			_, _ = fmt.Fprintf(saveDedupeWarnOut, "warning: QBIT_JAY_SAVE_DEDUPE=%q is not recognized; save detection stays off (use auto to turn it on)\n", v)
