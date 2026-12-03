@@ -78,3 +78,4 @@ case "${runs}" in *" pre "*) run pre pre "" ;; esac
 case "${runs}" in *" post "*) run post post auto ;; esac
 case "${runs}" in *" post-off "*) run post-off post off ;; esac
 [ "${failed}" -ne 0 ] && { echo "${failed} runs failed" >&2; exit 1; }
+exit 0

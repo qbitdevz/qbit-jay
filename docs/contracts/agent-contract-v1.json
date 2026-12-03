@@ -1,6 +1,6 @@
 {
   "contract_id": "engram.agent-contract/v1",
-  "digest": "8e8571d1419d1c9e6808bbc1787c279101bff56081579c58e777b29cd4954de5",
+  "digest": "bd5c6d872f8abab814fd26d7538ac65157f20486c7bc2fc885b9416065711cfc",
   "operations": {
     "mem_capture_passive": {
       "annotations": {
@@ -683,7 +683,7 @@
           "topic_key can update an existing observation instead of inserting a new one",
           "optional current-prompt capture is nonfatal",
           "MCP detects conflict candidates after save; detection failure does not invalidate the saved observation",
-          "opt-in with QBIT_JAY_SAVE_DEDUPE=auto (off by default, then mem_save is unchanged): a save whose text is, contains or is contained in a recent memory of the same project, scope and type joins it (merged field), the replaced text stays in the history, and a candidate that shares most of the words is marked likely_duplicate"
+          "opt-in with QBIT_JAY_SAVE_DEDUPE=auto (off by default, then mem_save is unchanged): a save whose text is the one of a recent memory of the same project, scope and type up to whitespace, or continues it from its first word on, joins it (merged field; punctuation, symbols and case are never ignored, and neither text loses a byte: the other one stays in the history), and a candidate that shares most of the words is marked likely_duplicate"
         ],
         "pi_differences": [
           "HTTP/Pi save acknowledgement lacks MCP conflict candidates and judgment metadata",

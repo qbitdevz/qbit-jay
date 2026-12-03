@@ -1875,10 +1875,6 @@ func saveDedupeNotes(r store.AddObservationResult, extra map[string]any) string 
 		switch m.Kind {
 		case store.SaveMergeSameContent:
 			msg += fmt.Sprintf("\nNot a new memory: this text is already stored as memory #%d; its duplicate count went up.", m.ID)
-		case store.SaveMergeContained:
-			msg += fmt.Sprintf("\nNot a new memory: this text is already stored as part of memory #%d.", m.ID)
-		case store.SaveMergeRevises:
-			msg += fmt.Sprintf("\nNot a new memory: this text revises memory #%d (it repeats that memory's numbers and adds new ones), which now holds it; the earlier text is in its history (mem_get_observation id=%d include_history=true). If it is another memory, save it under its own topic_key and restore the first one with mem_update.", m.ID, m.ID)
 		case store.SaveMergeExtends:
 			msg += fmt.Sprintf("\nNot a new memory: this text extends memory #%d, which now holds the fuller text; the earlier text is in its history.", m.ID)
 		}

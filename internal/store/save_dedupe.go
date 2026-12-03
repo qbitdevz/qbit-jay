@@ -8,20 +8,31 @@ package store
 // matching topic_key always updates that memory in place and keeps the replaced
 // text in its history (upstream), with no warning of any kind. Under auto:
 //
-//  1. A save with no matching topic_key is merged into a recent memory of the
-//     same project, scope, org and type only when no text is lost: its words
-//     are the memory's words (same_content), are all inside them (contained),
-//     contain all of them (extends), or repeat all of its numbers and add new
-//     ones with most words shared (revises, the way "now 14, it was 6" is
-//     written). The text that stays is the longer or the newer one, and the
-//     replaced text and any other title go to the memory's history. Anything
-//     less certain is not merged: the response marks likely duplicates among
-//     the candidates and the agent decides.
+// A save with no matching topic_key is merged into a recent memory of the same
+// project, scope, org and type only when it says the same thing, which is
+// decided on the text exactly as written, with whitespace as the only thing
+// that is ignored (L9: punctuation, symbols, signs and case are words; "a == b"
+// and "a != b", "> 5" and "< 5", C++ and C# are different texts):
+//
+//  1. same_content: the same words in the same order. The memory keeps its
+//     text; the title and text of this save go to its history when either
+//     differs by a byte.
+//  2. extends: the new text starts with the memory's text and continues it
+//     (after whitespace, or a sentence stop), so it says what the memory says
+//     and more. The memory now holds the new text; the old one is in its history.
+//
+// A shorter text that is found inside a memory is not a repeat of it ("Never
+// deploy on friday unless..." contains "deploy on friday unless..."), and a
+// guess from shared numbers is not a revision: both are saved as new memories
+// and the response marks likely duplicates among the candidates for the agent
+// to decide. A keyed save that joins a memory with no topic_key gives it the
+// key; a memory that has another topic_key is never joined. Nothing is lost
+// whichever way a merge goes: both texts, byte for byte, stay in the memory or
+// in its history.
 
 import (
 	"database/sql"
 	"log"
-	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -39,34 +50,35 @@ const (
 	SaveDedupeAuto SaveDedupeMode = "auto"
 )
 
-// ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "auto" (any
-// case) opts in; "", "off" and anything else select today's behaviour.
-func ParseSaveDedupeModeChecked(v string) (SaveDedupeMode, bool) {
-	return SaveDedupeOff, true
+// ParseSaveDedupeMode maps the value of QBIT_JAY_SAVE_DEDUPE: "auto", "on",
+// "true", "1" and "yes" (any case) opt in; "", "off", "false", "0", "no" and
+// anything else select today's behaviour.
+func ParseSaveDedupeMode(v string) SaveDedupeMode {
+	m, _ := ParseSaveDedupeModeChecked(v)
+	return m
 }
 
-func ParseSaveDedupeMode(v string) SaveDedupeMode {
-	if strings.EqualFold(strings.TrimSpace(v), "auto") {
-		return SaveDedupeAuto
+// ParseSaveDedupeModeChecked is ParseSaveDedupeMode and also says whether the
+// value is one the variable knows (on or off in any of its spellings, or
+// empty); an unknown value is off, and worth a warning to whoever set it.
+func ParseSaveDedupeModeChecked(v string) (SaveDedupeMode, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "auto", "on", "true", "1", "yes":
+		return SaveDedupeAuto, true
+	case "", "off", "false", "0", "no":
+		return SaveDedupeOff, true
 	}
-	return SaveDedupeOff
+	return SaveDedupeOff, false
 }
 
 // Kinds of merge a save can make.
 const (
-	// SaveMergeSameContent: the text is the one of an existing memory (the
-	// title differs, or the dedupe window passed).
+	// SaveMergeSameContent: the text is the one of an existing memory, up to
+	// whitespace (the title differs, or the dedupe window passed).
 	SaveMergeSameContent = "same_content"
-	// SaveMergeContained: the text is a part of an existing memory's text.
-	SaveMergeContained = "contained"
-	// SaveMergeExtends: the text contains the existing memory's text and adds
-	// to it; the memory now holds the longer text.
+	// SaveMergeExtends: the text starts with the existing memory's text and
+	// adds to it; the memory now holds the longer text.
 	SaveMergeExtends = "extends"
-	// SaveMergeRevises: the text is the existing memory's text with new
-	// numbers in place of old ones and the old ones repeated in it ("it was
-	// 6 workers"); the memory now holds the new text and the replaced text is
-	// in its history, as after a topic_key update.
-	SaveMergeRevises = "revises"
 )
 
 // SaveMerge says that a save did not create a memory but joined an existing one.
@@ -85,43 +97,7 @@ const (
 	// memories of the project and scope, among the latest inserted rows.
 	mergeScanRows = 30
 	mergeScanSpan = 150
-	// reviseMinOverlap: a text that repeats the old numbers and adds new ones is
-	// a revision only when it also shares this much of its words with the old.
-	reviseMinOverlap = 0.7
-	// reviseMinDigits: a number is a token of at least this many digits.
-	reviseMinDigits = 2
 )
-
-// numberSet is the numbers (tokens of reviseMinDigits digits or more) of a
-// normalized text.
-func numberSet(norm string) map[string]struct{} {
-	out := map[string]struct{}{}
-	for _, w := range strings.Fields(norm) {
-		if len(w) >= reviseMinDigits && strings.Trim(w, "0123456789") == "" {
-			out[w] = struct{}{}
-		}
-	}
-	return out
-}
-
-// revisesNumbers reports whether the new text, whose numbers are nn, carries
-// over every number of the old one and adds at least one: the way a value
-// change is written ("now 14, it was 6").
-func revisesNumbers(oldNorm string, nn map[string]struct{}) bool {
-	if len(nn) < 2 {
-		return false
-	}
-	on := numberSet(oldNorm)
-	if len(on) == 0 || len(nn) <= len(on) {
-		return false
-	}
-	for w := range on {
-		if _, ok := nn[w]; !ok {
-			return false
-		}
-	}
-	return true
-}
 
 // SaveDedupeEnabled reports whether this store merges repeats and marks likely
 // duplicates (QBIT_JAY_SAVE_DEDUPE=auto).
@@ -176,40 +152,28 @@ func wordSet(s string) map[string]struct{} {
 	return out
 }
 
-// normalizeForMerge reduces a text to its words, lower-cased and separated by
-// single spaces, with a space at both ends so that a word-aligned containment
-// test is a plain substring test. Punctuation and markdown do not count; a
-// number does.
-func normalizeForMerge(s string) string {
-	var b strings.Builder
-	b.WriteByte(' ')
-	space := true
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
-			b.WriteRune(unicode.ToLower(r))
-			space = false
-			continue
-		}
-		if !space {
-			b.WriteByte(' ')
-			space = true
-		}
-	}
-	if space {
-		return b.String()
-	}
-	b.WriteByte(' ')
-	return b.String()
-}
+// normalizeSpace collapses every run of whitespace to one space and trims the
+// ends. It is the only normalization an equality or a continuation is decided
+// on: punctuation, symbols, signs and case change what a text says.
+func normalizeSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// versionSuffix matches a trailing version marker of a topic_key: -v2, _v3, .v4.
-var versionSuffix = regexp.MustCompile(`[-_.]v\d+$`)
-
-// sameTopicFamily reports whether two non-empty topic_keys name one topic: they
-// are equal, or equal once a trailing version marker is removed (agents write
-// "decision/auth-limit" and later "decision/auth-limit-v2").
-func sameTopicFamily(a, b string) bool {
-	return a == b || versionSuffix.ReplaceAllString(a, "") == versionSuffix.ReplaceAllString(b, "")
+// continues reports whether newNorm starts with oldNorm and goes on from there
+// as a sentence would: after a space, or after a stop that ends a sentence
+// (". ", ", ", "。"), never glued to the last word ("C" and "C++", "5" and
+// "5%", "5" and "5.5"). Both are whitespace-normalized.
+func continues(newNorm, oldNorm string) bool {
+	if len(newNorm) <= len(oldNorm) || !strings.HasPrefix(newNorm, oldNorm) {
+		return false
+	}
+	r, size := utf8.DecodeRuneInString(newNorm[len(oldNorm):])
+	switch r {
+	case ' ', '。', '！', '？', '，', '；', '：':
+		return true
+	case '.', ',', ';', ':', '!', '?':
+		rest := newNorm[len(oldNorm)+size:]
+		return rest == "" || rest[0] == ' '
+	}
+	return false
 }
 
 // findMergeTargetFn is the duplicate lookup of a save; tests replace it to
@@ -223,22 +187,23 @@ var (
 )
 
 type mergeTarget struct {
-	id    int64
-	kind  string
-	title string
-	score float64 // longer = better; same_content wins outright
+	id      int64
+	kind    string
+	title   string
+	content string
+	ownKey  string  // the memory's topic_key, "" when it has none
+	score   float64 // longer = better; same_content wins outright
 }
 
 // findMergeTargetTx looks for a recent memory of the same project, scope, org
-// and type whose text is the save's text, contains it or is contained in it.
-// It returns nil when there is none. Nothing is written.
+// and type whose text is the save's text or that the save's text continues. It
+// returns nil when there is none. Nothing is written.
 func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey, content string) (*mergeTarget, error) {
-	norm := normalizeForMerge(content)
+	norm := normalizeSpace(content)
 	if len(norm) < mergeMinChars {
 		return nil, nil
 	}
 	n := utf8.RuneCountInString(content)
-	newNumbers := numberSet(norm)
 	// +scope keeps SQLite on the type index (type, rowid): most rows share a scope, few share a type
 	rows, err := tx.Query(
 		`SELECT id, title, content, ifnull(topic_key, '')
@@ -261,33 +226,29 @@ func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey
 	var best *mergeTarget
 	for rows.Next() {
 		var id int64
-		var title, old, key string
-		if err := rows.Scan(&id, &title, &old, &key); err != nil {
+		var title, old, ownKey string
+		if err := rows.Scan(&id, &title, &old, &ownKey); err != nil {
 			return nil, err
 		}
-		if key != "" && topicKey != "" && !sameTopicFamily(key, topicKey) {
+		if ownKey != "" && topicKey != "" {
 			continue // two explicit topics are two memories, whatever they say
 		}
 		// a text over the ordinary limit (a document topic) replaces nothing in a
-		// memory that is not that topic; it may still be found contained or equal
-		overflow := key == "" && topicKey != "" && s.cfg.MaxObservationLength > 0 && len(content) > s.cfg.MaxObservationLength
-		on := normalizeForMerge(old)
+		// memory that is not that topic; it may still be found equal
+		overflow := ownKey == "" && topicKey != "" && s.cfg.MaxObservationLength > 0 && len(content) > s.cfg.MaxObservationLength
+		on := normalizeSpace(old)
 		var kind string
 		var ratio float64
 		switch {
 		case on == norm:
 			kind, ratio = SaveMergeSameContent, 2
-		case !overflow && len(on) >= mergeMinChars && strings.Contains(norm, on) && float64(len(on)) >= mergeMinRatio*float64(len(norm)):
+		case !overflow && len(on) >= mergeMinChars && continues(norm, on) && float64(len(on)) >= mergeMinRatio*float64(len(norm)):
 			kind, ratio = SaveMergeExtends, float64(len(on))/float64(len(norm))
-		case strings.Contains(on, norm) && float64(len(norm)) >= mergeMinRatio*float64(len(on)):
-			kind, ratio = SaveMergeContained, float64(len(norm))/float64(len(on))
-		case !overflow && revisesNumbers(on, newNumbers) && ContentOverlap(old, content) >= reviseMinOverlap:
-			kind, ratio = SaveMergeRevises, 0.5
 		default:
 			continue
 		}
 		if best == nil || ratio > best.score {
-			best = &mergeTarget{id: id, kind: kind, title: title, score: ratio}
+			best = &mergeTarget{id: id, kind: kind, title: title, content: old, ownKey: ownKey, score: ratio}
 		}
 		if kind == SaveMergeSameContent {
 			break
@@ -300,10 +261,16 @@ func (s *Store) findMergeTargetTx(tx *sql.Tx, project, scope, org, typ, topicKey
 }
 
 // applyMergeTx joins the save to its target and returns the memory's state for
-// the sync mutation.
-func (s *Store) applyMergeTx(tx *sql.Tx, t *mergeTarget, title, content, normHash string) (*Observation, error) {
+// the sync mutation. Nothing of either text is dropped: an extension keeps the
+// old text in the history, a repeat that differs by a byte or a title keeps
+// this save's. A keyed save gives its topic_key to a memory that has none.
+func (s *Store) applyMergeTx(tx *sql.Tx, t *mergeTarget, title, content, normHash, topicKey string) (*Observation, error) {
+	keySet, keyArgs := "", []any(nil)
+	if t.ownKey == "" && topicKey != "" {
+		keySet, keyArgs = ", topic_key = ?", []any{topicKey}
+	}
 	switch t.kind {
-	case SaveMergeExtends, SaveMergeRevises:
+	case SaveMergeExtends:
 		prev, err := s.getObservationTx(tx, t.id)
 		if err != nil {
 			return nil, err
@@ -311,29 +278,30 @@ func (s *Store) applyMergeTx(tx *sql.Tx, t *mergeTarget, title, content, normHas
 		if err := s.captureObservationVersionTx(tx, prev); err != nil {
 			return nil, err
 		}
+		args := append([]any{title, content, normHash}, keyArgs...)
 		if _, err := s.execHook(tx,
 			`UPDATE observations
-			 SET title = ?, content = ?, normalized_hash = ?,
+			 SET title = ?, content = ?, normalized_hash = ?`+keySet+`,
 			     revision_count = revision_count + 1,
 			     last_seen_at = datetime('now'), updated_at = ?
 			 WHERE id = ?`,
-			title, content, normHash, Now(), t.id,
+			append(args, Now(), t.id)...,
 		); err != nil {
 			return nil, err
 		}
 	default:
-		if title != t.title {
-			// the title this save came with is part of what was said
+		if title != t.title || content != t.content {
+			// the title and the bytes this save came with are part of what was said
 			if err := s.captureObservationVersionTx(tx, &Observation{ID: t.id, Title: title, Content: content}); err != nil {
 				return nil, err
 			}
 		}
 		if _, err := s.execHook(tx,
 			`UPDATE observations
-			 SET duplicate_count = duplicate_count + 1,
+			 SET duplicate_count = duplicate_count + 1`+keySet+`,
 			     last_seen_at = datetime('now'), updated_at = ?
 			 WHERE id = ?`,
-			Now(), t.id,
+			append(keyArgs, Now(), t.id)...,
 		); err != nil {
 			return nil, err
 		}

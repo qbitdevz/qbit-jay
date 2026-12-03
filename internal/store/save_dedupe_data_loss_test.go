@@ -39,12 +39,12 @@ func textKept(t *testing.T, s *Store, project, text string) bool {
 // punctuation, symbols or signs: each must stay two memories.
 func TestSaveDedupeSymbolsAreNotNoise(t *testing.T) {
 	for name, tc := range map[string]struct{ a, b string }{
-		"equals vs not equals":  {"Guard in internal/store: assert a == b before the cache write happens.", "Guard in internal/store: assert a != b before the cache write happens."},
-		"greater vs less":       {"Stop the export job when attempts > 5, because the provider throttles beyond that.", "Stop the export job when attempts < 5, because the provider throttles beyond that."},
-		"check vs cross":        {"Release checklist item for the export service: smoke test passed ✅ in staging.", "Release checklist item for the export service: smoke test passed ❌ in staging."},
-		"C++ vs C#":             {"The native plugin for the parser is written in C++ and built with the shared toolchain.", "The native plugin for the parser is written in C# and built with the shared toolchain."},
-		"negative number":       {"Set the clock skew allowance for token validation to -5 seconds on the gateway nodes.", "Set the clock skew allowance for token validation to 5 seconds on the gateway nodes."},
-		"percent":               {"The export job may use up to 5 percent of the pool, because the provider throttles beyond.", "The export job may use up to 5% of the pool, because the provider throttles beyond."},
+		"equals vs not equals":   {"Guard in internal/store: assert a == b before the cache write happens.", "Guard in internal/store: assert a != b before the cache write happens."},
+		"greater vs less":        {"Stop the export job when attempts > 5, because the provider throttles beyond that.", "Stop the export job when attempts < 5, because the provider throttles beyond that."},
+		"check vs cross":         {"Release checklist item for the export service: smoke test passed ✅ in staging.", "Release checklist item for the export service: smoke test passed ❌ in staging."},
+		"C++ vs C#":              {"The native plugin for the parser is written in C++ and built with the shared toolchain.", "The native plugin for the parser is written in C# and built with the shared toolchain."},
+		"negative number":        {"Set the clock skew allowance for token validation to -5 seconds on the gateway nodes.", "Set the clock skew allowance for token validation to 5 seconds on the gateway nodes."},
+		"percent":                {"The export job may use up to 5 percent of the pool, because the provider throttles beyond.", "The export job may use up to 5% of the pool, because the provider throttles beyond."},
 		"plus plus after a word": {"We standardised the native layer on the language C for the parser and the exporter code.", "We standardised the native layer on the language C++ for the parser and the exporter code."},
 	} {
 		for _, order := range []bool{false, true} {
@@ -67,16 +67,23 @@ func TestSaveDedupeSymbolsAreNotNoise(t *testing.T) {
 func TestSaveDedupeWhitespaceOnlyKeepsTheNewBytes(t *testing.T) {
 	s := newDedupeStore(t, SaveDedupeAuto)
 	first := dedupeSave(t, s, "alpha", "project", "decision", "Same title", dedupeBase, "")
-	spaced := strings.Replace(dedupeBase, ", because", ",\n\nbecause", 1) + "  "
+	spaced := strings.Replace(dedupeBase, ", because", ",\n\nbecause", 1)
 	r := dedupeSave(t, s, "alpha", "project", "decision", "Same title", spaced, "")
-	if r.Merge == nil || r.ID != first.ID {
+	if r.ID != first.ID || countLive(t, s) != 1 {
 		t.Fatalf("whitespace-only difference: %+v", r)
 	}
 	if !textKept(t, s, "alpha", dedupeBase) || !textKept(t, s, "alpha", spaced) {
 		t.Fatalf("a byte of either text is gone (same title, spaced text)")
 	}
-	// case is not whitespace: US and us are not the same word
-	upper := dedupeSave(t, s, "alpha", "project", "decision", "Other", strings.Replace(dedupeBase, "Applies to", "APPLIES TO", 1), "")
+	// upstream's window rule (same title, hash that ignores case) counts the
+	// repeat; its bytes are kept too
+	shout := strings.Replace(dedupeBase, "Applies to", "APPLIES TO", 1)
+	dedupeSave(t, s, "alpha", "project", "decision", "Same title", shout, "")
+	if !textKept(t, s, "alpha", shout) {
+		t.Fatalf("the upstream window repeat dropped the new bytes")
+	}
+	// case is not whitespace: under another title, US and us are not the same word
+	upper := dedupeSave(t, s, "alpha", "project", "decision", "Other", strings.Replace(dedupeBase, "Applies to", "APPLIES to", 1), "")
 	if upper.Merge != nil {
 		t.Fatalf("a text that differs in case merged: %+v", upper.Merge)
 	}
@@ -99,9 +106,9 @@ func TestSaveDedupeCJKPunctuationKeepsTheNewText(t *testing.T) {
 // was cut off), not a repeat.
 func TestSaveDedupeShorterContainedTextIsNotARepeat(t *testing.T) {
 	for name, tc := range map[string]struct{ old, new string }{
-		"never":        {"Never deploy on friday unless the release manager approves the change in writing.", "Deploy on friday unless the release manager approves the change in writing."},
-		"do not":       {"Do not enable the cache for the export job unless the provider allows it in writing.", "enable the cache for the export job unless the provider allows it in writing."},
-		"same case":    {"We must not enable the cache for the export job unless the provider allows it.", "enable the cache for the export job unless the provider allows it."},
+		"never":         {"Never deploy on friday unless the release manager approves the change in writing.", "Deploy on friday unless the release manager approves the change in writing."},
+		"do not":        {"Do not enable the cache for the export job unless the provider allows it in writing.", "enable the cache for the export job unless the provider allows it in writing."},
+		"same case":     {"We must not enable the cache for the export job unless the provider allows it.", "enable the cache for the export job unless the provider allows it."},
 		"subset of old": {dedupeNote, dedupeBase},
 	} {
 		s := newDedupeStore(t, SaveDedupeAuto)
@@ -212,7 +219,7 @@ func TestSaveDedupeLookupErrorDegradesToPlainInsert(t *testing.T) {
 	dedupeSave(t, s, "alpha", "project", "decision", "A", dedupeBase, "")
 	r := dedupeSave(t, s, "alpha", "project", "decision", "B", dedupeNote, "")
 	r2 := dedupeSave(t, s, "alpha", "project", "decision", "C", dedupeBase+" Another note about it.", "")
-	if r.Merge != nil || r2.Merge != nil || countLive(t, s) != 3 || calls != 2 {
+	if r.Merge != nil || r2.Merge != nil || countLive(t, s) != 3 || calls != 3 {
 		t.Fatalf("lookup error: merges %+v %+v, %d rows, %d lookups", r.Merge, r2.Merge, countLive(t, s), calls)
 	}
 	if len(logged) != 1 {

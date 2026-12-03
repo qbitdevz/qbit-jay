@@ -115,19 +115,6 @@ func TestSaveDedupeExtensionKeepsThePreviousVersion(t *testing.T) {
 	}
 }
 
-func TestSaveDedupeSubsetOnlyCountsTheRepeat(t *testing.T) {
-	s := newDedupeStore(t, SaveDedupeAuto)
-	first := dedupeSave(t, s, "alpha", "project", "decision", "Export retry limit", dedupeNote, "")
-	again := dedupeSave(t, s, "alpha", "project", "decision", "Export retry limit", dedupeBase, "")
-	if again.ID != first.ID || again.Merge == nil || again.Merge.Kind != SaveMergeContained {
-		t.Fatalf("subset: id %d merge %+v, want row %d kind %q", again.ID, again.Merge, first.ID, SaveMergeContained)
-	}
-	obs, _ := s.GetObservation(first.ID)
-	if obs.Content != dedupeNote || obs.DuplicateCount != 2 {
-		t.Fatalf("row changed: %q duplicate_count %d", obs.Content, obs.DuplicateCount)
-	}
-}
-
 func TestSaveDedupeNeverMergesDifferentContent(t *testing.T) {
 	s := newDedupeStore(t, SaveDedupeAuto)
 	dedupeSave(t, s, "alpha", "project", "decision", "Export retry limit", dedupeBase, "")
@@ -239,35 +226,17 @@ func TestContentOverlap(t *testing.T) {
 	}
 }
 
-func TestSaveDedupeIgnoresPunctuationNotWords(t *testing.T) {
+func TestSaveDedupeExtensionAfterASentenceStop(t *testing.T) {
 	s := newDedupeStore(t, SaveDedupeAuto)
 	first := dedupeSave(t, s, "alpha", "project", "bugfix", "Index fix", "Root cause: a missing index forces a full scan. We applied: an index on tenant and date; the timeouts stopped.", "")
-	again := dedupeSave(t, s, "alpha", "project", "bugfix", "Index fix", "Root cause: a missing index forces a full scan. We applied: an index on tenant and date; the timeouts stopped (see PR #116)", "")
+	again := dedupeSave(t, s, "alpha", "project", "bugfix", "Index fix", "Root cause: a missing index forces a full scan. We applied: an index on tenant and date; the timeouts stopped. See PR #116.", "")
 	if again.ID != first.ID || again.Merge == nil || again.Merge.Kind != SaveMergeExtends {
-		t.Fatalf("a note after the last word, with other punctuation, was not an extension: %+v", again)
+		t.Fatalf("a note after the last sentence was not an extension: %+v", again)
 	}
 	// a changed word is a different text
-	changed := dedupeSave(t, s, "alpha", "project", "bugfix", "Index fix", "Root cause: a missing index forces a full scan. We applied: an index on tenant only; the timeouts stopped (see PR #116)", "")
+	changed := dedupeSave(t, s, "alpha", "project", "bugfix", "Index fix", "Root cause: a missing index forces a full scan. We applied: an index on tenant only; the timeouts stopped. See PR #116.", "")
 	if changed.Merge != nil {
 		t.Fatalf("a changed word merged: %+v", changed.Merge)
-	}
-}
-
-func TestSameTopicFamily(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		want bool
-	}{
-		{"decision/auth-limit", "decision/auth-limit", true},
-		{"decision/auth-limit", "decision/auth-limit-v2", true},
-		{"decision/auth-limit-v2", "decision/auth-limit-v3", true},
-		{"decision/auth-limit", "decision/auth-timeout", false},
-		{"decision/auth", "decision/auth-limit", false},
-		{"decision/auth-v2x", "decision/auth", false},
-	} {
-		if got := sameTopicFamily(c.a, c.b); got != c.want {
-			t.Errorf("sameTopicFamily(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
-		}
 	}
 }
 
@@ -291,44 +260,6 @@ const (
 	reviseOld = "We decided that worker concurrency for the upload pipeline is 6 workers, 12 per host at most, to avoid hammering the database. Applies to internal/upload."
 	reviseNew = "We decided that worker concurrency for the upload pipeline is 14 workers, 12 per host at most, to match the client contract. Applies to internal/upload. Previously it was 6 workers."
 )
-
-func TestSaveDedupeRevisionQuotingThePreviousValue(t *testing.T) {
-	s := newDedupeStore(t, SaveDedupeAuto)
-	// the numbers are the two-digit-or-longer ones: 12 is in both texts, 14 is new, 6 is a single digit
-	first := dedupeSave(t, s, "alpha", "project", "decision", "Upload concurrency", reviseOld, "")
-	r := dedupeSave(t, s, "alpha", "project", "decision", "Upload concurrency, new value", reviseNew, "")
-	if r.ID != first.ID || r.Merge == nil || r.Merge.Kind != SaveMergeRevises {
-		t.Fatalf("a revision that repeats the old numbers and adds one: %+v", r)
-	}
-	obs, _ := s.GetObservation(first.ID)
-	versions, _ := s.GetObservationVersions(first.ID)
-	if obs.Content != reviseNew || len(versions) != 1 || versions[0].Content != reviseOld {
-		t.Fatalf("row %q, history %+v: the replaced text must be in the history", obs.Content, versions)
-	}
-}
-
-func TestSaveDedupeRevisionNeedsEveryOldNumberAndANewOne(t *testing.T) {
-	for name, tc := range map[string]struct{ old, new string }{
-		"another subject, another value": {
-			"We decided that the retry limit for client Acme is 25 attempts, because their API throttles beyond that. Applies to internal/export.",
-			"We decided that the retry limit for client Globex is 40 attempts, because their API throttles beyond that. Applies to internal/export."},
-		"an old number is missing": {
-			"We decided that the retry limit for the export job is 25 attempts and the backoff is 30 seconds. Applies to internal/export.",
-			"We decided that the retry limit for the export job is 40 attempts and the delay is 90 seconds. Applies to internal/export."},
-		"no new number": {
-			"We decided that the retry limit for the export job is 25 attempts, because the provider throttles. Applies to internal/export.",
-			"We chose that the retry limit for the export job stays at 25 attempts, because the provider throttles. Applies to internal/export, see the runbook."},
-		"too different": {
-			"The retry limit for the export job is 25 attempts, because the provider throttles beyond that.",
-			"Rotate the signing keys of the billing service every 25 days; the old key stays valid for 40 more days after rotation."},
-	} {
-		s := newDedupeStore(t, SaveDedupeAuto)
-		dedupeSave(t, s, "alpha", "project", "decision", "Old", tc.old, "")
-		if r := dedupeSave(t, s, "alpha", "project", "decision", "New", tc.new, ""); r.Merge != nil && r.Merge.Kind == SaveMergeRevises {
-			t.Errorf("%s: merged as a revision", name)
-		}
-	}
-}
 
 func TestSaveDedupeOnlyForCallersThatAsk(t *testing.T) {
 	s := newDedupeStore(t, SaveDedupeAuto)

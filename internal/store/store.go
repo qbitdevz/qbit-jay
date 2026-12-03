@@ -4891,6 +4891,19 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 			normHash, nullableString(p.Project), scope, nullableString(p.Org), p.Type, title, window,
 		).Scan(&existingID)
 		if err == nil {
+			if dedupe {
+				// the hash ignores case and whitespace: when the bytes differ,
+				// keep this save's text in the history instead of dropping it
+				var stored string
+				if err := tx.QueryRow(`SELECT content FROM observations WHERE id = ?`, existingID).Scan(&stored); err != nil {
+					return err
+				}
+				if stored != content {
+					if err := s.captureObservationVersionTx(tx, &Observation{ID: existingID, Title: title, Content: content}); err != nil {
+						return err
+					}
+				}
+			}
 			if _, err := s.execHook(tx,
 				`UPDATE observations
 				 SET duplicate_count = duplicate_count + 1,
@@ -4916,10 +4929,15 @@ func (s *Store) addPreparedObservation(p AddObservationParams, title, content st
 		if dedupe {
 			target, err := findMergeTargetFn(s, tx, p.Project, scope, p.Org, p.Type, topicKey, content)
 			if err != nil {
-				return err
+				// a failing lookup must not fail a save that would be accepted
+				// without it: save as upstream does (the log has no query or text)
+				saveDedupeLookupOnce.Do(func() {
+					saveDedupeLogf("[qbit-jay] save dedupe: the duplicate lookup failed; saving without merging (reported once per run)")
+				})
+				target = nil
 			}
 			if target != nil {
-				obs, err = s.applyMergeTx(tx, target, title, content, normHash)
+				obs, err = s.applyMergeTx(tx, target, title, content, normHash, topicKey)
 				if err != nil {
 					return err
 				}

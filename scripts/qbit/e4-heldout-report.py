@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Joins the per-pair files that scripts/qbit/e4-heldout.sh wrote (TestE4HeldoutPairs)
 and prints the held-out tables of BASELINE ("M9 held-out"): per group and sub-kind,
-duplicates left against upstream, wrong merges, lost facts, topic_changed warnings,
+duplicates left against upstream, wrong merges, lost facts, warnings (the topic-change warning was removed in L7, so 0 in every tree),
 likely_duplicate marks, candidate recall and precision, the rule behind every merge,
 and every pair where the fork after does worse than upstream.
 
@@ -77,7 +77,7 @@ def rule(p):
         if s["merged"]:
             out.append("%s save merged `%s`" % (w, s.get("merged_kind", "")))
         if s["topic_changed"]:
-            out.append("%s save `topic_changed`" % w)
+            out.append("%s save carried the removed topic-change warning" % w)
     return "; ".join(out) or "none fired"
 
 
@@ -140,7 +140,7 @@ def main():
         ("Rows holding two memories (wrong merges)", lambda r: "%d %s" % (T(r, "wrong_merges"), json.dumps(T(r, "wrong_merges_by_look"), sort_keys=True))),
         ("Memories whose latest keep facts are lost", lambda r: "%d %s (not in their row's current text: %d)" % (T(r, "lost_groups"), json.dumps(T(r, "lost_by_look"), sort_keys=True), T(r, "displaced_groups"))),
         ("Saves landing on another memory's row (warned / silent)", lambda r: "%d (%d / %d)" % (T(r, "foreign_landings"), T(r, "foreign_warned"), T(r, "foreign_silent"))),
-        ("topic_changed warnings (false: row the same memory wrote)", lambda r: "%d (%d false %s)" % (T(r, "warnings"), T(r, "false_warnings"), json.dumps(T(r, "false_warnings_by_kind"), sort_keys=True))),
+        ("removed topic-change warnings (L7; 0 expected) (false: row the same memory wrote)", lambda r: "%d (%d false %s)" % (T(r, "warnings"), T(r, "false_warnings"), json.dumps(T(r, "false_warnings_by_kind"), sort_keys=True))),
         ("Saves the response says joined a memory", lambda r: str(T(r, "merged_saves"))),
         ("likely_duplicate on repeat saves (same memory / other)", lambda r: "%d (%d / %d); strays with a marked twin %d" % (T(r, "marked_candidates"), T(r, "marked_candidates_same_memory"), T(r, "marked_candidates_other_memory"), T(r, "strays_with_marked_twin"))),
         ("Candidate recall (strays shown their twin)", lambda r: "%d / %d" % (T(r, "strays_with_hit"), T(r, "strays"))),
@@ -169,7 +169,7 @@ def main():
     for k in sorted(mc):
         print("| %s | %d | %d |" % (k, mc[k][0], mc[k][1]))
 
-    print("\n#### Every pair where a merge rule or topic_changed fired, fork after\n")
+    print("\n#### Every pair where a merge rule fired, fork after\n")
     print("| Pair | Relation / sub | Key mode | Fired | Outcome |")
     print("|---|---|---|---|---|")
     for p in post["pairs"]:
@@ -195,7 +195,7 @@ def main():
             print("- **%s** (%s / %s, key mode %s): %s. Fired: %s. Upstream: dup %d, wrong %d, lost %d." % (
                 pid, p["relation"], p["sub"], p["key_mode"], "; ".join(rs), rule(p), u[pid]["dup_left"], u[pid]["wrong_merges"], u[pid]["lost"]))
     print("\n%d pairs." % n)
-    print("False topic_changed warnings (second save on a row the same memory wrote): %s" % (", ".join(pid for pid in sorted(a) if a[pid]["warn_false"]) or "none"))
+    print("False topic-change warnings, removed in L7 (second save on a row the same memory wrote): %s" % (", ".join(pid for pid in sorted(a) if a[pid]["warn_false"]) or "none"))
     print("Pairs with fewer duplicates than upstream: %d" % sum(1 for pid in a if a[pid]["dup_left"] < u[pid]["dup_left"]))
     if "post-off" in data and pre:
         o = idx(data["post-off"])

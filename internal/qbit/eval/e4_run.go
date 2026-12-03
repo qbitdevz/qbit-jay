@@ -41,7 +41,7 @@ type e4Rec struct {
 	// CandMarks: candidates[i] carried likely_duplicate=true (M9).
 	CandMarks []bool
 	// MergedKind: the rule the response names for a merge (same_content,
-	// contained, extends, revises); Text: the response envelope as sent. Both
+	// extends); Text: the response envelope as sent. Both
 	// serve the per-pair held-out report, not the scorer.
 	MergedKind string
 	Text       string
@@ -663,7 +663,7 @@ func (r E4Result) Print(w io.Writer) {
 	row("memories whose latest facts are lost", fmt.Sprintf("%d %s (%d not in their row's current text, %d of them kept in a warned row's history)", r.LostGroups, e4Map(r.LostByLook), r.Displaced, r.Displaced-r.LostGroups))
 	row("wrong merges, by the save that made them", fmt.Sprintf("%d warned, %d silent", r.JoinWarned, r.JoinSilent))
 	row("saves that landed on another memory's row", fmt.Sprintf("%d (%d warned, %d silent %s)", r.ForeignLandings, r.ForeignWarned, r.ForeignSilent, e4Map(r.SilentByLook)))
-	row("topic_changed warnings", fmt.Sprintf("%d (%d on a row the same memory last wrote %s)", r.Warnings, r.FalseWarnings, e4Map(r.FalseWarnByKind)))
+	row("topic-change warnings (removed in L7, 0 expected)", fmt.Sprintf("%d (%d on a row the same memory last wrote %s)", r.Warnings, r.FalseWarnings, e4Map(r.FalseWarnByKind)))
 	row("saves the response says joined a memory", r.MergedSaves)
 	row("candidates marked likely_duplicate", fmt.Sprintf("%d (same memory %d, other %d); strays with a marked twin %d", r.MarkedCands, r.MarkedCandsHit, r.MarkedCandsWrng, r.StraysMarked))
 	row("candidate recall (strays shown their twin)", fmt.Sprintf("%d/%d = %.1f%%", r.StraysWithHit, r.Strays, r.CandRecall*100))
