@@ -10,7 +10,7 @@
 # and the standard library, so only they are copied into a temporary clone of
 # <upstream-ref>, with one mechanical adaptation: the module path of the two
 # imports. Nothing else changes and the upstream clone is never pushed. The
-# fork is measured from a git-free copy of <fork-checkout>.
+# fork is measured from a copy of <fork-checkout> that keeps its .git (a clone with its own .git, not a git worktree, whose .git is a file): without it project detection spawns `git rev-parse` on every save and the fork looks 13 % slower than it is (BASELINE, "The +13.7 % was the harness"). QBIT_JAY_SAVE_DEDUPE (off, candidates, auto) passes through to both trees; upstream ignores it.
 #
 # Every run uses a throwaway HOME, USERPROFILE, data and agent directories and
 # QBIT_JAY_NO_IMPORT=1: nothing of the real ~/.engram, ~/.qbit-jay or ~/.pi is
@@ -57,7 +57,7 @@ git -c safe.directory='*' -C "${up}" checkout --quiet --detach "${up_ref}" || ex
 # Start from an empty fork tree so files removed from the checkout are not measured.
 rm -rf "${fork}"
 mkdir -p "${fork}"
-(cd "${fork_src}" && tar --exclude=.git -cf - .) | tar -xf - -C "${fork}" || exit 1
+(cd "${fork_src}" && tar -cf - .) | tar -xf - -C "${fork}" || exit 1
 
 # The E4 files alone into the upstream clone, adapted.
 rm -rf "${up}/internal/qbit"

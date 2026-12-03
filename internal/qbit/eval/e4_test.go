@@ -259,12 +259,16 @@ func TestE4(t *testing.T) {
 	label, commit := os.Getenv("QBIT_JAY_EVAL_LABEL"), os.Getenv("QBIT_JAY_EVAL_COMMIT")
 	var out []E4Result
 	streams := []*E4Stream{GenerateE4(DefaultE4Seed, e4IntEnv("QBIT_JAY_E4_FAMILIES", DefaultE4Families))}
-	h, _, err := LoadE4Heldout(filepath.Join("testdata", "e4_heldout.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h != nil {
-		streams = append(streams, h)
+	// QBIT_JAY_E4_STREAMS=dev replays the dev stream only: the held-out set is
+	// run once at the end of a design, never while tuning one (S4).
+	if os.Getenv("QBIT_JAY_E4_STREAMS") != "dev" {
+		h, _, err := LoadE4Heldout(filepath.Join("testdata", "e4_heldout.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h != nil {
+			streams = append(streams, h)
+		}
 	}
 	for _, st := range streams {
 		res, err := RunE4(st, filepath.Join(root, st.Name), rounds, bg)
