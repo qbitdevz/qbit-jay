@@ -157,8 +157,8 @@ The held-out set of E4 (saving): pairs of saves, written by someone who has
 runner and scorer replay through `mem_save` (`TestE4Heldout`, and `TestE4` when
 `QBIT_JAY_E4=1`). It exists because rules tuned against the dev stream
 (`GenerateE4`) would otherwise be validated only on the text they were designed
-against (the lesson of M4.1). The file is committed **empty** (`"pairs": []`);
-the tests skip while it has no pairs.
+against (the lesson of M4.1). The file holds 150 pairs, authored on 2026-12-03
+(see *Authorship* below); the tests skip only if it is ever emptied.
 
 ### Schema
 
@@ -227,3 +227,50 @@ QBIT_JAY_E4_PRINT_FINGERPRINT=1 go test -tags eval -run TestE4HeldoutFingerprint
 6. Never rewrite a pair after the first measurement, never tune detection
    against it. If it must change, write a new set (a new file or a changed
    fingerprint recorded in the ODD log), not an edit.
+
+### Authorship (2026-12-03)
+
+- **Who and how:** written by hand, once, by an LLM (Claude, task M9 S4) acting
+  as the independent author. Before writing it had read only the Specs, Tasks and
+  L1 of the M9 feature document, the schema and authoring rules above, and the
+  fixture loader and its tests (`e4_heldout.go`, `e4_heldout_test.go`). It did not
+  open the dev stream generator or its templates, any detection code, the E4
+  results or `BASELINE.md`, or L2 onwards of the feature document, and it ran no
+  detection or measurement. No templates or scripts were used: every title and
+  body is free text, and the pairs were checked only for the loader's rules (keep
+  facts verbatim, unique ids).
+- **Counts:** 150 pairs, ids `h001`-`h150`: 60 `same` (`h001`-`h060`), 30 `update`
+  (`h061`-`h090`), 60 `different` (`h091`-`h150`). 90 pairs are `en` and 60 `es`.
+  Twelve fictional projects (`tienda-web`, `api-gateway`, `pagos-core`,
+  `mobile-app`, `data-pipeline`, `infra-k8s`, `auth-service`, `docs-site`,
+  `cli-tools`, `ml-ranker`, `notif-hub`, `billing-ui`), 11-15 pairs each. Pair
+  `lang` is the language of the first save.
+- **`same`:** retitles with near-identical bodies, paraphrases and reorderings,
+  small edits, and 11 translations (`h013` es to en; `h003`, `h022`, `h035`,
+  `h042`, `h054` es to en and `h010`, `h020`, `h030`, `h038`, `h047` en to es).
+  `topic_key`: absent in both saves in most pairs; the same key in both
+  (`h002`, `h019`, `h029`, `h036`, `h041`, `h048`, `h050`); a different key for
+  the same memory (`h009`, `h015`, `h037`, `h060`); on one save only (`h005`,
+  `h013`, `h022`, `h026`, `h032`, `h044`, `h053`, `h057`).
+- **`update`:** a changed value plus at least one new fact in the second save
+  (limits, windows, providers, schedules, tooling, policies); the second save's
+  `keep` lists only the new facts. Nine (`h061`, `h064`, `h067`, `h070`, `h073`, `h077`, `h079`, `h083`,
+  `h087`) carry the same `topic_key` in both saves.
+- **`different`:** 50+ share the component and most of their words and differ in
+  the decision, cause or aspect (two bugs with the same symptom, two settings of
+  one component, a rule and its counterpart such as B2B/B2C or hard bounce/spam
+  complaint). Others are the same project with another subject, `personal`-scope
+  preference pairs (`h131`-`h133`) and cross-project title twins (`h134`-`h137`
+  reuse a title of a `same` pair in `pagos-core`, `cli-tools`, `auth-service`
+  or `api-gateway`, with other content). Five pairs (`h104`, `h111`,
+  `h116`, `h121`, `h140`) carry two different `topic_key`s; no `different` pair
+  shares a `topic_key`.
+- **Rules not fully met:** (1) A pair has one project and one scope, so a twin in
+  another project or scope exists only across pairs, never as the two saves of a
+  pair; only `h131`-`h133` use `personal` scope. (2) `topic_key` appears in 33
+  pairs, a minority; the other pairs send none, as many agents do. (3) The
+  loader's replay order puts every `first` before every `second`, so pairs within
+  a project interleave; the author wrote each pair independently of that order.
+  (4) The author is the same model family as the dev-stream author; independence
+  rests on not having seen the generator or detection code, not on a different
+  model.
