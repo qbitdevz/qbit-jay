@@ -3444,3 +3444,53 @@ The same tests, `TestM4T6Recall` and `TestM4T6Real`, on the side-table code: eve
 | --- | --- | --- |
 | Backfill, 10,000 memories (open to last write, model load included) | 140.9 s | 72-127 s over three runs (the spread is the machine's; the worker pauses as long as each batch took) |
 | Process memory of that run, end / peak | 130 / 138 MB | 91-97 / 104-114 MB (the compact tokenizer replaces a 500,353-entry map) |
+
+## M4 fixes after review (L11)
+
+Fixes to PR #50 after its review and an independent verification; branch `feat/m4-semantic`, `9b11d9e` to the commit of this note. The gates of the section above were not re-run in full: a 6-round check (same tooling, `QBIT_JAY_GATE_ROUNDS=6`, 10,000 memories, Engram `11521f4`) was enough to see that nothing moved.
+
+| Check (p95, medians of 6 rounds) | Result | Verdict |
+| --- | --- | --- |
+| `mem_search`, auto against Engram (CI of the paired median) | 19.34 against 45.18 ms: **-57.2 %** (-61.1 to -54.3; 6 of 6 rounds lower) | Gate still met (20 rounds before: -58.5 %) |
+| `mem_search`, auto against off | -6.4 % (-12.0 to +6.2) | Unchanged within noise |
+| `mem_save`, auto against off | +8.1 % (-1.7 to +11.7); p50 -3.1 % (-4.6 to -1.5) | Interval contains 0, as before (+1.9 % in 20 rounds); 6 rounds are wide |
+| `mem_save`, auto against Engram | -10.9 % (-13.7 to -10.0) | Faster than Engram |
+
+Not comparable with the 20-round table: 6 rounds, a different session. "Semantic ready ms" in the stats of this run (20,048) is an artifact of the evaluation, not of the product: the readiness probe of the eval harness used to wait for the append to answer a query about nothing, which the floor now (rightly) leaves empty, so it falls back to a 20 s wait.
+
+### What changed
+
+- The worker backs off when clearing a damaged vector or refreshing the index fails (it used to re-run at once, 562 refreshes in 700 ms in the test), and keeps the vectors it wrote until a refresh has stored the new index. Its log lines are labelled "semantic search" (they said "search expansion tier failed").
+- The first statement of the worker, `CREATE TABLE`, waits out a locked database with a short backoff (0.05 to 0.8 s) and is retried on the next pass; no "no such table" follow-ups.
+- The project of the vector filter is normalized like the lexical filter's (a mixed-case project found nothing); the T5 migration matches the exact prefix `qbit:` (`LIKE` is case-insensitive and moved another tool's `Qbit:...`).
+- `semantic install --force` swaps the files through `<name>.old` and undoes the moves on a failure (a held file on Windows): the previous install stays valid and the verified `.part` files stay, so a retry does not download 512 MB again. A download that receives no byte for 60 s stops with a "stalled" error.
+- **Relevance floor, 0.45.** An appended hit needs a cosine of at least 0.45. Chosen only on the E2 set (450 queries, `TestM4T6FloorSweep`): the highest floor in the sweep that kept every E2 gain, and left no query of 20 junk ones (`!!!`, `日本語`, `???`, ...: 10 queries, scoped and unscoped) answered:
+
+| Floor | E2 scoped r@5 | gained / lost | E2 unscoped r@5 | gained / lost | semantic results scoped | junk answered (of 20) |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | 87.3 % | 7 / 0 | 72.7 % | 8 / 0 | 1,011 | 18 |
+| 0.20 | 87.3 % | 7 / 0 | 72.7 % | 8 / 0 | 1,011 | 16 |
+| 0.30 | 87.3 % | 7 / 0 | 72.7 % | 8 / 0 | 1,004 | 7 |
+| 0.40 | 87.3 % | 7 / 0 | 72.7 % | 8 / 0 | 995 | 4 |
+| **0.45** | 87.3 % | 7 / 0 | 72.7 % | 8 / 0 | 950 | **0** |
+| 0.50 | 87.1 % | 6 / 0 | 72.7 % | 8 / 0 | 851 | 0 |
+| 0.60 | 86.2 % | 2 / 0 | 72.2 % | 6 / 0 | 358 | 0 |
+
+### Recall with the floor, measured once, not retuned (auto minus off, recall@5 points, 95 % CI; lost top-5 is 0 in every row; off is a prefix of auto in every row)
+
+| Set | Without the floor (T6) | With 0.45 | Cost |
+| --- | --- | --- | --- |
+| E2 scoped / unscoped | +1.6 (+0.4 to +2.9) / +1.8 | +1.6 (+0.4 to +2.9) / +1.8 (+0.7 to +3.1) | none |
+| Held-out scoped / unscoped | +0.8 / +2.0 | +0.8 (+0.0 to +2.0) / +2.0 (+0.4 to +4.0) | none |
+| Held-out 2 scoped / unscoped | +3.6 / +2.4 | +3.6 (+1.6 to +6.0) / +2.4 (+0.8 to +4.4) | none |
+| **Real memories scoped** (3,414 live, 250 queries) | 78.0 -> 87.2 %, **+9.2** (+6.0 to +12.8) | 78.0 -> 82.0 %, **+4.0** (+1.6 to +6.4); es->en +2.7 (+0.7 to +5.3) | **-5.2 points (more than half of the gain)** |
+| **Real memories unscoped** | 52.8 -> 59.6 %, **+6.8** (+4.0 to +10.0) | 52.8 -> 57.2 %, **+4.4** (+2.0 to +7.2) | -2.4 points |
+| Real, zero-result searches (scoped) | 7.2 % -> 0 % | 7.2 % -> 4.0 % | the floor leaves 4 % of the queries unanswered |
+
+The floor is free on the synthetic sets and expensive on the real memories: there, many target memories are only weakly similar to a query paraphrased in another language (cosines between 0.2 and 0.45), and they were the gains. The floor was chosen on E2 as instructed, so this cost was not visible to the choice; the real-set result was not used to change it. With it, the real-memory gain is +4 points (CI +1.6 to +6.4) scoped: the +10 bar of the spec is clearly not met, and the case for a lower floor (0.3 keeps most of the junk out, 7 of 20, on the E2 sweep) is for the user to make.
+
+### Not verified here
+
+- The floor against the real memories at other values (not measured: that would be tuning on the real set).
+- The swap on a real Windows file lock: simulated through a seam on Linux (rename failures, midway and on the weights).
+- The 6-round latency check has wide intervals; it shows no large regression, not equality.
