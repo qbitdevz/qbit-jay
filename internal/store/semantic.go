@@ -268,6 +268,13 @@ func (r *semanticRuntime) run() {
 			// The first pass, a rescan and an unnamed change look at the whole
 			// table; a save or an edit names the memory to embed.
 			retry = r.drain(conn, emb, ids, full || scan)
+			if retry && !full && !scan {
+				// Some of the named memories were not reached: look at the whole
+				// table on the retry rather than lose them.
+				r.touchMu.Lock()
+				r.scanNext = true
+				r.touchMu.Unlock()
+			}
 		}
 		if full || r.dirty {
 			if r.syncIndex(conn, emb) {
