@@ -696,6 +696,7 @@ func (r *semanticRuntime) neighbors(ctx context.Context, query string, opts Sear
 	}
 	f := newSemanticFilter(opts)
 	top := semantic.NewTopK(k)
+	floor := r.s.semanticFloor()
 	if r.background {
 		idx := r.index.Load()
 		if idx == nil {
@@ -704,10 +705,12 @@ func (r *semanticRuntime) neighbors(ctx context.Context, query string, opts Sear
 		for i := range idx.entries {
 			e := &idx.entries[i]
 			if f.match(e.typ, e.project, e.scope, e.org) {
-				top.Add(e.id, semantic.Dot(q, idx.vecs[i*idx.dim:(i+1)*idx.dim]))
+				if sc := semantic.Dot(q, idx.vecs[i*idx.dim:(i+1)*idx.dim]); sc >= floor {
+					top.Add(e.id, sc)
+				}
 			}
 		}
-	} else if err := r.scanDatabase(ctx, emb, q, f, top); err != nil {
+	} else if err := r.scanDatabase(ctx, emb, q, f, floor, top); err != nil {
 		return nil, err
 	}
 	hits := top.Sorted()
@@ -720,7 +723,7 @@ func (r *semanticRuntime) neighbors(ctx context.Context, query string, opts Sear
 
 // scanDatabase scores the matching rows straight from the database, in O(k)
 // memory: what a one-shot search does, with no worker and no index.
-func (r *semanticRuntime) scanDatabase(ctx context.Context, emb Embedder, q []float32, f semanticFilter, top *semantic.TopK) error {
+func (r *semanticRuntime) scanDatabase(ctx context.Context, emb Embedder, q []float32, f semanticFilter, floor float32, top *semantic.TopK) error {
 	sqlQ := `SELECT v.observation_id, v.vector FROM semantic_vectors v JOIN observations o ON o.id = v.observation_id
 		WHERE o.deleted_at IS NULL AND v.model = ?`
 	args := []any{emb.ID()}
@@ -741,7 +744,9 @@ func (r *semanticRuntime) scanDatabase(ctx context.Context, emb Embedder, q []fl
 			return err
 		}
 		if semantic.DecodeVectorInto(buf, blob) == nil {
-			top.Add(id, semantic.Dot(q, buf))
+			if sc := semantic.Dot(q, buf); sc >= floor {
+				top.Add(id, sc)
+			}
 		}
 	}
 	return rs.Err()
@@ -769,4 +774,23 @@ func (f semanticFilter) sql() (string, []any) {
 		args = append(args, f.org)
 	}
 	return b.String(), args
+}
+
+// semanticMinCosine is the weakest cosine between the query and a memory for the
+// memory to be appended as a semantic hit; below it the slot stays empty, so that
+// a query about nothing (punctuation, another script) is not answered with the
+// nearest memories however far. Chosen on the E2 dev set only (see L11): the
+// highest value in the sweep that keeps every gain of E2 (0.5 loses one) and
+// leaves none of 20 junk queries answered.
+const semanticMinCosine float32 = 0.45
+
+// semanticFloor is the floor in force: the configured one, or the default.
+func (s *Store) semanticFloor() float32 {
+	switch c := s.cfg.SemanticMinCosine; {
+	case c < 0:
+		return -2 // below any cosine: no floor
+	case c > 0:
+		return float32(c)
+	}
+	return semanticMinCosine
 }

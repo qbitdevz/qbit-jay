@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,15 @@ func m4SetSemantic(cfg *store.Config) {
 	mode.SetString("auto")
 	v.FieldByName("SemanticDir").SetString(os.Getenv("QBIT_JAY_SEMANTIC_DIR"))
 	v.FieldByName("SemanticBackground").SetBool(true)
+	// QBIT_JAY_M4_FLOOR sets the minimum cosine of an appended hit (the sweep that
+	// chose the floor, on E2 dev only); unset leaves the product's default.
+	if raw := strings.TrimSpace(os.Getenv("QBIT_JAY_M4_FLOOR")); raw != "" {
+		if f := v.FieldByName("SemanticMinCosine"); f.IsValid() {
+			if x, err := strconv.ParseFloat(raw, 64); err == nil {
+				f.SetFloat(x)
+			}
+		}
+	}
 }
 
 // m4MatchOf reads the Match marker of a search result (fork only; "" upstream).
@@ -64,14 +74,23 @@ func m4WaitSemantic(tb testing.TB, l *Loaded) time.Duration {
 		return 0
 	}
 	start := time.Now()
+	// With a floor, a query about nothing is no longer answered by the append, so
+	// the probe is a set of queries; if none is answered by semantic hits within
+	// 20 s the index is taken as ready (the caller has waited for every vector).
+	probes := []string{"xkqzvw plorbit", "cache invalidation bug", "configuracion de la base de datos"}
 	for time.Since(start) < 3*time.Minute {
-		res, err := l.Store.SearchPreviewsContext(context.Background(), "xkqzvw plorbit", store.SearchOptions{Limit: 10, MatchMode: "all"})
-		if err == nil {
-			for _, m := range m4MatchOf(res) {
-				if m == "semantic" {
-					return time.Since(start)
+		for _, q := range probes {
+			res, err := l.Store.SearchPreviewsContext(context.Background(), q, store.SearchOptions{Limit: 10, MatchMode: "all"})
+			if err == nil {
+				for _, m := range m4MatchOf(res) {
+					if m == "semantic" {
+						return time.Since(start)
+					}
 				}
 			}
+		}
+		if time.Since(start) > 20*time.Second {
+			return time.Since(start)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

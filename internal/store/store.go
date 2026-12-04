@@ -931,6 +931,10 @@ type Config struct {
 	// memories, then the backfill of the existing ones). Only the long-running
 	// servers set it; a one-shot search loads the model, searches and exits.
 	SemanticBackground bool
+	// SemanticMinCosine is the weakest cosine an appended semantic hit may have:
+	// 0 uses the built-in floor, a negative value turns the floor off (the
+	// evaluation sweeps it).
+	SemanticMinCosine float64
 }
 
 func DefaultConfig() (Config, error) {
