@@ -3221,3 +3221,163 @@ For the renamed fork, pass `-env-prefix QBIT_JAY` to `e3latency`.
 # E1, E2 and E3 on upstream and fork, alternating (from WSL, not under /mnt/c)
 bash scripts/qbit/eval-baseline.sh <upstream-repo> 11521f4 <fork-checkout> "$HOME/qbit-jay-baseline/eval"
 ```
+
+## M4 semantic gates (T6, S10)
+
+Branch `feat/m4-semantic` at `ccfba68` (T5: opt-in semantic search, `QBIT_JAY_SEMANTIC=auto`). Measures only: the eval code is `internal/qbit/eval/m4cfg.go`, `m4t6_recall_test.go`, `m4t6_embed_test.go` (tag `eval`) and the scripts `scripts/qbit/m4-gate.sh`, `m4-cli-time.sh`, `m11/m4-gate-stats.py`. The model was installed the way a user does it, `qbit-jay semantic install` into a temporary data directory (potion-multilingual-128M, 512 MB, every sha256 verified), and every store opened with it reads that directory. WSL2 Ubuntu on the Ryzen 7 7435HS of the other sections, `go1.26.11`, `CGO_ENABLED=0`, temporary `HOME`, `USERPROFILE`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_DATA_DIR`, `QBIT_JAY_NO_IMPORT=1`; the real `~/.engram`, `~/.qbit-jay` and `~/.pi` were not touched.
+
+### Verdict
+
+| Gate (S10) | Result | Verdict |
+| --- | --- | --- |
+| Synthetic recall on the product path keeps the T4/T1 gain | off reproduces the T1 product numbers exactly; auto reproduces the T1 append numbers on all three sets (one query of 450 off on E2) | **Met** |
+| Real-memory recall keeps the T4 gain (+14.8 scoped) | On a new, independent set of 250 queries: **+9.2 points scoped** (95 % CI +6.0 to +12.8), +6.8 unscoped; 0 lost top-5 | **Not reproduced**: lower than T4, and the +10 bar is inside the interval |
+| `mem_search` p95 at 10,000 on the M11 workload, auto at least 50 % below Engram (whole CI) | **-48.3 %** (CI of the paired per-round median -49.7 to -47.4 %), 20 of 20 rounds lower | **Not met** (2.6 points short at the upper end) |
+| `mem_save` p95 with the worker running unchanged against off | **+23.2 %** (CI +20.6 to +28.4 %) | **Not met** |
+
+Per S10 the feature stays opt-in either way. Below: the numbers, then where the cost comes from.
+
+### Recall on the product path (synthetic sets, 10,000 memories)
+
+The store is the product's: the M4.1 tiers, then the semantic append behind them (`match: semantic`), `limit` 10, `match_mode` all. `off` = the same database copy with the mode off; `auto` = the copy with all 10,000 vectors written by the product's own worker, model loaded, index answering. Nothing was retuned. Cells are recall@5 / MRR; "zero" = share of queries with no result. Test: `TestM4T6Recall`.
+
+**Scoped to the target's project (how an agent searches).**
+
+| Set | off | auto | auto minus off (95 % CI) | Lost top-5 | Gained top-5 | T1 spike, append | Zero results off / auto |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| E2 (450) | 85.8 % / 0.757 | 87.3 % / 0.764 | +1.6 (+0.4 to +2.9) | 0 | 7 | 87.6 % / 0.765 (+1.8) | 0.9 % / 0.0 % |
+| Held-out (250) | 86.8 % / 0.738 | 87.6 % / 0.746 | +0.8 (+0.0 to +2.0) | 0 | 2 | 87.6 % / 0.747 (+0.8) | 0.8 % / 0.0 % |
+| Held-out 2 (250) | 70.8 % / 0.555 | 74.4 % / 0.571 | +3.6 (+1.6 to +6.0) | 0 | 9 | 74.4 % / 0.572 (+3.6) | 1.6 % / 0.0 % |
+
+**Unscoped (all projects; nothing is promised here).**
+
+| Set | off | auto | auto minus off (95 % CI) | Lost | Gained |
+| --- | --- | --- | --- | --- | --- |
+| E2 | 70.9 % / 0.542 | 72.7 % / 0.549 | +1.8 (+0.7 to +3.1) | 0 | 8 |
+| Held-out | 66.8 % / 0.497 | 68.8 % / 0.510 | +2.0 (+0.4 to +4.0) | 0 | 5 |
+| Held-out 2 | 49.2 % / 0.358 | 51.6 % / 0.369 | +2.4 (+0.8 to +4.4) | 0 | 6 |
+
+By group, scoped (auto minus off, points): E2 es->en +5.8 (CI +1.4 to +11.6), es->es +0.6, en->en +1.4, en->es 0.0; held-out es->en 0.0, es->es +2.0, en->en +2.0; held-out 2 es->en +3.3 (+0.7 to +6.7), es->es +2.0, en->en +6.0. In every one of the six scope/set runs the results of `off` are an exact prefix of the results of `auto` (0 of 450/250/250 queries differ), as S9 requires.
+
+**Reproduction of T1.** `off` equals the T1 product row to the digit on all three sets (85.8 / 0.757, 86.8 / 0.738, 70.8 / 0.555), so the harness reads the same product. `auto` equals the T1 spike append (it ran brute force in the test, outside the store) on held-out and held-out 2 (87.6 / 0.746 against 87.6 / 0.747 MRR, and 74.4 / 0.571 against 74.4 / 0.572), and is 0.3 points lower on E2 (87.3 against 87.6: one en->en query, 99.3 % against 100.0 %). The gap is one query of 450; the cause was not isolated. Differences between the two implementations that could explain it: the product embeds the title with its synthetic ` (m00042)` suffix (the spike stripped it), and ties and the order of equal cosines are not the same code. The MRR differences (0.001 to 0.002) come from the same places.
+
+### Recall on the real memories (an independent replication of T4, not the same queries)
+
+The T4 query set was deleted (the user removed `%TEMP%/m4real`); the user approved a new read-only copy of the Engram database (3,414 live memories; sha256 `0cbd7da29f79…`, equal to the `source_db_sha256` of the query file) and a new set written by another independent author (`real_queries2.json`: 250 queries, seed 20261205, queries sha256 `5abe9b0d831b8ea1…`; 150 es->en, 50 es->es, 50 en->en; 44 projects). Author's notes: memories capped at 1,500 characters (bias to shorter ones), the English pool exhausted (all 200 English memories after the filters), some queries close to titles. Private data stayed outside the repository: the product ran on copies (`m4real/t6work` holds the staged copy; the working copies were in WSL), and only the aggregates below are recorded. Test: `TestM4T6Real` (its mechanics were first checked on a synthetic stand-in: the E2 queries of the 10,000-memory database run through the same code give exactly the numbers of `TestM4T6Recall`).
+
+| Scope | off (recall@5 / MRR) | auto | auto minus off (95 % CI) | Lost top-5 | Gained top-5 | Zero results off / auto |
+| --- | --- | --- | --- | --- | --- | --- |
+| Scoped to the target's project | 78.0 % / 0.667 | **87.2 % / 0.734** | **+9.2 (+6.0 to +12.8)** | 0 | 23 | 7.2 % / 0.0 % |
+| Unscoped | 52.8 % / 0.427 | 59.6 % / 0.462 | +6.8 (+4.0 to +10.0) | 0 | 17 | 5.6 % / 0.0 % |
+
+Scoped by group (off -> auto; paired difference): es->en (150) 72.0 -> 82.0 % (+10.0, CI +5.3 to +15.3), es->es (50) 80.0 -> 90.0 % (+10.0, +2.0 to +20.0), en->en (50) 94.0 -> 100.0 % (+6.0, +0.0 to +14.0). Unscoped: es->en 39.3 -> 45.3 % (+6.0, +2.7 to +10.0), es->es 68.0 -> 76.0 % (+8.0), en->en 78.0 -> 86.0 % (+8.0). 67 queries (scoped) and 42 (unscoped) received semantic results. `off` is a prefix of `auto` for all 250 queries in both scopes.
+
+Against T4 (append behind the product, scoped): T4 +14.8 (CI +10.4 to +19.6) on 80.4 -> 95.2 %; here +9.2 (+6.0 to +12.8) on 78.0 -> 87.2 %. The product baseline is about the same (78.0 against 80.4 %); the gain is smaller by 5.6 points, each point estimate lies outside the other's interval and the intervals overlap only between +10.4 and +12.8. So the T4 gain is **not reproduced within noise on this set**, and the S5 bar (+10) is not shown here: the interval includes it. What can and cannot be said about why:
+
+- The product path is not the cause as far as this evidence goes: on the three synthetic sets it reproduces the spike to the query (see above), so the code that ran in T4 and the code in the product give the same results.
+- The T4 set cannot be re-run on the product path (it is gone), so the set effect is not separated from anything else. Candidate reasons, none tested: another author and another set of 250 queries (the CI of one set is about +-3.5 points on the paired difference; two sets differing by 5.6 is not unusual for query sets, which differ in how close they stay to the memory text); this set has some queries close to titles (helps the lexical search), a 1,500-character cap, and the English pool exhausted; this copy has 2 more live memories and a later snapshot.
+- Embeddings alone were not measured on this set (the product path has no such mode), so "the model is weaker here" is not established either.
+
+Both sets agree on the direction and on the safety property: 0 lost top-5 in 500 scoped and 500 unscoped searches, and the zero-result rate goes to 0 %.
+
+### Latency gate: `mem_search` and `mem_save` p95 at 10,000 memories, 20 rounds
+
+Protocol of the M11 gate (`scripts/qbit/m4-gate.sh`, wrapping `m11-profile.sh`): Engram `11521f4`, the fork with the mode off and the fork with `auto`, interleaved round by round on the same machine with the order of the three rotating, through the MCP handler, M11 workload (500 timed searches and 200 timed `mem_save` calls per round after warm-up), fork databases FTS-compacted as in the M11 sections, the fork source a clone with its own `.git`. For `auto` the database holds all 10,000 vectors (built by the product's worker, `TestM4T6Embed`), the model is loaded and the index answering before the first timed call, and the background worker keeps running during the saves (as in `mcp` and `serve`). 20 rounds, 20 of 20 complete, no errors. Interval = bootstrap 95 % CI of the paired per-round difference, 10,000 resamples, seed 20261204 (`m11/m4-gate-stats.py`).
+
+**`mem_search` p95 (ms) at 10,000 memories**
+
+| Variant | Median of rounds | Min-max | Mean |
+| --- | --- | --- | --- |
+| Engram `11521f4` | 41.80 | 34.96-44.22 | 41.72 |
+| Fork, mode off | 18.16 | 15.34-19.38 | 18.04 |
+| Fork, `auto` | 21.63 | 17.75-22.81 | 21.32 |
+
+| Comparison | Difference of the medians | Paired rounds: median | CI of the median | CI of the mean | Rounds lower |
+| --- | --- | --- | --- | --- | --- |
+| auto against Engram | **-48.3 %** | -48.8 % | **-49.7 to -47.4 %** | -50.1 to -47.9 % | 20 of 20 |
+| off against Engram | -56.6 % | -56.4 % | -57.8 to -56.0 % | -57.4 to -56.0 % | 20 of 20 |
+| auto against off | +19.1 % | +19.3 % | +15.9 to +21.6 % | +15.3 to +21.1 % | 0 of 20 |
+
+p50: Engram 21.59, off 7.76, auto 9.09 ms (auto -57.9 % against Engram, CI -58.3 to -57.3 %; +17.2 % against off). **Gate: the whole interval must be below -50 %; its upper end is -47.4 % (mean: -47.9 %). Not met.** This is the thin margin T1 warned about: M4.1 alone leaves 56.6 points and `auto` spends 8.3 of them. The T1 quick sessions saw -56.8 and -47.1 %; the 20 rounds put it at -48.3 %.
+
+**`mem_save` p95 (ms) at 10,000 memories, worker running**
+
+| Variant | Median of rounds | Min-max | Mean |
+| --- | --- | --- | --- |
+| Engram `11521f4` | 106.31 | 92.64-112.16 | 106.15 |
+| Fork, mode off | 92.47 | 73.34-106.00 | 90.90 |
+| Fork, `auto` | 113.93 | 92.93-130.35 | 113.84 |
+
+| Comparison | Difference of the medians | Paired rounds: median | CI of the median | CI of the mean | Rounds lower |
+| --- | --- | --- | --- | --- | --- |
+| auto against off | **+23.2 %** | +26.8 % | **+20.6 to +28.4 %** | +21.6 to +29.9 % | 0 of 20 |
+| auto against Engram | +7.2 % | +7.4 % | +3.2 to +9.9 % | +4.5 to +10.2 % | 2 of 20 |
+| off against Engram | -13.0 % | -14.4 % | -16.0 to -11.9 % | -16.8 to -11.6 % | 19 of 20 |
+
+p50: Engram 72.87, off 61.11, auto 72.08 ms (auto +17.9 % against off, CI +16.7 to +22.4 %; -1.1 % against Engram, CI -1.9 to +0.7 %). **Gate: unchanged against off within noise, i.e. the interval contains 0. Not met**: with the worker running, `mem_save` p95 is 21 ms higher than with the mode off (the median 17.9 % higher) and about at Engram's level (p95 +7.2 %, p50 -1.1 %). The embedding is off the request path, as built (S8); what the saves pay is competition for the database (below).
+
+**Where the cost comes from** (a diagnostic of 8 more interleaved rounds, numbered 101-108: the fork with the mode **off on the database that holds the vectors** (`fork-semdb-off`), the plain fork, and `auto`; not part of the gate, a smaller sample)
+
+| Operation, p95 | fork-off ms | fork-semdb-off ms | auto ms | semdb-off against off (CI) | auto against semdb-off (CI) |
+| --- | --- | --- | --- | --- | --- |
+| `mem_search` | 15.40 | 18.54 | 18.83 | +19.7 % (+16.4 to +28.7) | +4.1 % (+0.0 to +6.8) |
+| `mem_context` | 14.91 | 19.39 | 20.44 | +30.7 % (+27.4 to +40.6) | +2.0 % (-1.8 to +11.7) |
+| `mem_save` | 86.34 | 94.80 | 105.27 | +13.3 % (+3.4 to +20.6) | +10.8 % (+7.0 to +12.4) |
+
+- **Most of the search slowdown is the database, not the semantic mode.** The same fork with the mode off, on the database that carries the vectors, is already +19.7 % at p95 on `mem_search` and +30.7 % on `mem_context` (the mode is off: no vector is read). Turning the mode on adds +4.1 % to search (CI +0.0 to +6.8), about 0.3 ms at p95 (the embedding stage of T1 was 0.5-1.2 ms). So the 10,000 vectors written into `observations.embedding` make every other read slower. Not isolated: the database goes from 42.5 to 65.2 MB (10.3 MB of vectors, the rest FTS churn: the embedding `UPDATE` fires the FTS update triggers once per memory, T5's open item, then compacted), and 1 KB blobs inline in rows of about 400 bytes spread the table over more pages. Two untested candidates: the row width and the FTS index state after the update triggers. A run that would tell them apart: the same gate on a database whose vectors sit in a side table, or one where the FTS triggers did not fire.
+- **`mem_save`**: +13.3 % comes from the database as it is with the mode off (CI +3.4 to +20.6) and +10.8 % more from the worker running (CI +7.0 to +12.4). The worker writes 32 rows per transaction, each firing the FTS triggers, and a save that lands during a batch waits for the single writer; not isolated further.
+- T5 left this open ("whether the worker's trigger churn needs a lighter write path"): the numbers say it does, for searches and for saves.
+
+**Backfill and memory at 10,000 memories** (`TestM4T6Embed`: the product's worker, started on a copy of the fork database as `qbit-jay mcp` would after `QBIT_JAY_SEMANTIC=auto` is set; mean memory 395 characters)
+
+| Item | Value |
+| --- | --- |
+| Backfill, 10,000 vectors (open to last write, model load of about 1 s included) | **140.9 s** (14.1 ms per memory; the worker pauses as long as each batch took, so it uses at most half the writer's time) |
+| Vectors written | 10,000, 10,320,000 bytes (1,032 bytes each) |
+| Process memory in that run (the eval test binary: store, model, harness) | 130 MB at the end, **138 MB peak** |
+| Process memory in the 20 gate rounds, median (same binary, end / peak) | Engram 32 / 34 MB, fork off 33 / 34 MB, **auto 154 / 171 MB**: the model, the index of 10,000 vectors and the worker add about 120-137 MB |
+| Time until the model and the index answered after opening the store | median 1,366 ms (the model loads in the background; searches before that behave as off) |
+| Database after the backfill and the FTS compaction | 65.2 MB (42.5 MB before) |
+
+On real memories the backfill is slower per memory because they are longer: the real copy (3,414 live memories, mean 2,586 characters, 8.8 MB of text) took **432 s** (127 ms per memory; about 20 KB of text per second against about 28 KB/s on the synthetic corpus, whose memories average 395 characters; the tokenizer cost grows with the text), in the background and without blocking a save.
+
+### First `qbit-jay search` call with `auto` (CLI, one-shot)
+
+`scripts/qbit/m4-cli-time.sh`, the release binary of this branch (`CGO_ENABLED=0`, `-trimpath -ldflags '-s -w'`), a copy of the embedded 10,000-memory database, 20 interleaved runs per cell after one untimed run, page cache warm (a cold start of the 512 MB table was not measured: dropping the cache needs root). Wall time of the whole process, ms: median (min-max). Scoped = `--project web-shop`.
+
+| Query (limit 10) | Lexical results | off, scoped | auto, scoped | off, `--all` | auto, `--all` |
+| --- | --- | --- | --- | --- | --- |
+| "configuracion de la base de datos" | 10 (no free slot) | 71.2 (64.1-78.7) | 73.6 (67.1-82.6) | 83.1 (74.6-94.7) | 82.2 (73.7-94.1) |
+| "cache invalidation bug" | 4 scoped, 10 with `--all` | 47.8 (42.8-52.2) | **1,131 (1,090-1,214)** | 49.8 (44.6-56.3) | 47.0 (44.2-58.0) |
+| "xkqzvw plorbit" (no lexical hit) | 0 | 41.6 (37.8-48.1) | **1,110 (1,053-1,149)** | 42.2 (35.6-49.9) | **1,225 (1,187-1,261)** |
+
+- The model and the vectors are used **only when the lexical search leaves free slots** (fewer results than the limit): a query that already fills the 10 results costs the same as with the mode off, because nothing is loaded. When it leaves slots, the call costs about **1.05-1.2 s more** than off (T5 saw about 900 ms against 22 ms on a smaller database).
+- What dominates (in-process, `TestM4T6OneShot`, 7 repetitions): `semantic.Open` takes **979 ms** (p50; 948-1,024), and the CPU profile puts all of it in `loadUnigram`, the `encoding/json` decode of the 18 MB `tokenizer.json` (500,353 vocabulary entries, each through `UnmarshalJSON`). The 512 MB table is not read at open (rows are read on demand), and encoding the query is 0.1 ms. The first scoped search with free slots is 1,066 ms (p50), so reading the project's vectors from the database adds about 80-90 ms scoped and about 200 ms for all 10,000 vectors (`auto --all` 1,225 against 1,110 scoped). Later searches in the same process are as fast as off (scoped p50 9.9 against 9.3 ms), which is why the server modes do not pay it.
+- Who feels it: the plugin hooks do not call `qbit-jay search` (they use the MCP tools and the HTTP API of the running server, which load the model once, in the background), so hooks and agents are not affected. A person or script that runs `qbit-jay search` repeatedly pays about a second on every call whose query leaves free slots, which is typically the Spanish-to-English and paraphrase queries semantic search exists for.
+- Suggestion, no change made here: (1) a compact tokenizer format (binary or a trie written at install time, as T1 estimated) would cut the open from about 1 s to a few tens of ms and is nearly the whole cost; (2) the CLI could send `search` to a running server when there is one; (3) cap or skip the unscoped vector read when the lexical search found enough. Item 1 alone would put the one-shot search with free slots at roughly 150-300 ms (estimated, not measured).
+
+### Not verified here
+
+- The real-memory recall is one set of 250 queries by one author on one user's memories (the CI of a paired difference is about +-3.5 points); it does not reproduce T4's +14.8 and was not compared with the T4 set on the product path (deleted).
+- Cold-cache first call of the CLI, Windows and macOS, and 100,000 memories were not measured; the latency gate is at 10,000 memories on the M11 workload (project-scoped searches), one machine, 20 rounds, store and MCP handler in one process (no stdio).
+- The cause of the database-wide slowdown (row width against FTS state) and of the save contention is hypothesis; the diagnostic is 8 rounds and shows where the cost sits, not why.
+- `mem_save` p95 was measured with the worker busy on the writes the saves themselves cause (about 460 saves per run, each queued for embedding), not during a 10,000-row backfill, when the worker holds the writer more.
+
+### Reproduce
+
+From WSL: a clone of this repository with its own `.git`, an upstream clone at `11521f4`, and the model installed in a temporary data directory (`QBIT_JAY_DATA_DIR=<tmp> qbit-jay semantic install`; then `QBIT_JAY_SEMANTIC_DIR=<tmp>/semantic/potion-multilingual-128M`):
+
+```sh
+bash scripts/qbit/m4-gate.sh setup <upstream-repo> 11521f4 <fork-clone> <work-dir>
+bash scripts/qbit/m4-gate.sh build <upstream-repo> 11521f4 <fork-clone> <work-dir>
+bash scripts/qbit/m4-gate.sh embed ... <work-dir>   # the product's worker embeds a copy of the fork database (backfill time, RSS)
+bash scripts/qbit/m4-gate.sh recall ... <work-dir>  # TestM4T6Recall: E2 and both held-out sets, off against auto
+bash scripts/qbit/m4-gate.sh gate ... <work-dir>    # 20 interleaved rounds (QBIT_JAY_GATE_ROUNDS)
+bash scripts/qbit/m4-gate.sh diag ... <work-dir>    # 8 extra rounds, the mode off on the database that holds the vectors
+python3 -I scripts/qbit/m11/m4-gate-stats.py <work-dir>/out
+QBIT_JAY_CLI_QUERY="cache invalidation bug" bash scripts/qbit/m4-cli-time.sh <qbit-jay> <work-dir>/sem/n10000 <model dir> <scratch dir> 20
+# the real memories (private inputs outside the repository, aggregates only):
+QBIT_JAY_M4_REAL_DB=<copy> QBIT_JAY_M4_REAL_QUERIES=<json> QBIT_JAY_M4_REAL_WORK=<dir> QBIT_JAY_SEMANTIC_DIR=<model dir> \
+  go test -count=1 -tags eval -run TestM4T6Real -v ./internal/qbit/eval/
+```
+

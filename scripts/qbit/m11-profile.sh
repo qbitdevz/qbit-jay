@@ -81,7 +81,7 @@ fork_commit="${QBIT_JAY_EVAL_COMMIT:-$(git_ -C "${fork_src}" rev-parse --short H
 
 # Files of the eval package that need fork-only code.
 # The M4.1 evaluators (m41_*.go) and the search expansion of load.go exist only in the fork.
-fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go m11fc_test.go m41_*.go)
+fork_only=(e1rank.go e1rank_test.go e3rank.go m11rel_test.go m11compact_test.go m11fc_test.go m41_*.go m4_*.go m4t6_*.go)
 
 adapt_upstream_eval() { # <tree-root>
 	local root="$1"

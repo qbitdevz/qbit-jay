@@ -333,3 +333,19 @@ QBIT_JAY_M4_REAL_DB=<copy> QBIT_JAY_M4_REAL_QUERIES=<json> QBIT_JAY_M4_REAL_WORK
 # the measurement (same three variables plus the model and the dumps)
 QBIT_JAY_M4_MODEL=<model dir> QBIT_JAY_M4_REAL_LEX=engram=<dump>,product=<dump> go test -count=1 -tags eval -run TestM4RealQuality -v ./internal/qbit/eval/
 ```
+
+## Gates on the product path (T6, S10)
+
+Measured on `feat/m4-semantic` at `ccfba68` with the real model installed by `qbit-jay semantic install`; full tables, protocol and reproduction in `docs/qbit/BASELINE.md`, "M4 semantic gates". Measurement only; aggregates only for the real memories.
+
+| Gate | Result | Verdict |
+| --- | --- | --- |
+| Synthetic recall on the product path (E2, held-out, held-out 2; scoped) | off reproduces T1 exactly (85.8 / 86.8 / 70.8 %); auto 87.3 / 87.6 / 74.4 % = **+1.6 / +0.8 / +3.6 points**, 0 lost top-5, T1 append +1.8 / +0.8 / +3.6 (one query of 450 apart on E2) | Met |
+| Real memories, new independent set (250 queries, not the T4 set), scoped | off 78.0 %, auto 87.2 %: **+9.2 points (95 % CI +6.0 to +12.8)**, 0 lost, 23 gained; unscoped +6.8 (+4.0 to +10.0) | Not reproduced: T4 had +14.8 (+10.4 to +19.6); the +10 bar lies inside the interval |
+| `mem_search` p95 at 10,000, 20 interleaved rounds, auto against Engram | Engram 41.80, off 18.16, auto 21.63 ms: **-48.3 %** (CI -49.7 to -47.4 %) | Not met (needs the whole CI below -50 %) |
+| `mem_save` p95 with the worker running, auto against off | 92.47 against 113.93 ms: **+23.2 %** (CI +20.6 to +28.4 %); p50 +17.9 %; against Engram p95 +7.2 %, p50 -1.1 % | Not met (not unchanged) |
+
+- **Backfill** at 10,000 memories (395 characters on average): 140.9 s in the background; process 138 MB peak (the gate runs: 154 / 171 MB end / peak with `auto`, 33 / 34 MB with the mode off). On the 3,414 real memories (2,586 characters on average): 432 s.
+- **Where the cost is** (8 extra rounds): the mode off on the database that carries the vectors is already +19.7 % on `mem_search` p95, +30.7 % on `mem_context` and +13.3 % on `mem_save`; turning the mode on adds only +4.1 % to search (+0.3 ms) and +10.8 % to saves (the worker). The vectors in `observations.embedding`, with the FTS trigger churn of the embedding `UPDATE`, slow every read: the cause (row width or FTS state) is not isolated. T5's open question (a lighter write path) is answered yes by the numbers; a side table or no trigger fire are the candidates to test.
+- **First CLI `search` with `auto`**: the model loads only when the lexical search leaves free slots; then the call takes about 1.1 s against about 45 ms off (1.2 s for `--all`). `semantic.Open` is 979 ms of it, all in the JSON decode of the 18 MB `tokenizer.json`; encoding the query is 0.1 ms and reading the project's vectors adds 80-200 ms. Hooks do not call the CLI `search`, so they are unaffected; suggestion: a compact tokenizer format (no change made).
+- Per S10 the feature stays opt-in; the numbers are published as they came out. The real-memory gain is smaller on a second independent set than in T4, so the +10 bar for project-scoped search is not established by the two sets together: T4 +14.8, T6 +9.2.

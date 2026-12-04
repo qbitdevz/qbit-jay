@@ -22,6 +22,11 @@ import (
 
 func init() {
 	m11CompactHook = func(t *testing.T, dir string) {
+		// The compaction pass must not start the semantic worker (M4 T6).
+		if prev, ok := os.LookupEnv("QBIT_JAY_SEMANTIC"); ok {
+			_ = os.Unsetenv("QBIT_JAY_SEMANTIC")
+			defer func() { _ = os.Setenv("QBIT_JAY_SEMANTIC", prev) }()
+		}
 		l, err := Open(dir)
 		if err != nil {
 			t.Fatal(err)
