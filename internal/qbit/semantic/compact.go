@@ -187,11 +187,8 @@ func unigramFromCompact(b []byte, key string) (*unigram, error) {
 	}, nil
 }
 
-// lookup returns the id of piece.
-func (c *compactVocab) lookup(piece string) (int32, bool) { return c.lookupHashed(fnv1a(piece), piece) }
-
-// lookupHashed is lookup for a caller that has the FNV-1a hash of piece already
-// (the tokenizer extends it one rune at a time).
+// lookupHashed returns the id of piece, given its FNV-1a hash (the tokenizer
+// extends the hash one rune at a time along the scan).
 func (c *compactVocab) lookupHashed(hash uint32, piece string) (int32, bool) {
 	for h := hash & c.mask; ; h = (h + 1) & c.mask {
 		v := binary.LittleEndian.Uint32(c.table[h*8:])

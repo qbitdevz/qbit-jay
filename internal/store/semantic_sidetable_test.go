@@ -31,7 +31,7 @@ func ftsDigest(t *testing.T, s *Store) string {
 		if err := rows.Scan(&id, &b); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(h, "%d:", id)
+		_, _ = fmt.Fprintf(h, "%d:", id)
 		h.Write(b)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))

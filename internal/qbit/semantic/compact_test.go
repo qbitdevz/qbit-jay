@@ -168,10 +168,10 @@ func TestCompactVocabKeepsTheLaterOfDuplicatePieces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := u.c.lookup("▁a"); !ok || id != 3 {
+	if id, ok := u.c.lookupHashed(fnv1a("▁a"), "▁a"); !ok || id != 3 {
 		t.Fatalf("lookup(▁a) = %d %v, want the later id 3", id, ok)
 	}
-	if _, ok := u.c.lookup("▁c"); ok {
+	if _, ok := u.c.lookupHashed(fnv1a("▁c"), "▁c"); ok {
 		t.Fatal("found a piece that is not there")
 	}
 	if u.c.scoreOf(3) != -3 || u.c.scoreOf(1) != -1 {

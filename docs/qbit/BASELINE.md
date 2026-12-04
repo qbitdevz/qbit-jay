@@ -3381,3 +3381,66 @@ QBIT_JAY_M4_REAL_DB=<copy> QBIT_JAY_M4_REAL_QUERIES=<json> QBIT_JAY_M4_REAL_WORK
   go test -count=1 -tags eval -run TestM4T6Real -v ./internal/qbit/eval/
 ```
 
+
+## M4 semantic gates, side table (T6 re-run after L9)
+
+T6 (above) found that the vectors in `observations.embedding` slowed everything and that the two latency gates failed. Decision L9 (user): keep the vectors in a table of their own and give the CLI a compact tokenizer; then repeat the 20 rounds and the recall. This section is that re-run. Same protocol, tooling (`scripts/qbit/m4-gate.sh`, `m11/m4-gate-stats.py`, `m4-cli-time.sh`), machine and model as the section above; only the code under test changed. Branch `feat/m4-semantic` at `9e725aa`: the side table (`9a0298d`), the compact tokenizer (`b4309c8`, `d6eb22a`), and two worker changes found by this measurement (`a4cf33c`, `c6de76e`, `9e725aa`). Aggregates only for the real memories.
+
+### What changed
+
+- **Side table.** `semantic_vectors(observation_id PK, model, source_updated_at, vector)`, created by the worker (nothing is created with the mode off, with no model, or by a one-shot search); no trigger; the reserved `embedding*` columns of `observations` are never written (what T5 wrote there is moved and the columns emptied in one transaction per batch; another tool's values stay). A vector write no longer touches the memory's row or the full-text index (a test compares the rows and every FTS block before and after embedding).
+- **Compact tokenizer.** `tokenizer.bin` (14 MB: scores, offsets, piece bytes, an open-addressing hash table with stored hashes), written by `semantic install` or on the first open of a T5 install, keyed to the install record's sha256 and checked with a CRC; rebuilt from `tokenizer.json` when missing, stale or damaged. Token ids and vectors are unchanged: 3,010 texts have identical token ids to the map tokenizer on the real 500,353-piece vocabulary; the vectors of the 22 reference texts have the same sha256 as before the change; cosine against Python model2vec 0.11.0 is still 0.99999991 minimum. The first version of the file was 4.7 times slower than the map on a memory-sized text (15.2 against 3.2 ms; every candidate piece was hashed from scratch); with an incremental hash and a stored hash tag it is 2.39 ms against the map's 3.09 ms.
+- **Worker passes** (found by measuring, see "Iterations"): the housekeeping (table creation, T5 migration, orphan cleanup) and the index rebuild run on the first pass and on the 30 s rescan; a save or an edit names the memory to embed, and its vector is appended to the index.
+
+### Verdict
+
+| Gate (S10) | T6 (vectors in the row) | Side table (this run) | Verdict |
+| --- | --- | --- | --- |
+| `mem_search` p95 at 10,000, 20 rounds, auto against Engram, whole CI below -50 % | -48.3 % (CI -49.7 to -47.4) | **-58.5 %** (CI of the paired median -60.7 to -55.8; mean -59.4 to -55.8; 20 of 20 rounds lower) | **Met** |
+| `mem_save` p95 with the worker running, auto against off, unchanged within noise (CI contains 0) | +23.2 % (CI +20.6 to +28.4) | **+1.9 %** (CI -0.6 to +6.6; mean -0.8 to +5.7); p50 -0.8 % (CI -2.2 to +1.5) | **Met** (the interval contains 0) |
+| Mode off on the database that holds the vectors: no slowdown (8-round diagnostic) | search +19.7 %, context +30.7 %, save +13.3 % | search -3.4 % (CI -12.1 to +8.5), context -6.9 % (-12.3 to +4.0), save -0.5 % (-4.8 to +2.2) | **Met** (all intervals contain 0) |
+| Recall on the product path keeps the gain | synthetic +1.6 / +0.8 / +3.6; real +9.2 scoped | the same numbers, to the digit (below) | Unchanged: T4's +14.8 is still not reproduced |
+| First `qbit-jay search` with free slots, CLI | about 1.1 s | **about 0.14 s** scoped (0.28 s `--all` with no lexical hit) | Fixed |
+
+### Latency, 20 interleaved rounds (p95 ms, medians of the rounds)
+
+| Operation | Engram `11521f4` | Fork, mode off | Fork, `auto` | auto against Engram (CI of the paired median) | auto against off (CI) |
+| --- | --- | --- | --- | --- | --- |
+| `mem_search` p95 | 48.57 | 20.10 | 20.15 | **-58.5 %** (-60.7 to -55.8) | +0.2 % (-2.8 to +9.5) |
+| `mem_search` p50 | 23.63 | 8.14 | 8.54 | -63.8 % (-64.8 to -63.0) | +5.0 % (+2.0 to +5.3) |
+| `mem_save` p95 | 122.60 | 101.14 | 103.08 | -15.9 % (-18.8 to -13.5) | **+1.9 %** (-0.6 to +6.6) |
+| `mem_save` p50 | 80.69 | 65.11 | 64.56 | -20.0 % (-21.6 to -15.7) | -0.8 % (-2.2 to +1.5) |
+
+Process memory at the end of a run: Engram 33 MB, fork off 33 MB, **auto 120 MB** (peak 123; T6: 154 / 171). Model and index answered 531 ms after the store opened. The machine was slower this session than in T6 (Engram's p95 is 48.6 ms against 41.8); the comparisons are paired within rounds, so the ratios hold, but the absolute milliseconds are not comparable with the T6 table. Note that `mem_search` p50 with `auto` is 5 % above the mode off (CI +2.0 to +5.3): the embedding stage of a query that leaves free slots, about 0.4 ms; p95 is unchanged within noise.
+
+### Where the cost went (the off-path diagnostic, 8 rounds, numbered 101-108)
+
+| Operation, p95 | fork-off ms | fork-semdb-off ms | auto ms | semdb-off against off (CI) | T6 | auto against semdb-off (CI) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `mem_search` | 19.46 | 20.09 | 20.37 | -3.4 % (-12.1 to +8.5) | +19.7 % | +4.3 % (-15.8 to +13.1) |
+| `mem_context` | 20.44 | 19.59 | 21.00 | -6.9 % (-12.3 to +4.0) | +30.7 % | +7.3 % (-1.0 to +13.7) |
+| `mem_save` | 103.26 | 100.71 | 106.31 | -0.5 % (-4.8 to +2.2) | +13.3 % | +4.0 % (0.0 to +40.9) |
+
+"semdb-off" is the mode off on the database that holds all 10,000 vectors. With the vectors in the memory's row it was 19.7 to 30.7 % slower on reads; in the side table it is indistinguishable from a database without vectors, which is what the T6 hypothesis (row width and FTS churn) predicted; it was not isolated further. A functional test also checks that a database with vectors answers search, context and what a save stores exactly like one without, with the mode off.
+
+### Iterations (the numbers that led to the final worker; 20 rounds each, the same protocol)
+
+| Version of the worker | `mem_search` auto against Engram (CI) | `mem_save` p95 auto against off (CI) |
+| --- | --- | --- |
+| T6, vectors in the row | -48.3 % (-49.7 to -47.4) | +23.2 % (+20.6 to +28.4) |
+| Side table, housekeeping and an index rebuild after every save | -56.9 % (-57.5 to -56.3) | +20.1 % (+15.8 to +21.3) |
+| Housekeeping only at start and on the rescan; a scan for what is missing after every save | -55.2 % (-56.9 to -52.8) | +11.1 % (+1.4 to +14.7); p50 +2.4 % |
+| **A save names the memory; the index is appended to (final)** | **-58.5 %** (-60.7 to -55.8) | **+1.9 %** (-0.6 to +6.6) |
+
+The side table alone fixed the search gate and the off-path cost; the save gate needed the worker not to scan the tables after every save (each pass was a write transaction and 10,000 probes). The intermediate runs are kept as measured, not as a tuning story: each change was made for a reason the previous run showed, and the last run was not tuned on.
+
+### Recall on the product path (unchanged, as it must be)
+
+The same tests, `TestM4T6Recall` and `TestM4T6Real`, on the side-table code: every number equals T6's. Synthetic, scoped, auto minus off: E2 +1.6 (95 % CI +0.4 to +2.9), held-out +0.8 (+0.0 to +2.0), held-out 2 +3.6 (+1.6 to +6.0); unscoped +1.8, +2.0, +2.4; 0 lost top-5 in all six runs and `off` is a prefix of `auto` for every query. Real memories (3,414 live, the second independent set of 250 queries, `real_queries2.json`): **scoped 78.0 -> 87.2 % (+9.2, CI +6.0 to +12.8; es->en +10.0), unscoped 52.8 -> 59.6 % (+6.8, CI +4.0 to +10.0), 0 lost top-5, zero results 7.2 % -> 0 %**. So the real-memory gain is as in T6: below T4's +14.8, and the +10 bar is inside the interval.
+
+### Backfill, memory and the CLI
+
+| Item | T6 | Side table |
+| --- | --- | --- |
+| Backfill, 10,000 memories (open to last write, model load included) | 140.9 s | 72-127 s over three runs (the spread is the machine's; the worker pauses as long as each batch took) |
+| Process memory of that run, end / peak | 130 / 138 MB | 91-97 / 104-114 MB (the compact tokenizer replaces a 500,353-entry map) |

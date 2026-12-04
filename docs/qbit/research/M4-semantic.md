@@ -349,3 +349,17 @@ Measured on `feat/m4-semantic` at `ccfba68` with the real model installed by `qb
 - **Where the cost is** (8 extra rounds): the mode off on the database that carries the vectors is already +19.7 % on `mem_search` p95, +30.7 % on `mem_context` and +13.3 % on `mem_save`; turning the mode on adds only +4.1 % to search (+0.3 ms) and +10.8 % to saves (the worker). The vectors in `observations.embedding`, with the FTS trigger churn of the embedding `UPDATE`, slow every read: the cause (row width or FTS state) is not isolated. T5's open question (a lighter write path) is answered yes by the numbers; a side table or no trigger fire are the candidates to test.
 - **First CLI `search` with `auto`**: the model loads only when the lexical search leaves free slots; then the call takes about 1.1 s against about 45 ms off (1.2 s for `--all`). `semantic.Open` is 979 ms of it, all in the JSON decode of the 18 MB `tokenizer.json`; encoding the query is 0.1 ms and reading the project's vectors adds 80-200 ms. Hooks do not call the CLI `search`, so they are unaffected; suggestion: a compact tokenizer format (no change made).
 - Per S10 the feature stays opt-in; the numbers are published as they came out. The real-memory gain is smaller on a second independent set than in T4, so the +10 bar for project-scoped search is not established by the two sets together: T4 +14.8, T6 +9.2.
+
+### After the side table (L9, T6 re-run)
+
+The user chose to optimize and measure again. Vectors now live in a side table `semantic_vectors` (the reserved columns are never written, which changes the build sketch above: "storage in the reserved columns" is superseded) and the tokenizer has a compact binary form prepared at install. Full tables in `docs/qbit/BASELINE.md`, "M4 semantic gates, side table".
+
+| Gate | T6 (vectors in the row) | Side table | Verdict |
+| --- | --- | --- | --- |
+| `mem_search` p95 at 10,000, 20 rounds, auto against Engram, whole CI below -50 % | -48.3 % (CI -49.7 to -47.4) | **-58.5 %** (CI -60.7 to -55.8) | Met |
+| `mem_save` p95 with the worker, auto against off, CI contains 0 | +23.2 % (CI +20.6 to +28.4) | **+1.9 %** (CI -0.6 to +6.6) | Met |
+| Mode off on the database with the vectors, 8 rounds: search / context / save p95 | +19.7 / +30.7 / +13.3 % | -3.4 / -6.9 / -0.5 % (all CIs contain 0) | Met |
+| First CLI `search` with free slots | about 1.1 s | about 0.14 s (`semantic.Open` 979 to 16 ms) | Fixed |
+| Real-memory recall, scoped (second set), unscoped | +9.2 (CI +6.0 to +12.8), +6.8 | unchanged, to the digit | T4's +14.8 still not reproduced |
+
+The save gate needed two more changes the measurement itself pointed to: the worker's passes after a save scanned the tables (a write transaction and 10,000 probes each), which showed as +20 % and then +11 % in two intermediate 20-round runs; a save now names the memory to embed. Token ids and vectors did not change with the compact tokenizer (3,010 texts identical on the real vocabulary, same digest for the reference texts, cosine against Python 0.99999991). The recommendation stands as in L6: opt-in, off by default; it now costs what the gates asked, and its real-memory gain is roughly +9 to +15 points scoped, +7 to +8 unscoped.
