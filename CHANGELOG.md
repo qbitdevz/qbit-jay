@@ -21,6 +21,8 @@ Breaking changes are always marked with a `type:breaking-change` label and docum
 
 <!-- Changes that are merged but not yet released are tracked here until the next tag. -->
 
+## v0.2.1 — 2026-12-04
+
 - **fix(build):** `go install github.com/qbitdevz/qbit-jay/cmd/qbit-jay@latest` now works. The spec file had a non-ASCII name (`docs/qbit-jay — Especificación ...md`), which Go rejects in module zips, so v0.1.0 and v0.2.0 cannot be installed with `go install`. It is now `docs/qbit-jay-spec.md`, and a test checks every tracked path.
 
 ## v0.2.0 — 2026-12-04
