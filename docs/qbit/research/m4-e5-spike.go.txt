@@ -1,0 +1,189 @@
+// Scratch spike (outside the repository): multilingual-e5-small through hugot's
+// pure Go backend (GoMLX "simplego"), no CGO. Reads texts.json written by
+// TestM4DumpTexts, writes corpus.f32, queries.f32 and meta.json for TestM4Quality.
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/knights-analytics/hugot"
+	"github.com/knights-analytics/hugot/backends"
+	"github.com/knights-analytics/hugot/pipelines"
+)
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	modelDir, textsPath, outDir, mode := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
+	limit := 0
+	if len(os.Args) > 5 {
+		limit, _ = strconv.Atoi(os.Args[5])
+	}
+	batch := 16
+	if v := os.Getenv("BATCH"); v != "" {
+		batch, _ = strconv.Atoi(v)
+	}
+	var texts struct {
+		Corpus  []string `json:"corpus"`
+		Queries []string `json:"queries"`
+	}
+	raw, err := os.ReadFile(textsPath)
+	must(err)
+	if mode == "list" {
+		must(json.Unmarshal(raw, &texts.Queries))
+	} else {
+		must(json.Unmarshal(raw, &texts))
+	}
+	ctx := context.Background()
+	t0 := time.Now()
+	session, err := hugot.NewGoSession(ctx)
+	must(err)
+	defer func() { _ = session.Destroy() }()
+	p, err := session.NewPipeline(hugot.FeatureExtractionConfig{
+		ModelPath: modelDir, Name: "e5",
+		Options: []backends.PipelineOption[*pipelines.FeatureExtractionPipeline]{pipelines.WithNormalization()},
+	})
+	must(err)
+	fmt.Printf("loaded in %v, GOMAXPROCS %d\n", time.Since(t0), runtime.GOMAXPROCS(0))
+	ckptPath := filepath.Join(outDir, "ckpt-"+mode+".bin")
+	done0 := map[string][]float32{}
+	if b, err := os.ReadFile(ckptPath); err == nil {
+		// records: uint32 key length, key, uint32 dim, dim float32
+		for p := 0; p+4 <= len(b); {
+			kl := int(binary.LittleEndian.Uint32(b[p:]))
+			p += 4
+			key := string(b[p : p+kl])
+			p += kl
+			d := int(binary.LittleEndian.Uint32(b[p:]))
+			p += 4
+			v := make([]float32, d)
+			for i := range v {
+				v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[p+4*i:]))
+			}
+			p += 4 * d
+			done0[key] = v
+		}
+		fmt.Println("resumed", len(done0), "vectors")
+	}
+	ck, err := os.OpenFile(ckptPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	must(err)
+	embed := func(prefix string, in []string, label string) [][]float32 {
+		// batches of similar length, so padding stays small; results go back to input order.
+		order := make([]int, len(in))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(a, b int) bool { return len(in[order[a]]) < len(in[order[b]]) })
+		out := make([][]float32, len(in))
+		start := time.Now()
+		done := 0
+		for i := 0; i < len(order); i += batch {
+			j := min(i+batch, len(order))
+			b := make([]string, 0, j-i)
+			var todo []int
+			for _, k := range order[i:j] {
+				if v, ok := done0[prefix+in[k]]; ok {
+					out[k] = v
+					continue
+				}
+				todo = append(todo, k)
+			}
+			if len(todo) == 0 {
+				done = j
+				continue
+			}
+			for _, k := range todo {
+				s := in[k]
+				if r := []rune(s); len(r) > 800 { // keep under the model's 512 tokens
+					s = string(r[:800])
+				}
+				b = append(b, prefix+s)
+			}
+			r, err := p.RunPipeline(ctx, b)
+			must(err)
+			for n, k := range todo {
+				out[k] = r.Embeddings[n]
+				key := prefix + in[k]
+				rec := make([]byte, 0, 8+len(key)+4*len(out[k]))
+				rec = binary.LittleEndian.AppendUint32(rec, uint32(len(key)))
+				rec = append(rec, key...)
+				rec = binary.LittleEndian.AppendUint32(rec, uint32(len(out[k])))
+				for _, x := range out[k] {
+					rec = binary.LittleEndian.AppendUint32(rec, math.Float32bits(x))
+				}
+				_, err := ck.Write(rec)
+				must(err)
+			}
+			done = j
+			if (i/batch)%50 == 0 {
+				el := time.Since(start)
+				fmt.Println(fmt.Sprintf("%s %d/%d  %.1f ms/text  eta %v", label, done, len(in), float64(el.Milliseconds())/float64(done), time.Duration(float64(el)/float64(done)*float64(len(in)-done))))
+			}
+		}
+		fmt.Println(fmt.Sprintf("%s: %d texts in %v = %.2f ms/text", label, len(in), time.Since(start), float64(time.Since(start).Microseconds())/1000/float64(len(in))))
+		return out
+	}
+	corpus, queries := texts.Corpus, texts.Queries
+	if limit > 0 {
+		corpus, queries = corpus[:min(limit, len(corpus))], queries[:min(limit, len(queries))]
+	}
+	if mode == "list" {
+		// symmetric use (twin detection): the "query: " prefix on both sides.
+		qv := embed("query: ", queries, "texts")
+		f, err := os.Create(filepath.Join(outDir, "queries.f32"))
+		must(err)
+		buf := make([]byte, 4)
+		for _, v := range qv {
+			for _, x := range v {
+				binary.LittleEndian.PutUint32(buf, math.Float32bits(x))
+				_, err := f.Write(buf)
+				must(err)
+			}
+		}
+		must(f.Close())
+		meta, _ := json.Marshal(map[string]any{"dim": len(qv[0]), "queries": queries})
+		must(os.WriteFile(filepath.Join(outDir, "meta.json"), meta, 0o644))
+		return
+	}
+	if mode == "bench" {
+		embed("passage: ", corpus, "passages")
+		embed("query: ", queries, "queries")
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		fmt.Printf("heap in use %.0f MiB, sys %.0f MiB\n", float64(ms.HeapInuse)/1048576, float64(ms.Sys)/1048576)
+		return
+	}
+	cv := embed("passage: ", corpus, "passages")
+	qv := embed("query: ", queries, "queries")
+	write := func(name string, vs [][]float32) {
+		f, err := os.Create(filepath.Join(outDir, name))
+		must(err)
+		defer func() { _ = f.Close() }()
+		buf := make([]byte, 4)
+		for _, v := range vs {
+			for _, x := range v {
+				binary.LittleEndian.PutUint32(buf, math.Float32bits(x))
+				_, err := f.Write(buf)
+				must(err)
+			}
+		}
+	}
+	write("corpus.f32", cv)
+	write("queries.f32", qv)
+	meta, _ := json.Marshal(map[string]any{"dim": len(cv[0]), "queries": queries})
+	must(os.WriteFile(filepath.Join(outDir, "meta.json"), meta, 0o644))
+}
