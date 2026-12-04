@@ -4,6 +4,8 @@ Research only: no product code changed. Spike code is `internal/qbit/eval/m4_*.g
 
 ## Verdict (S5) and recommendation
 
+> **Update after T4 (real memories, section [Real-memory measurement (T4)](#real-memory-measurement-t4)):** on the user's own memories the +10-point bar **is met when the search is scoped to the project** (RRF(product, embeddings) +15.2 points overall, 95 % CI +10.8 to +20.0; es->en +20.0) and **not met unscoped** (+8.4, CI +4.0 to +12.8). The verdict and recommendation below were written on synthetic data (T1); the updated recommendation is at the end of the T4 section.
+
 **Do not build M4 option 2 as a default now.** The acceptance bar (recall@5 at least +10 points over the current product, latency and size inside the gates) is **not met**:
 
 | Bar | Measured | Met |
@@ -274,3 +276,60 @@ QBIT_JAY_M4_LAT=1 QBIT_JAY_M4_MODEL=<model dir> go test -count=1 -tags eval -run
 ```
 
 `go test` caches results: use `-count=1` for every timed run (a first session-2 latency run here was a cached replay of session 1 and was discarded). Engram's latency came from a scratch tree at `11521f4` with the eval files adapted as in `BASELINE.md` (module path, `SearchExpand` and `env` lines of `load.go` removed). Model B was run from a scratch Go module outside the repository (`hugot` v0.9.0, `NewGoSession`).
+
+## Real-memory measurement (T4)
+
+Privacy: the corpus is a read-only copy of the user's Engram database (3,412 live memories, 68 projects, mostly Spanish, many mixed-language) and the 250 queries were written by an independent author (L4: 2-8 word paraphrases of each memory's title and opening text, 150 es->en, 50 es->es, 50 en->en, one query per distinct memory, written without seeing any search code, vocabulary table or result). Both stay outside the repository; the product store ran on further copies (it migrates the database it opens), the source file was never opened for writing, and only the aggregates below are committed. Test: `internal/qbit/eval/m4_real_test.go` (inputs only from environment variables, never prints text).
+
+Nothing was retuned: the model is `potion-multilingual-128M` (f32), the fusion is RRF with k = 10 and embedding weight 0.5, no floor, and the append variant, exactly as chosen on E2 in T1. Engram = the tree before M4.1 (`2080842`, identical to upstream `11521f4`); product = M4.1 as shipped, `match_mode` all, limit 10 (lexical lists of 20 for the fusion). The groups are the author's; the memory language is the author's judgement and many memories mix both languages. "Scoped" = the project of the target memory, like an agent working in that project; "unscoped" = across all 68 projects. Cells are recall@5 / MRR.
+
+**Scoped to the target's project**
+
+| System | es->en (150) | es->es (50) | en->en (50) | Overall (250) | Zero results |
+| --- | --- | --- | --- | --- | --- |
+| Engram BM25 | 2.0 % / 0.013 | 40.0 % / 0.370 | 32.0 % / 0.320 | 15.6 % / 0.146 | 79.2 % |
+| Product, M4.1 tiers | 72.7 % / 0.596 | 92.0 % / 0.767 | 92.0 % / 0.890 | 80.4 % / 0.689 | 14.8 % |
+| Embeddings only | 88.0 % / 0.685 | 86.0 % / 0.714 | 100.0 % / 0.850 | 90.0 % / 0.724 | 0.0 % |
+| **RRF(product, embeddings)** | 92.7 % / 0.771 | 100.0 % / 0.848 | 100.0 % / 0.967 | **95.6 % / 0.826** | 0.0 % |
+| Append behind the product | 92.0 % / 0.733 | 100.0 % / 0.837 | 100.0 % / 0.960 | 95.2 % / 0.799 | 0.0 % |
+
+**Unscoped, across all projects**
+
+| System | es->en (150) | es->es (50) | en->en (50) | Overall (250) | Zero results |
+| --- | --- | --- | --- | --- | --- |
+| Engram BM25 | 2.0 % / 0.013 | 40.0 % / 0.354 | 32.0 % / 0.300 | 15.6 % / 0.139 | 73.2 % |
+| Product, M4.1 tiers | 55.3 % / 0.444 | 84.0 % / 0.705 | 86.0 % / 0.820 | 67.2 % / 0.571 | 13.6 % |
+| Embeddings only | 51.3 % / 0.372 | 62.0 % / 0.480 | 56.0 % / 0.482 | 54.4 % / 0.415 | 0.0 % |
+| **RRF(product, embeddings)** | 67.3 % / 0.532 | 88.0 % / 0.789 | 88.0 % / 0.826 | **75.6 % / 0.642** | 0.0 % |
+| Append behind the product | 64.7 % / 0.504 | 90.0 % / 0.752 | 90.0 % / 0.844 | 74.8 % / 0.621 | 0.0 % |
+
+**Paired against the product** (recall@5 difference in points; 95 % bootstrap CI over queries, 10,000 resamples; "lost" = queries whose top-5 hit the product had and the system does not):
+
+| Scope | System | Overall | es->en | Lost top-5 | Gained top-5 |
+| --- | --- | --- | --- | --- | --- |
+| Scoped | Embeddings only | +9.6 (+3.6 to +15.6) | +15.3 (+6.7 to +24.0) | 19 | 43 |
+| Scoped | **RRF(product, embeddings)** | **+15.2 (+10.8 to +20.0)** | **+20.0 (+13.3 to +27.3)** | 1 | 39 |
+| Scoped | Append behind the product | +14.8 (+10.4 to +19.6) | +19.3 (+13.3 to +26.0) | **0** | 37 |
+| Unscoped | Embeddings only | -12.8 (-20.4 to -5.2) | -4.0 (-14.0 to +6.0) | 66 | 34 |
+| Unscoped | **RRF(product, embeddings)** | **+8.4 (+4.0 to +12.8)** | **+12.0 (+6.7 to +18.0)** | 6 | 27 |
+| Unscoped | Append behind the product | +7.6 (+4.4 to +11.2) | +9.3 (+4.7 to +14.0) | **0** | 19 |
+
+**Verdict against S5's +10-point bar.**
+
+- **Scoped (how an agent searches inside a project): met.** RRF +15.2 points overall (CI +10.8 to +20.0, the whole interval above 10) and +20.0 on es->en; append +14.8 (CI +10.4 to +19.6) with no query losing its top-5. Embeddings alone beat the product here (+9.6), the opposite of the synthetic sets: the real product is weaker (14.8 % of the queries still return nothing; the vocabulary table does not know the user's real Spanish).
+- **Unscoped: not met.** RRF +8.4 (CI +4.0 to +12.8; es->en +12.0), append +7.6. Embeddings alone are 12.8 points below the product, and RRF loses 6 top-5 hits (append none): across 3,412 memories of 68 projects the static model separates topics less well than inside one project.
+- Fusion beats embeddings alone in both scopes, and the product's tiers still matter (unscoped, embeddings alone lose 66 top-5 hits the product has). Most of the gain over Engram (15.6 % to 95.6 % scoped) is already M4.1 (80.4 %).
+- Latency, size and `mem_save` gates were not re-measured here; they come from T1 (stage +0.5-1.2 ms p95 at 10,000 memories, gate at the edge, +45 KB of code, a 128-512 MB model download). A scoped scan over one project of a 3,412-memory store is smaller than the T1 case.
+
+**Updated recommendation.** The reason T1 said "do not build" (the bar missed on synthetic data) does not hold for project-scoped search on real memories. For T2: **build it as an opt-in feature** (off by default, model downloaded on demand, own binary format in the reserved columns, background worker, as sketched above), fused by **RRF**, or by **append** if the product's results must never move (0 lost, 0.4 points less); search stays scoped to the current project by default, where the bar is met; do not promise it for cross-project search (+8.4, below the bar). Before shipping, re-run the M11 gate (20 rounds, bootstrap CI) on the fused path, since its margin was thin. The decision stays with the user.
+
+**Limits.** One user's memories and one author's 250 queries (CIs about +-5 points); the queries paraphrase each memory's title and opening text, which also helps the lexical search; group labels are approximate because the corpus mixes languages; the candidate set includes session summaries and ODD mirrors (the sampled targets exclude them); one run, nothing stochastic; model and constants come from the synthetic E2 corpus and were not changed; no real agent loop; no latency re-measurement on this corpus.
+
+Reproduce (private inputs by environment variable; temporary `HOME`, `USERPROFILE`, `QBIT_JAY_DATA_DIR`, `PI_CODING_AGENT_DIR`, `QBIT_JAY_NO_IMPORT=1`):
+
+```sh
+# lexical top-20 per query, scoped and unscoped: in the product tree (QBIT_JAY_SEARCH_EXPAND=auto) and in the tree before M4.1 (same file, only its first half compiles there)
+QBIT_JAY_M4_REAL_DB=<copy> QBIT_JAY_M4_REAL_QUERIES=<json> QBIT_JAY_M4_REAL_WORK=<dir> QBIT_JAY_M4_REAL_OUT=<dump> go test -count=1 -tags eval -run TestM4RealDump ./internal/qbit/eval/
+# the measurement (same three variables plus the model and the dumps)
+QBIT_JAY_M4_MODEL=<model dir> QBIT_JAY_M4_REAL_LEX=engram=<dump>,product=<dump> go test -count=1 -tags eval -run TestM4RealQuality -v ./internal/qbit/eval/
+```
