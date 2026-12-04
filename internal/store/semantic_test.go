@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
 )
 
 // M4 S8: the background embedder, the vectors in the reserved columns and the
@@ -27,7 +27,7 @@ type semEnv struct {
 func newSemEnv(t *testing.T) semEnv {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "model")
-	rec := semantictest.WriteModel(t, dir)
+	rec := fakeModel(t, dir)
 	return semEnv{dir: dir, data: t.TempDir(), model: rec.ModelID()}
 }
 
@@ -128,7 +128,7 @@ func TestSemanticBackfillAndNewMemoriesGetVectors(t *testing.T) {
 		if r.model.String != e.model || r.created.String != r.updated {
 			t.Fatalf("#%d: model %q created %q updated %q", id, r.model.String, r.created.String, r.updated)
 		}
-		v, err := semantic.DecodeVector(r.blob, semantictest.Dim)
+		v, err := semantic.DecodeVector(r.blob, fakeDim)
 		if err != nil {
 			t.Fatalf("#%d: %v", id, err)
 		}
@@ -252,7 +252,7 @@ func TestSemanticForeignAndDamagedValuesAreReplaced(t *testing.T) {
 	for _, id := range []int64{foreign, damaged} {
 		for {
 			r := readEmb(t, s, id)
-			_, err := semantic.DecodeVector(r.blob, semantictest.Dim)
+			_, err := semantic.DecodeVector(r.blob, fakeDim)
 			if err == nil && r.model.String == e.model {
 				break
 			}
@@ -460,3 +460,30 @@ func TestSemanticConcurrentWritersSearchersAndWorker(t *testing.T) {
 	wg.Wait()
 	waitFresh(t, s, e.model)
 }
+
+// fakeModel copies the committed fake model (internal/qbit/semantic/testdata)
+// into dir and returns its install record.
+func fakeModel(t testing.TB, dir string) semantic.Record {
+	t.Helper()
+	src := filepath.Join("..", "qbit", "semantic", "testdata", "fake-model")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{semantic.ConfigFile, semantic.TokenizerFile, semantic.WeightsFile, semantic.RecordName} {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, err := semantic.ReadRecord(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// fakeDim is the dimension of the fake model.
+const fakeDim = 8

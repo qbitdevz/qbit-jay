@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
 	"github.com/qbitdevz/qbit-jay/internal/store"
 )
 
@@ -20,7 +19,7 @@ import (
 func fakeManifest(t *testing.T) semantic.Manifest {
 	t.Helper()
 	src := t.TempDir()
-	rec := semantictest.WriteModel(t, src)
+	rec := fakeModel(t, src)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, filepath.Join(src, filepath.Base(r.URL.Path)))
 	}))
@@ -194,3 +193,30 @@ func TestSemanticStatusShowsEmbeddingProgress(t *testing.T) {
 		t.Fatalf("after embedding: %v\n%s", err, out)
 	}
 }
+
+// fakeModel copies the committed fake model (internal/qbit/semantic/testdata)
+// into dir and returns its install record.
+func fakeModel(t testing.TB, dir string) semantic.Record {
+	t.Helper()
+	src := filepath.Join("..", "..", "internal", "qbit", "semantic", "testdata", "fake-model")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{semantic.ConfigFile, semantic.TokenizerFile, semantic.WeightsFile, semantic.RecordName} {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, err := semantic.ReadRecord(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// fakeDim is the dimension of the fake model.
+const fakeDim = 8

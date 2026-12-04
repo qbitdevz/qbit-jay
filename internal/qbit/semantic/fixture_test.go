@@ -1,9 +1,15 @@
-// Package semantictest builds a tiny fake model2vec model for tests. Tests
-// never download the real model: this one has 8 dimensions, about 50 pieces and
-// four topics (cache, retry, database, deploy) with a Spanish and an English
-// word for each, so "caché" lands next to "cache" without sharing a letter of
-// the English word's tokens.
-package semantictest
+package semantic_test
+
+// A tiny fake model2vec model for tests. Tests never download the real model:
+// this one has 8 dimensions, about 50 pieces and four topics (cache, retry,
+// database, deploy) with a Spanish and an English word for each, so "caché"
+// lands next to "cache" without sharing a letter of the English word's tokens.
+//
+// The files are generated here and committed in testdata/fake-model, which the
+// tests of the other packages read (they copy it, or use it in place): the
+// generator is test code, so nothing of it is in the binary. TestFakeModelTestdata
+// fails when the committed files differ from the generator's output;
+// QBIT_JAY_REGEN_FIXTURE=1 rewrites them.
 
 import (
 	"crypto/sha256"
@@ -20,8 +26,8 @@ import (
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
 )
 
-// Dim is the dimension of the fake model.
-const Dim = 8
+// fakeDim is the dimension of the fake model.
+const fakeDim = 8
 
 // Topics maps a word (as it must be spelled in a text, lowercase) to the topic
 // it belongs to. Words of one topic have nearly the same vector.
@@ -52,11 +58,11 @@ func vocab() []piece {
 	return v
 }
 
-func row(i int, p piece) [Dim]float32 {
-	var r [Dim]float32
+func row(i int, p piece) [fakeDim]float32 {
+	var r [fakeDim]float32
 	// Small deterministic components everywhere, so no two pieces are equal.
-	for d := 0; d < Dim; d++ {
-		r[d] = float32(math.Sin(float64(i*Dim+d+1))) * 0.05
+	for d := 0; d < fakeDim; d++ {
+		r[d] = float32(math.Sin(float64(i*fakeDim+d+1))) * 0.05
 	}
 	if topic, ok := Topics[strings.TrimPrefix(p.text, "▁")]; ok && strings.HasPrefix(p.text, "▁") {
 		r[topic]++
@@ -64,9 +70,9 @@ func row(i int, p piece) [Dim]float32 {
 	return r
 }
 
-// WriteModel writes the fake model files and its install record into dir and
+// writeFakeModel writes the fake model files and its install record into dir and
 // returns the record. dir is created.
-func WriteModel(t testing.TB, dir string) semantic.Record {
+func writeFakeModel(t testing.TB, dir string) semantic.Record {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -88,13 +94,13 @@ func WriteModel(t testing.TB, dir string) semantic.Record {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := make([]byte, 0, len(rows)*Dim*4)
+	data := make([]byte, 0, len(rows)*fakeDim*4)
 	for i, p := range rows {
 		for _, v := range row(i, p) {
 			data = binary.LittleEndian.AppendUint32(data, math.Float32bits(v))
 		}
 	}
-	hdr, err := json.Marshal(map[string]any{"embeddings": map[string]any{"dtype": "F32", "shape": []int{len(rows), Dim}, "data_offsets": []int{0, len(data)}}})
+	hdr, err := json.Marshal(map[string]any{"embeddings": map[string]any{"dtype": "F32", "shape": []int{len(rows), fakeDim}, "data_offsets": []int{0, len(data)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,4 +122,41 @@ func WriteModel(t testing.TB, dir string) semantic.Record {
 		t.Fatal(err)
 	}
 	return rec
+}
+
+// fakeModelFiles are the files of the committed fake model.
+var fakeModelFiles = []string{semantic.ConfigFile, semantic.TokenizerFile, semantic.WeightsFile, semantic.RecordName}
+
+func TestFakeModelTestdata(t *testing.T) {
+	gen := t.TempDir()
+	writeFakeModel(t, gen)
+	committed := filepath.Join("testdata", "fake-model")
+	if os.Getenv("QBIT_JAY_REGEN_FIXTURE") == "1" {
+		if err := os.MkdirAll(committed, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range fakeModelFiles {
+			b, err := os.ReadFile(filepath.Join(gen, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(committed, name), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	for _, name := range fakeModelFiles {
+		want, err := os.ReadFile(filepath.Join(gen, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(committed, name))
+		if err != nil {
+			t.Fatalf("%v (QBIT_JAY_REGEN_FIXTURE=1 go test -run TestFakeModelTestdata ./internal/qbit/semantic writes it)", err)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("testdata/fake-model/%s is out of date (QBIT_JAY_REGEN_FIXTURE=1 go test -run TestFakeModelTestdata ./internal/qbit/semantic)", name)
+		}
+	}
 }

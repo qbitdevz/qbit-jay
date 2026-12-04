@@ -3,13 +3,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	mcppkg "github.com/mark3labs/mcp-go/mcp"
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
+	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
 	"github.com/qbitdevz/qbit-jay/internal/store"
 )
 
@@ -23,7 +24,7 @@ type semWorld struct {
 func newSemWorld(t *testing.T) semWorld {
 	t.Helper()
 	w := semWorld{data: t.TempDir(), model: filepath.Join(t.TempDir(), "model")}
-	w.modelID = semantictest.WriteModel(t, w.model).ModelID()
+	w.modelID = fakeModel(t, w.model).ModelID()
 	return w
 }
 
@@ -228,3 +229,30 @@ func TestSearchSemanticComesAfterTheExpansionTiers(t *testing.T) {
 		t.Fatalf("footers:\n%s", env.Result)
 	}
 }
+
+// fakeModel copies the committed fake model (internal/qbit/semantic/testdata)
+// into dir and returns its install record.
+func fakeModel(t testing.TB, dir string) semantic.Record {
+	t.Helper()
+	src := filepath.Join("..", "qbit", "semantic", "testdata", "fake-model")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{semantic.ConfigFile, semantic.TokenizerFile, semantic.WeightsFile, semantic.RecordName} {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, err := semantic.ReadRecord(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// fakeDim is the dimension of the fake model.
+const fakeDim = 8

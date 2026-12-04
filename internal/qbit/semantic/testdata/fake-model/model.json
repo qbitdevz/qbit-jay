@@ -1,0 +1,23 @@
+{
+  "name": "fake-model",
+  "revision": "test",
+  "license": "MIT",
+  "installed_at": "1970-01-01T00:00:00Z",
+  "files": [
+    {
+      "name": "config.json",
+      "sha256": "60ce05a009d58277cc57dc4c09c3221ec63b95343287b42d164e2a7de172e8bc",
+      "size": 58
+    },
+    {
+      "name": "tokenizer.json",
+      "sha256": "a35ce2c34625cc52a184cdaf4b38ff2fd3295f9fd4bd74908f8f4bf39e599ade",
+      "size": 695
+    },
+    {
+      "name": "model.safetensors",
+      "sha256": "06dc13546af0588224ab10b056eced57844221ae8f693f51562935891e178b24",
+      "size": 1581
+    }
+  ]
+}

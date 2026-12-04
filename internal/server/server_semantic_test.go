@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
+	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
 	"github.com/qbitdevz/qbit-jay/internal/store"
 )
 
@@ -66,7 +67,7 @@ func seedSemanticHTTP(t *testing.T, s *store.Store) {
 
 func TestSearchEndpointSemanticOffIsByteIdentical(t *testing.T) {
 	data, model := t.TempDir(), filepath.Join(t.TempDir(), "model")
-	semantictest.WriteModel(t, model)
+	fakeModel(t, model)
 	seedSemanticHTTP(t, openSemanticStore(t, data, model, nil))
 	var wantFull, wantCompact string
 	for i, mut := range []func(*store.Config){
@@ -89,7 +90,7 @@ func TestSearchEndpointSemanticOffIsByteIdentical(t *testing.T) {
 
 func TestSearchEndpointMarksSemanticResults(t *testing.T) {
 	data, model := t.TempDir(), filepath.Join(t.TempDir(), "model")
-	id := semantictest.WriteModel(t, model).ModelID()
+	id := fakeModel(t, model).ModelID()
 	seedSemanticHTTP(t, openSemanticStore(t, data, model, nil))
 	bg := openSemanticStore(t, data, model, func(c *store.Config) { c.Semantic, c.SemanticBackground = store.SemanticAuto, true })
 	deadline := time.Now().Add(10 * time.Second)
@@ -124,3 +125,30 @@ func TestSearchEndpointMarksSemanticResults(t *testing.T) {
 		t.Fatalf("the closest memory by meaning must come first among the appended: %s", compact)
 	}
 }
+
+// fakeModel copies the committed fake model (internal/qbit/semantic/testdata)
+// into dir and returns its install record.
+func fakeModel(t testing.TB, dir string) semantic.Record {
+	t.Helper()
+	src := filepath.Join("..", "qbit", "semantic", "testdata", "fake-model")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{semantic.ConfigFile, semantic.TokenizerFile, semantic.WeightsFile, semantic.RecordName} {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, err := semantic.ReadRecord(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// fakeDim is the dimension of the fake model.
+const fakeDim = 8

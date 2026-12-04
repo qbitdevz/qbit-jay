@@ -10,13 +10,12 @@ import (
 	"testing"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
 )
 
 func openFake(t *testing.T) (*semantic.Model, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "m")
-	semantictest.WriteModel(t, dir)
+	writeFakeModel(t, dir)
 	m, err := semantic.Open(dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -53,7 +52,7 @@ func TestOpenRejectsDamagedModel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "m")
-			semantictest.WriteModel(t, dir)
+			writeFakeModel(t, dir)
 			damage(dir)
 			m, err := semantic.Open(dir)
 			if err == nil {
@@ -82,7 +81,7 @@ func TestModelIdentity(t *testing.T) {
 	if want := "qbit:fake-model@" + weights[:12]; m.ID() != want {
 		t.Fatalf("ID = %q, want %q", m.ID(), want)
 	}
-	if m.Dim() != semantictest.Dim {
+	if m.Dim() != fakeDim {
 		t.Fatalf("Dim = %d", m.Dim())
 	}
 }
@@ -91,7 +90,7 @@ func TestModelIdentity(t *testing.T) {
 func TestEncodeIsNormalizedMeanOfTokenRows(t *testing.T) {
 	m, _ := openFake(t)
 	v := m.Encode("cache")
-	if len(v) != semantictest.Dim {
+	if len(v) != fakeDim {
 		t.Fatalf("len = %d", len(v))
 	}
 	if n := dot(v, v); math.Abs(n-1) > 1e-5 {
@@ -127,7 +126,7 @@ func TestEncodeEmptyAndUnknownGiveTheZeroVector(t *testing.T) {
 	// Each of these tokenizes to unknown pieces only, which are dropped.
 	for _, text := range []string{"", "   ", "\n\t", "日本語"} {
 		v := m.Encode(text)
-		if len(v) != semantictest.Dim {
+		if len(v) != fakeDim {
 			t.Fatalf("%q: len %d", text, len(v))
 		}
 		for _, x := range v {

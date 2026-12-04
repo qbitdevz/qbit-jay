@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
 )
 
 var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -57,7 +56,7 @@ func TestPinnedManifest(t *testing.T) {
 func serve(t *testing.T) (semantic.Manifest, *atomic.Int64, *httptest.Server) {
 	t.Helper()
 	src := t.TempDir()
-	rec := semantictest.WriteModel(t, src)
+	rec := writeFakeModel(t, src)
 	var requests atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -211,7 +210,7 @@ func TestStatus(t *testing.T) {
 	if st.Installed || st.Problem != "" {
 		t.Fatalf("missing model: %+v", st)
 	}
-	rec := semantictest.WriteModel(t, dir)
+	rec := writeFakeModel(t, dir)
 	st = semantic.CheckStatus(dir, true)
 	if !st.Installed || st.Problem != "" || st.ModelID != rec.ModelID() || st.Record.License != "MIT" {
 		t.Fatalf("installed model: %+v", st)
