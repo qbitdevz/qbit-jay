@@ -148,6 +148,15 @@ func Install(ctx context.Context, dir string, m Manifest, opt InstallOptions) (R
 	if err := WriteRecord(dir, rec); err != nil {
 		return Record{}, false, err
 	}
+	// Prepare the compact tokenizer now (about a second) so that no search pays
+	// for it; if it cannot be written, the first open builds it.
+	if tok, ok := rec.File(TokenizerFile); ok {
+		if _, err := loadTokenizer(dir, tok.SHA256); err != nil {
+			opt.logf("Could not prepare the compact tokenizer (%v); it will be built on first use", err)
+		} else {
+			opt.logf("Prepared %s", TokenizerCache)
+		}
+	}
 	return rec, true, nil
 }
 

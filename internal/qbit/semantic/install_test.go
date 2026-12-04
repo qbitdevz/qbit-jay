@@ -87,6 +87,11 @@ func TestInstallDownloadsVerifiesAndRecords(t *testing.T) {
 	if !strings.Contains(progress.String(), semantic.WeightsFile) || !strings.Contains(progress.String(), "MIT") {
 		t.Fatalf("progress lacks the file or the license:\n%s", progress.String())
 	}
+	// The compact tokenizer is prepared at install time, so that the first open
+	// does not parse tokenizer.json.
+	if _, err := os.Stat(filepath.Join(dir, semantic.TokenizerCache)); err != nil {
+		t.Fatalf("tokenizer cache not written by Install: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "NOTICE.txt")); err != nil {
 		t.Fatalf("license note not written: %v", err)
 	}

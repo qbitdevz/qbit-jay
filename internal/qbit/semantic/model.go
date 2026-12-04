@@ -79,7 +79,8 @@ func Open(dir string) (*Model, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("semantic model: %s: %w", ConfigFile, err)
 	}
-	tok, err := loadUnigram(filepath.Join(dir, TokenizerFile))
+	tokSrc, _ := rec.File(TokenizerFile)
+	tok, err := loadTokenizer(dir, tokSrc.SHA256)
 	if err != nil {
 		return nil, fmt.Errorf("semantic model: tokenizer: %w", err)
 	}
@@ -227,8 +228,7 @@ func cutRunes(s string, n int) string {
 // ---- Unigram tokenizer ----
 
 type unigram struct {
-	pieces  map[string]int32 // piece -> id
-	score   []float32
+	c       *compactVocab
 	unk     int
 	maxRune int
 	unkCost float32
@@ -253,10 +253,12 @@ func (e *vocabEntry) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-func loadUnigram(path string) (*unigram, error) {
+// parseTokenizerJSON reads the vocabulary and the unknown id of a Unigram
+// tokenizer.json.
+func parseTokenizerJSON(path string) ([]vocabEntry, int, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var t struct {
 		Model struct {
@@ -266,28 +268,15 @@ func loadUnigram(path string) (*unigram, error) {
 		} `json:"model"`
 	}
 	if err := json.Unmarshal(raw, &t); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if t.Model.Type != "Unigram" {
-		return nil, fmt.Errorf("tokenizer type %q is not Unigram", t.Model.Type)
+		return nil, 0, fmt.Errorf("tokenizer type %q is not Unigram", t.Model.Type)
 	}
 	if len(t.Model.Vocab) == 0 {
-		return nil, fmt.Errorf("tokenizer has no vocabulary")
+		return nil, 0, fmt.Errorf("tokenizer has no vocabulary")
 	}
-	u := &unigram{pieces: make(map[string]int32, len(t.Model.Vocab)), score: make([]float32, len(t.Model.Vocab)), unk: t.Model.UnkID}
-	minScore := float32(0)
-	for i, e := range t.Model.Vocab {
-		u.pieces[e.piece] = int32(i)
-		u.score[i] = float32(e.score)
-		if i > 1 && float32(e.score) < minScore {
-			minScore = float32(e.score)
-		}
-		if n := utf8.RuneCountInString(e.piece); n > u.maxRune {
-			u.maxRune = n
-		}
-	}
-	u.unkCost = minScore - 10
-	return u, nil
+	return t.Model.Vocab, t.Model.UnkID, nil
 }
 
 // normalizeText follows the model's tokenizer.json normalizer: SentencePiece's
@@ -353,7 +342,7 @@ func (u *unigram) encode(text string) []int {
 		}
 		matched := false
 		for l := 1; l <= u.maxRune && i+l <= n; l++ {
-			pid, ok := u.pieces[text[off[i]:off[i+l]]]
+			pid, ok := u.c.lookup(text[off[i]:off[i+l]])
 			if !ok {
 				continue
 			}
@@ -361,7 +350,7 @@ func (u *unigram) encode(text string) []int {
 				continue
 			}
 			matched = true
-			if sc := best[i] + u.score[pid]; sc > best[i+l] {
+			if sc := best[i] + u.c.scoreOf(pid); sc > best[i+l] {
 				best[i+l], from[i+l], id[i+l] = sc, int32(i), pid
 			}
 		}
