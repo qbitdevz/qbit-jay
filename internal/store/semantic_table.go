@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // The side table of the vectors (M4, L9): its schema, the counts read from it,
@@ -18,6 +19,10 @@ const semanticVectorsDDL = `CREATE TABLE IF NOT EXISTS semantic_vectors (
 	source_updated_at TEXT,
 	vector            BLOB NOT NULL
 )`
+
+// semanticLockWaits are the pauses before each retry of the CREATE TABLE when the
+// database is locked (a variable so that tests can shorten them).
+var semanticLockWaits = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond}
 
 func isNoVectorTable(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table: semantic_vectors")
@@ -47,11 +52,23 @@ func (r *semanticRuntime) housekeeping(conn *sql.Conn) bool {
 	}
 	fail := func(what string, err error) bool {
 		if r.ctx.Err() == nil {
-			r.s.tierLog.record(fmt.Errorf("semantic search: %s: %w", what, err))
+			r.s.tierLog.recordAs("semantic search", fmt.Errorf("%s: %w", what, err))
 		}
 		return false
 	}
-	if _, err := conn.ExecContext(r.ctx, semanticVectorsDDL); err != nil {
+	// The first statement is a schema change: another process may hold the write
+	// lock for a while, so wait it out with a short backoff before giving up the
+	// pass (the loop then tries again after the retry delay).
+	var err error
+	for _, wait := range append([]time.Duration{0}, semanticLockWaits...) {
+		if !sleepCtx(r.ctx, wait) {
+			return false
+		}
+		if _, err = conn.ExecContext(r.ctx, semanticVectorsDDL); err == nil || !isRetryableSQLiteLockError(err) {
+			break
+		}
+	}
+	if err != nil {
 		return fail("creating the vector table", err)
 	}
 	if err := r.migrateReservedColumns(conn); err != nil {

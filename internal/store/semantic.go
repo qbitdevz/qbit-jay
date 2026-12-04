@@ -279,7 +279,9 @@ func (r *semanticRuntime) run() {
 				r.touchMu.Unlock()
 			}
 		}
-		if full || r.dirty {
+		if !tidy {
+			// No table yet: nothing to read, and no "no such table" to log.
+		} else if full || r.dirty {
 			if r.syncIndex(conn, emb) {
 				continue // damaged vectors were cleared: embed those rows now
 			}
