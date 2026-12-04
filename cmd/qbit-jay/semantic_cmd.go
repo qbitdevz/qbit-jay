@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/env"
@@ -86,7 +87,7 @@ func semanticStatus(cfg store.Config, dir string, verify bool, out io.Writer) er
 	st := semantic.CheckStatus(dir, verify)
 	switch {
 	case !st.Installed && st.Problem == "":
-		_, _ = fmt.Fprintf(out, "  model: %s not installed; run `qbit-jay semantic install` (a %d MB download, free, no account)\n", semantic.ModelName, semantic.PinnedManifest().TotalSize()>>20)
+		_, _ = fmt.Fprintf(out, "  model: %s not installed; run `qbit-jay semantic install` (a %d MB download, free, no account)\n", semantic.ModelName, semantic.PinnedManifest().TotalSize()/1_000_000)
 		if mode == "auto" {
 			_, _ = fmt.Fprintf(out, "  with no model installed, auto behaves exactly like off\n")
 		}
@@ -108,7 +109,27 @@ func semanticStatus(cfg store.Config, dir string, verify bool, out io.Writer) er
 		return errors.New("semantic model files do not match their install record (reinstall with `qbit-jay semantic install --force`)")
 	}
 	_, _ = fmt.Fprintf(out, "  files: %d, %s\n", len(r.Files), check)
+	if fresh, live, ok := semanticCoverage(cfg, st.ModelID); ok {
+		_, _ = fmt.Fprintf(out, "  embedded: %d of %d memories (mcp, serve and run embed the rest in the background)\n", fresh, live)
+	}
 	return nil
+}
+
+// semanticCoverage counts the memories that hold a fresh vector of the model.
+// It reads only an existing database (status never creates one) and says
+// nothing when it cannot.
+func semanticCoverage(cfg store.Config, modelID string) (fresh, live int, ok bool) {
+	if _, err := os.Stat(filepath.Join(cfg.DataDir, store.DatabaseFile)); err != nil {
+		return 0, 0, false
+	}
+	cfg.Semantic = store.SemanticOff
+	s, err := storeNew(cfg)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer func() { _ = s.Close() }()
+	fresh, live, err = s.SemanticCounts(context.Background(), modelID)
+	return fresh, live, err == nil
 }
 
 func short(s string) string {

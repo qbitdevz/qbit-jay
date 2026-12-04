@@ -107,8 +107,8 @@ func TestInstallDownloadsVerifiesAndRecords(t *testing.T) {
 			t.Fatalf("left behind: %s", e.Name())
 		}
 	}
-	if err := semantic.Verify(dir); err != nil {
-		t.Fatalf("Verify: %v", err)
+	if st := semantic.CheckStatus(dir, true); st.Problem != "" {
+		t.Fatalf("full check: %s", st.Problem)
 	}
 }
 
@@ -205,7 +205,7 @@ func TestInstallRefusesAnHTTPRedirectFromHTTPS(t *testing.T) {
 	}
 }
 
-func TestStatusAndVerify(t *testing.T) {
+func TestStatus(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "m")
 	st := semantic.CheckStatus(dir, true)
 	if st.Installed || st.Problem != "" {
@@ -229,9 +229,6 @@ func TestStatusAndVerify(t *testing.T) {
 	st = semantic.CheckStatus(dir, true)
 	if !st.Installed || st.Problem == "" || !strings.Contains(st.Problem, semantic.TokenizerFile) {
 		t.Fatalf("full check: %+v", st)
-	}
-	if err := semantic.Verify(dir); err == nil {
-		t.Fatal("Verify accepted a modified file")
 	}
 	// Damaged size is seen by the quick check.
 	if err := os.WriteFile(p, b[:10], 0o644); err != nil {

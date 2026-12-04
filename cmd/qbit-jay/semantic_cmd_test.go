@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
@@ -132,5 +133,64 @@ func TestSemanticUsage(t *testing.T) {
 		if _, _, err := runSemanticCmd(t, cfg, fakeManifest(t), args...); err == nil {
 			t.Errorf("%v: no error", args)
 		}
+	}
+}
+
+// With a database next to the model, status says how many memories already have
+// their vector (the servers embed the rest in the background).
+func TestSemanticStatusShowsEmbeddingProgress(t *testing.T) {
+	cfg := testConfig(t)
+	m := fakeManifest(t)
+	if _, _, err := runSemanticCmd(t, cfg, m, "install"); err != nil {
+		t.Fatal(err)
+	}
+	// No database yet: nothing to count, and status does not create one.
+	out, _, err := runSemanticCmd(t, cfg, m, "status")
+	if err != nil || strings.Contains(out, "embedded:") {
+		t.Fatalf("status without a database: %v\n%s", err, out)
+	}
+	seed, err := store.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.CreateSession("s-st", "alpha", "/tmp/alpha"); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Cache invalidation", "Retry backoff"} {
+		if _, err := seed.AddObservation(store.AddObservationParams{SessionID: "s-st", Type: "decision", Title: title, Content: "cache retry", Project: "alpha", Scope: "project"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = runSemanticCmd(t, cfg, m, "status")
+	if err != nil || !strings.Contains(out, "embedded: 0 of 2 memories") {
+		t.Fatalf("before embedding: %v\n%s", err, out)
+	}
+	bgCfg := cfg
+	bgCfg.Semantic, bgCfg.SemanticBackground, bgCfg.SemanticDir = store.SemanticAuto, true, semantic.ModelDir(cfg.DataDir)
+	bg, err := store.New(bgCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := semantic.ReadRecord(semantic.ModelDir(cfg.DataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if fresh, live, _ := bg.SemanticCounts(context.Background(), rec.ModelID()); fresh == 2 && live == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("not embedded")
+		}
+	}
+	if err := bg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = runSemanticCmd(t, cfg, m, "status")
+	if err != nil || !strings.Contains(out, "embedded: 2 of 2 memories") {
+		t.Fatalf("after embedding: %v\n%s", err, out)
 	}
 }

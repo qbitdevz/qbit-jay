@@ -79,17 +79,32 @@ func (w semWorld) embed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fresh == live && live > 0 && s.SemanticIndexSize() == live {
+		if fresh == live && live > 0 && hasSemanticResult(s) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("embedded %d of %d, index %d", fresh, live, s.SemanticIndexSize())
+			t.Fatalf("embedded %d of %d", fresh, live)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// hasSemanticResult reports whether the in-memory index already serves the
+// seeded corpus: a search over it returns a result found by meaning.
+func hasSemanticResult(s *store.Store) bool {
+	rs, err := s.SearchPreviewsContext(context.Background(), "invalidar", store.SearchOptions{Project: "engram", Limit: 10})
+	if err != nil {
+		return false
+	}
+	for _, r := range rs {
+		if r.Match == store.MatchSemantic {
+			return true
+		}
+	}
+	return false
 }
 
 func searchRaw(t *testing.T, s *store.Store, query string, extra map[string]any) string {

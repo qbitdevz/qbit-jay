@@ -12,6 +12,9 @@ func usesLocalSQLite(args []string) bool {
 	switch args[0] {
 	case "run", "serve", "mcp", "tui", "search", "save", "delete", "timeline", "conflicts", "doctor", "context", "stats", "export", "import", "sync", "obsidian-export", "projects":
 		return true
+	case "semantic":
+		// Only status reads the database (embedding progress); install does not.
+		return len(args) > 1 && args[1] == "status"
 	case "cloud":
 		if len(args) < 2 {
 			return false

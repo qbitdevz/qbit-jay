@@ -95,7 +95,7 @@ func TestSearchEndpointMarksSemanticResults(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		fresh, live, _ := bg.SemanticCounts(context.Background(), id)
-		if fresh == live && live == 3 && bg.SemanticIndexSize() == 3 {
+		if rs, _ := bg.SearchPreviewsContext(context.Background(), "invalidar", store.SearchOptions{Project: "proj", Limit: 10}); fresh == live && live == 3 && len(rs) == 3 {
 			break
 		}
 		if time.Now().After(deadline) {

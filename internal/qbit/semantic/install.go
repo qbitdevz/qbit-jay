@@ -246,18 +246,6 @@ func CheckStatus(dir string, full bool) Status {
 	return st
 }
 
-// Verify hashes every file of the installed model against its record.
-func Verify(dir string) error {
-	st := CheckStatus(dir, true)
-	switch {
-	case !st.Installed && st.Problem == "":
-		return ErrNotInstalled
-	case st.Problem != "":
-		return errors.New(st.Problem)
-	}
-	return nil
-}
-
 func fileSHA256(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
