@@ -1452,7 +1452,7 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 			fmt.Fprintf(&b, "Found %d memories:\n\n", len(results))
 		}
 		anyTruncated := false
-		anyMatched := false
+		anyMatched, anySemantic := false, false
 		structuredResults := make([]map[string]any, 0, len(results))
 		for i, r := range results {
 			projectDisplay := ""
@@ -1470,7 +1470,11 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 			}
 			matchDisplay := ""
 			if r.Match != "" {
-				anyMatched = true
+				if r.Match == store.MatchSemantic {
+					anySemantic = true
+				} else {
+					anyMatched = true
+				}
 				matchDisplay = " | match: " + r.Match
 			}
 			if !compact {
@@ -1558,6 +1562,9 @@ func handleSearch(s *store.Store, cfg MCPConfig, activity *SessionActivity) serv
 		}
 		if !compact && anyMatched {
 			b.WriteString("---\nResults marked match: expanded or match: approximate were not found with your exact words: expanded ones come from translating or stemming the query, approximate ones match only some of its words. Unmarked results come first and are exact matches.\n")
+		}
+		if !compact && anySemantic {
+			b.WriteString("---\nResults marked match: semantic were found by meaning (the opt-in embedding model), not by your words: they come after the other results and may be only loosely related.\n")
 		}
 		if !compact && anyTruncated {
 			fmt.Fprintf(&b, "---\nResults above are previews (300 chars). To read the full content of a specific memory, call mem_get_observation(id: <ID>).\n")

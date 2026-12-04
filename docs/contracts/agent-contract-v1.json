@@ -1,6 +1,6 @@
 {
   "contract_id": "engram.agent-contract/v1",
-  "digest": "6fe8b2bb859234508f5b5730d2cb4f3231132619c2260834a90235a05cdf653c",
+  "digest": "562fae2e2e61091f816a7232114d042332ce85d460415284c884f9d0645c4853",
   "operations": {
     "mem_capture_passive": {
       "annotations": {
@@ -826,7 +826,8 @@
           "match_mode is all by default or any; other values are rejected",
           "personal scope without explicit project searches across projects",
           "default limit is 10",
-          "results the query as written did not return carry match=expanded or match=approximate and come after the unmarked ones; QBIT_JAY_SEARCH_EXPAND=off removes them"
+          "results the query as written did not return carry match=expanded or match=approximate and come after the unmarked ones; QBIT_JAY_SEARCH_EXPAND=off removes them",
+          "with QBIT_JAY_SEMANTIC=auto and the embedding model installed (qbit-jay semantic install), results found by meaning carry match=semantic and come last, after the unmarked, expanded and approximate ones; off, the default, adds none"
         ],
         "pi_differences": [
           "Pi sends its resolved project to HTTP, while MCP clears the project filter for implicit personal scope",

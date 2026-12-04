@@ -588,3 +588,16 @@ func (s *Store) SemanticCounts(ctx context.Context, modelID string) (fresh, live
 		COUNT(*) FROM observations WHERE deleted_at IS NULL`, modelID).Scan(&fresh, &live)
 	return fresh, live, err
 }
+
+// SemanticIndexSize is the number of vectors the in-memory index holds now: 0
+// when the semantic search is off, has no model, or has not built its index
+// yet (a one-shot command has no index and reports 0).
+func (s *Store) SemanticIndexSize() int {
+	if s.sem == nil {
+		return 0
+	}
+	if idx := s.sem.index.Load(); idx != nil {
+		return len(idx.entries)
+	}
+	return 0
+}

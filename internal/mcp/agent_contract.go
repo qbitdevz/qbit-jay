@@ -153,7 +153,7 @@ var agentContractSemantics = map[string]agentOperationSemantics{
 	},
 	"mem_search": {
 		Effect: "read", Risk: "read-only", ProjectPolicy: readProjectPolicy, SessionPolicy: "no session attribution required; MCP activity is tracked separately",
-		Guarantees:    []string{"all_projects=true ignores project selection", "match_mode is all by default or any; other values are rejected", "personal scope without explicit project searches across projects", "default limit is 10", "results the query as written did not return carry match=expanded or match=approximate and come after the unmarked ones; QBIT_JAY_SEARCH_EXPAND=off removes them"},
+		Guarantees:    []string{"all_projects=true ignores project selection", "match_mode is all by default or any; other values are rejected", "personal scope without explicit project searches across projects", "default limit is 10", "results the query as written did not return carry match=expanded or match=approximate and come after the unmarked ones; QBIT_JAY_SEARCH_EXPAND=off removes them", "with QBIT_JAY_SEMANTIC=auto and the embedding model installed (qbit-jay semantic install), results found by meaning carry match=semantic and come last, after the unmarked, expanded and approximate ones; off, the default, adds none"},
 		ErrorEffects:  "no observation mutation; invalid MCP match_mode/response_format is rejected before project resolution",
 		PiDifferences: []string{"Pi sends its resolved project to HTTP, while MCP clears the project filter for implicit personal scope", "MCP uses bounded previews by default; HTTP/Pi uses full search result rows unless response_format=compact"},
 	},

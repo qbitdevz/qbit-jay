@@ -237,7 +237,8 @@ type SearchResult struct {
 	Observation
 	Rank float64 `json:"rank"`
 	// Match is empty for a result of the query as written, "expanded" or
-	// "approximate" for one that only the query expansion found (M4.1).
+	// "approximate" for one that only the query expansion found (M4.1), and
+	// "semantic" for one found by meaning (M4, opt-in).
 	Match string `json:"match,omitempty"`
 }
 
@@ -259,7 +260,8 @@ type SearchPreviewResult struct {
 	CreatedAt   string  `json:"created_at"`
 	Rank        float64 `json:"rank"`
 	// Match is empty for a result of the query as written, "expanded" or
-	// "approximate" for one that only the query expansion found (M4.1).
+	// "approximate" for one that only the query expansion found (M4.1), and
+	// "semantic" for one found by meaning (M4, opt-in).
 	Match string `json:"match,omitempty"`
 }
 
@@ -6601,6 +6603,17 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 			}
 		}
 	}
+	// M4 S9 (opt-in): fill what is left up to the limit by meaning, behind
+	// everything above. Off, or with no model, this returns results as they are.
+	results, err = appendSemantic(ctx, s, query, opts, limit, results,
+		func(r SearchResult) int64 { return r.ID },
+		func(r *SearchResult, m string) { r.Match = m },
+		func(ids []int64, f semanticFilter) ([]SearchResult, error) {
+			return s.fetchSemanticObservations(ctx, ids, f)
+		})
+	if err != nil {
+		return nil, err
+	}
 	return results, nil
 }
 
@@ -6757,6 +6770,16 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 				return nil, err
 			}
 		}
+	}
+	// M4 S9 (opt-in), as in SearchContext.
+	results, err = appendSemantic(ctx, s, query, opts, limit, results,
+		func(r SearchPreviewResult) int64 { return r.ID },
+		func(r *SearchPreviewResult, m string) { r.Match = m },
+		func(ids []int64, f semanticFilter) ([]SearchPreviewResult, error) {
+			return s.fetchSemanticPreviews(ctx, ids, f)
+		})
+	if err != nil {
+		return nil, err
 	}
 	return results, nil
 }
