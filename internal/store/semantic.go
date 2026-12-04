@@ -81,6 +81,7 @@ var (
 	semanticMaxVectors  = 50000                  // vectors the index holds; the newest memories win
 	semanticBusy        = 200 * time.Millisecond // longer than this waiting for a writer is contention
 	semanticMinPause    = 5 * time.Millisecond
+	semanticMaxTouched  = 4096             // memories a wake-up may name before the worker scans instead
 	semanticHook        func(event string) // test seam: "housekeeping" and "sync", the heavy steps
 	semanticRetry       = 2 * time.Second  // after a pass that stopped on a busy database
 )
@@ -108,10 +109,13 @@ type semanticRuntime struct {
 	// Worker-goroutine state: vectors written since the index was last built or
 	// extended, the ids the index holds, and whether it must be rebuilt (a vector
 	// it holds was replaced).
-	fresh []freshRow
-	known map[int64]struct{}
-	dirty bool
-	warn  sync.Once // the cap on the index, said once
+	touchMu  sync.Mutex // guards touched and scanNext: what saves tell the worker
+	touched  map[int64]struct{}
+	scanNext bool
+	fresh    []freshRow
+	known    map[int64]struct{}
+	dirty    bool
+	warn     sync.Once // the cap on the index, said once
 }
 
 type embHolder struct{ e Embedder }
@@ -131,7 +135,7 @@ func (s *Store) startSemantic() {
 		}
 		return
 	}
-	r := &semanticRuntime{s: s, dir: s.cfg.SemanticDir, background: s.cfg.SemanticBackground, kick: make(chan struct{}, 1)}
+	r := &semanticRuntime{s: s, dir: s.cfg.SemanticDir, background: s.cfg.SemanticBackground, kick: make(chan struct{}, 1), touched: map[int64]struct{}{}}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	s.sem = r
 	if r.background {
@@ -155,14 +159,40 @@ func (s *Store) stopSemantic() {
 	}
 }
 
-// semanticKick tells the worker that a memory was written. It never blocks.
-func (s *Store) semanticKick() {
-	if r := s.sem; r != nil && r.background {
-		select {
-		case r.kick <- struct{}{}:
-		default:
+// semanticKick tells the worker that memories were written (ids: which ones; no
+// ids: something, find out by scanning). It never blocks.
+func (s *Store) semanticKick(ids ...int64) {
+	r := s.sem
+	if r == nil || !r.background {
+		return
+	}
+	r.touchMu.Lock()
+	if len(ids) == 0 || len(r.touched)+len(ids) > semanticMaxTouched {
+		r.scanNext = true
+	} else {
+		for _, id := range ids {
+			r.touched[id] = struct{}{}
 		}
 	}
+	r.touchMu.Unlock()
+	select {
+	case r.kick <- struct{}{}:
+	default:
+	}
+}
+
+// takeTouched returns the memories saved or edited since the last call, or
+// scan = true when the worker has to look at the whole table instead.
+func (r *semanticRuntime) takeTouched() (ids []int64, scan bool) {
+	r.touchMu.Lock()
+	defer r.touchMu.Unlock()
+	scan = r.scanNext
+	for id := range r.touched {
+		ids = append(ids, id)
+	}
+	r.touched, r.scanNext = map[int64]struct{}{}, false
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, scan
 }
 
 // loadModel opens the model once; a failure is logged and leaves it nil.
@@ -233,8 +263,11 @@ func (r *semanticRuntime) run() {
 			tidy = r.housekeeping(conn)
 			retry = !tidy
 		}
+		ids, scan := r.takeTouched()
 		if !retry {
-			retry = r.drain(conn, emb)
+			// The first pass, a rescan and an unnamed change look at the whole
+			// table; a save or an edit names the memory to embed.
+			retry = r.drain(conn, emb, ids, full || scan)
 		}
 		if full || r.dirty {
 			if r.syncIndex(conn, emb) {
@@ -274,14 +307,32 @@ type pendingRow struct {
 	project, scope, org, typ string
 }
 
-// drain embeds every memory whose vector is missing, foreign or stale, a batch
-// per transaction, until none is left or the store closes. It reports whether
-// it stopped on an error that a later pass may not hit (a busy database).
-func (r *semanticRuntime) drain(conn *sql.Conn, emb Embedder) (retry bool) {
+// drain embeds the memories whose vector is missing, foreign or stale: all of
+// them found by scanning the table (scan), else only those named in ids. A batch
+// per transaction, until none is left or the store closes. It reports whether it
+// stopped on an error that a later pass may not hit (a busy database).
+func (r *semanticRuntime) drain(conn *sql.Conn, emb Embedder, ids []int64, scan bool) (retry bool) {
 	cursor, batches := int64(0), 0
 	for r.ctx.Err() == nil {
 		start := time.Now()
-		rows, err := r.pending(conn, emb.ID(), cursor)
+		var rows []pendingRow
+		var err error
+		if scan {
+			if semanticHook != nil {
+				semanticHook("scan")
+			}
+			rows, err = r.pending(conn, emb.ID(), cursor, nil)
+		} else {
+			if len(ids) == 0 {
+				return false
+			}
+			n := min(len(ids), semanticBatch)
+			rows, err = r.pending(conn, emb.ID(), 0, ids[:n])
+			ids = ids[n:]
+			if err == nil && len(rows) == 0 {
+				continue // all up to date (or gone): the next chunk
+			}
+		}
 		if err != nil || len(rows) == 0 {
 			if err != nil && r.ctx.Err() == nil {
 				r.s.tierLog.record(fmt.Errorf("semantic search: reading memories to embed: %w", err))
@@ -313,7 +364,7 @@ func (r *semanticRuntime) drain(conn *sql.Conn, emb Embedder) (retry bool) {
 				r.fresh = append(r.fresh, freshRow{entry: vecEntry{id: row.id, version: row.updatedAt.String, project: row.project, scope: row.scope, org: row.org, typ: row.typ}, vec: raw[i]})
 			}
 		}
-		if batches++; batches%semanticSyncBatches == 0 {
+		if batches++; scan && batches%semanticSyncBatches == 0 {
 			r.syncIndex(conn, emb) // a long backfill becomes searchable as it goes
 		}
 		// Polite: a pause as long as the batch took, so the worker uses at most
@@ -336,12 +387,19 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64) ([]pendingRow, error) {
+func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64, ids []int64) ([]pendingRow, error) {
+	// The memories to look at: those after the cursor, or the named ones.
+	where, args := "o.id > ?", []any{after}
+	if ids != nil {
+		in, a := inList(ids)
+		where, args = "o.id IN "+in, a
+	}
+	args = append([]any{semanticMaxChars}, append(args, modelID, semanticBatch)...)
 	rs, err := conn.QueryContext(r.ctx, `SELECT o.id, o.title, substr(o.content, 1, ?), o.updated_at, ifnull(LOWER(o.project), ''), ifnull(o.scope, ''), ifnull(o.org, ''), ifnull(o.type, '')
 		FROM observations o LEFT JOIN semantic_vectors v ON v.observation_id = o.id
-		WHERE o.id > ? AND o.deleted_at IS NULL
+		WHERE `+where+` AND o.deleted_at IS NULL
 		  AND (v.observation_id IS NULL OR v.model IS NOT ? OR v.source_updated_at IS NOT o.updated_at)
-		ORDER BY o.id LIMIT ?`, semanticMaxChars, after, modelID, semanticBatch)
+		ORDER BY o.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

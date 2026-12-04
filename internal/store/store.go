@@ -4750,7 +4750,7 @@ func (s *Store) AddObservationWithResult(p AddObservationParams) (AddObservation
 	}
 	result, err := s.addPreparedObservation(p, title, content)
 	if err == nil {
-		s.semanticKick()
+		s.semanticKick(result.ID)
 	}
 	return result, err
 }
@@ -5992,7 +5992,7 @@ func (s *Store) updateObservation(id int64, p UpdateObservationParams, expected 
 	if err != nil {
 		return nil, err
 	}
-	s.semanticKick()
+	s.semanticKick(id)
 	return updated, nil
 }
 

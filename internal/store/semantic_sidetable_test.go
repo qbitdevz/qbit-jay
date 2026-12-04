@@ -261,7 +261,8 @@ func hookCounts(t *testing.T) func(string) int {
 // What a save triggers must stay light (T6: the worker's passes competed with
 // saves for the writer): the housekeeping that scans the tables and the full
 // refresh of the index run at start and on the periodic rescan, not after every
-// save; new vectors are appended to the index as they are written.
+// save; a save names the memory to embed (no scan for what is missing), and its
+// vector is appended to the index as it is written.
 func TestSemanticSteadyStatePassesDoNotRescanTheTables(t *testing.T) {
 	old := semanticScanEvery
 	semanticScanEvery = time.Hour
@@ -275,7 +276,7 @@ func TestSemanticSteadyStatePassesDoNotRescanTheTables(t *testing.T) {
 	first := addMem(t, s, "proj", "Invalidar entradas", "invalidar entradas viejas")
 	waitFresh(t, s, e.model)
 	waitIndexSize(t, s, 1)
-	housekeeping, syncs := count("housekeeping"), count("sync")
+	housekeeping, syncs, scans := count("housekeeping"), count("sync"), count("scan")
 	if housekeeping != 1 {
 		t.Fatalf("%d housekeeping passes at start", housekeeping)
 	}
@@ -295,8 +296,9 @@ func TestSemanticSteadyStatePassesDoNotRescanTheTables(t *testing.T) {
 			t.Fatalf("the new memory #%d is not in the index: %v", id, got)
 		}
 	}
-	if count("housekeeping") != housekeeping || count("sync") != syncs {
-		t.Fatalf("saves caused %d housekeeping passes and %d full index refreshes", count("housekeeping")-housekeeping, count("sync")-syncs)
+	if count("housekeeping") != housekeeping || count("sync") != syncs || count("scan") != scans {
+		t.Fatalf("saves caused %d housekeeping passes, %d full index refreshes and %d scans of the memories",
+			count("housekeeping")-housekeeping, count("sync")-syncs, count("scan")-scans)
 	}
 	// An edit replaces a vector the index holds: that is a full refresh.
 	c := "deploy release despliegue"
