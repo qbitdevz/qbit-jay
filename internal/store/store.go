@@ -918,6 +918,17 @@ type Config struct {
 	// save_dedupe.go). The zero value is off; qbit-jay's commands select auto
 	// only with QBIT_JAY_SAVE_DEDUPE=auto.
 	SaveDedupe SaveDedupeMode
+	// Semantic selects the opt-in semantic search (see semantic_mode.go). The
+	// zero value is off; qbit-jay's commands select auto only with
+	// QBIT_JAY_SEMANTIC=auto.
+	Semantic SemanticMode
+	// SemanticDir is the directory of the installed embedding model; it is read
+	// only when Semantic is auto.
+	SemanticDir string
+	// SemanticBackground starts the background embedder (new and changed
+	// memories, then the backfill of the existing ones). Only the long-running
+	// servers set it; a one-shot search loads the model, searches and exits.
+	SemanticBackground bool
 }
 
 func DefaultConfig() (Config, error) {
