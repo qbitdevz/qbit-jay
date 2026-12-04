@@ -1,0 +1,590 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
+)
+
+// M4 (S8): embeddings in the reserved `embedding`, `embedding_model` and
+// `embedding_created_at` columns, computed off the request path.
+//
+//   - embedding: the vector (semantic.EncodeVector: header + float32), of the
+//     memory's title, a newline and its first 20,000 characters of content;
+//   - embedding_model: "qbit:<model>@<sha prefix>" (Record.ModelID). Any other
+//     value (NULL, or what another tool wrote there, such as an Engram JSON
+//     cache imported with the database) is not a vector of this model: it is
+//     never read as one, and the worker overwrites it;
+//   - embedding_created_at: the `updated_at` the vector was computed from. A
+//     row is fresh when it equals the row's updated_at, so an edit (which sets
+//     updated_at) makes the vector stale exactly, with no clock comparison, and
+//     the write is a compare-and-set on it: an edit that lands while a vector
+//     is being computed wins, and the row is simply embedded again.
+//
+// The worker runs only in the long-running servers (Config.SemanticBackground).
+// It has its own SQLite connection, because the store's pool is one connection
+// that saves and searches queue on, and short write transactions: a batch of
+// rows per transaction, a pause as long as the batch took (at most half of the
+// writer's time), a busy database ends the batch instead of queueing behind a
+// writer. mem_save only wakes it (a non-blocking channel send).
+//
+// Searches read an in-memory index of the vectors (id, project, scope, org,
+// type and the vector), built and refreshed by the worker; it is bounded
+// (semanticMaxVectors, the newest memories win) and never read from the
+// database on the search path. A one-shot `qbit-jay search` has no worker: it
+// scans the rows that match the filters, straight from the database.
+
+// Embedder is the embedding model the store uses; *semantic.Model is the
+// production one. Encode must be safe for concurrent use.
+type Embedder interface {
+	// ID is the value written to embedding_model next to every vector.
+	ID() string
+	Dim() int
+	// Encode returns the normalized vector of text, or the zero vector when it
+	// has no known token.
+	Encode(text string) []float32
+	Close() error
+}
+
+// Tunables. Variables so that tests can shrink them; production never changes them.
+var (
+	semanticOpen = func(dir string) (Embedder, error) {
+		m, err := semantic.Open(dir)
+		if err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	semanticLogf        = log.Printf
+	semanticBatch       = 32                     // rows per transaction
+	semanticSyncBatches = 20                     // batches between index refreshes during a backfill
+	semanticScanEvery   = 30 * time.Second       // rescan for rows written by other processes or paths
+	semanticDebounce    = 200 * time.Millisecond // wait after a wake-up so that a burst of saves is one pass
+	semanticMaxVectors  = 50000                  // vectors the index holds; the newest memories win
+	semanticBusy        = 200 * time.Millisecond // longer than this waiting for a writer is contention
+	semanticMinPause    = 5 * time.Millisecond
+	semanticRetry       = 2 * time.Second // after a pass that stopped on a busy database
+)
+
+// semanticMaxChars is how much of a memory's content is embedded (the model
+// keeps its first 512 tokens, which lie well inside it).
+const semanticMaxChars = 20000
+
+// semanticRuntime is the per-store state of the opt-in semantic search.
+type semanticRuntime struct {
+	s          *Store
+	dir        string
+	background bool
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	kick   chan struct{}
+
+	emb    atomic.Pointer[embHolder]
+	lazy   sync.Once // one-shot mode: loads the model at the first search
+	closed atomic.Bool
+
+	index atomic.Pointer[vecIndex]
+	warn  sync.Once // the cap on the index, said once
+}
+
+type embHolder struct{ e Embedder }
+
+// startSemantic creates the runtime when the mode is auto and a model is
+// installed. With no model, or one that cannot be read, the store is exactly a
+// store with the mode off, and says so once.
+func (s *Store) startSemantic() {
+	if s.cfg.Semantic != SemanticAuto {
+		return
+	}
+	if _, err := semantic.ReadRecord(s.cfg.SemanticDir); err != nil {
+		if errors.Is(err, semantic.ErrNotInstalled) {
+			semanticLogf("[qbit-jay] QBIT_JAY_SEMANTIC=auto but no model is installed in %s: semantic search stays off (run `qbit-jay semantic install`)", s.cfg.SemanticDir)
+		} else {
+			semanticLogf("[qbit-jay] QBIT_JAY_SEMANTIC=auto but the model record is unusable (%v): semantic search stays off", err)
+		}
+		return
+	}
+	r := &semanticRuntime{s: s, dir: s.cfg.SemanticDir, background: s.cfg.SemanticBackground, kick: make(chan struct{}, 1)}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	s.sem = r
+	if r.background {
+		r.wg.Add(1)
+		go r.run()
+	}
+}
+
+// stopSemantic cancels the worker, waits for it and releases the model. It is
+// safe to call more than once.
+func (s *Store) stopSemantic() {
+	r := s.sem
+	if r == nil {
+		return
+	}
+	r.closed.Store(true)
+	r.cancel()
+	r.wg.Wait()
+	if h := r.emb.Swap(nil); h != nil {
+		_ = h.e.Close()
+	}
+}
+
+// semanticKick tells the worker that a memory was written. It never blocks.
+func (s *Store) semanticKick() {
+	if r := s.sem; r != nil && r.background {
+		select {
+		case r.kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// loadModel opens the model once; a failure is logged and leaves it nil.
+func (r *semanticRuntime) loadModel() {
+	e, err := semanticOpen(r.dir)
+	if err != nil {
+		semanticLogf("[qbit-jay] semantic search: cannot load the model (%v): staying off", err)
+		return
+	}
+	if r.closed.Load() {
+		_ = e.Close()
+		return
+	}
+	r.emb.Store(&embHolder{e: e})
+}
+
+// embedder returns the loaded model. The server modes load it in the
+// background and answer nil until then; a one-shot command loads it here, once.
+func (r *semanticRuntime) embedder() Embedder {
+	if h := r.emb.Load(); h != nil {
+		return h.e
+	}
+	if !r.background && !r.closed.Load() {
+		r.lazy.Do(r.loadModel)
+		if h := r.emb.Load(); h != nil {
+			return h.e
+		}
+	}
+	return nil
+}
+
+// textOf is what is embedded for a memory.
+func semanticText(title, content string) string { return title + "\n" + content }
+
+// ─── worker ──────────────────────────────────────────────────────────────────
+
+func (r *semanticRuntime) run() {
+	defer r.wg.Done()
+	r.loadModel()
+	emb := r.embedder()
+	if emb == nil {
+		return
+	}
+	db, err := openDB(r.s.dbPath, r.s.generation)
+	if err != nil {
+		semanticLogf("[qbit-jay] semantic search: cannot open the embedding connection (%v): staying off", err)
+		return
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	conn, err := db.Conn(r.ctx)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(r.ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", semanticBusy.Milliseconds())); err != nil {
+		return
+	}
+	tick := time.NewTicker(semanticScanEvery)
+	defer tick.Stop()
+	for {
+		retry := r.drain(conn, emb)
+		if r.syncIndex(conn, emb) {
+			continue // damaged vectors were cleared: embed those rows now
+		}
+		if retry {
+			if !sleepCtx(r.ctx, semanticRetry) {
+				return
+			}
+			continue
+		}
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-r.kick:
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(semanticDebounce):
+			}
+		case <-tick.C:
+		}
+	}
+}
+
+type pendingRow struct {
+	id        int64
+	text      string
+	updatedAt sql.NullString
+}
+
+// drain embeds every memory whose vector is missing, foreign or stale, a batch
+// per transaction, until none is left or the store closes. It reports whether
+// it stopped on an error that a later pass may not hit (a busy database).
+func (r *semanticRuntime) drain(conn *sql.Conn, emb Embedder) (retry bool) {
+	cursor, batches := int64(0), 0
+	for r.ctx.Err() == nil {
+		start := time.Now()
+		rows, err := r.pending(conn, emb.ID(), cursor)
+		if err != nil || len(rows) == 0 {
+			if err != nil && r.ctx.Err() == nil {
+				r.s.tierLog.record(fmt.Errorf("semantic search: reading memories to embed: %w", err))
+				return true
+			}
+			return false
+		}
+		cursor = rows[len(rows)-1].id
+		vecs := make([][]byte, len(rows))
+		for i, row := range rows {
+			if r.ctx.Err() != nil {
+				return false
+			}
+			vecs[i] = semantic.EncodeVector(emb.Encode(row.text))
+		}
+		if err := r.write(conn, emb.ID(), rows, vecs); err != nil {
+			if r.ctx.Err() != nil {
+				return false
+			}
+			// Contention or a failing disk: end the pass and try again soon.
+			r.s.tierLog.record(fmt.Errorf("semantic search: writing embeddings (will retry): %w", err))
+			return true
+		}
+		if batches++; batches%semanticSyncBatches == 0 {
+			r.syncIndex(conn, emb)
+		}
+		// Polite: a pause as long as the batch took, so the worker uses at most
+		// half of the writer's time.
+		if !sleepCtx(r.ctx, max(time.Since(start), semanticMinPause)) {
+			return false
+		}
+	}
+	return false
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64) ([]pendingRow, error) {
+	rs, err := conn.QueryContext(r.ctx, `SELECT id, title, substr(content, 1, ?), updated_at FROM observations
+		WHERE id > ? AND deleted_at IS NULL
+		  AND (embedding IS NULL OR embedding_model IS NOT ? OR embedding_created_at IS NOT updated_at)
+		ORDER BY id LIMIT ?`, semanticMaxChars, after, modelID, semanticBatch)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rs.Close() }()
+	var out []pendingRow
+	for rs.Next() {
+		var p pendingRow
+		var title, content string
+		if err := rs.Scan(&p.id, &title, &content, &p.updatedAt); err != nil {
+			return nil, err
+		}
+		p.text = semanticText(title, content)
+		out = append(out, p)
+	}
+	return out, rs.Err()
+}
+
+// write stores one batch in one transaction. A row edited since it was read
+// (its updated_at moved) or deleted is skipped: the next pass embeds it again.
+func (r *semanticRuntime) write(conn *sql.Conn, modelID string, rows []pendingRow, vecs [][]byte) error {
+	tx, err := conn.BeginTx(r.ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for i, row := range rows {
+		if _, err := tx.ExecContext(r.ctx, `UPDATE observations SET embedding = ?, embedding_model = ?, embedding_created_at = ?
+			WHERE id = ? AND updated_at IS ? AND deleted_at IS NULL`, vecs[i], modelID, row.updatedAt, row.id, row.updatedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ─── index ───────────────────────────────────────────────────────────────────
+
+// vecEntry is what a search filters on.
+type vecEntry struct {
+	id                       int64
+	version                  string // embedding_created_at, to see a re-embedded row
+	project, scope, org, typ string
+}
+
+// vecIndex is an immutable snapshot: entries and their vectors, side by side.
+type vecIndex struct {
+	dim     int
+	entries []vecEntry
+	vecs    []float32
+}
+
+// syncIndex refreshes the snapshot from the database: entries for the rows
+// whose embedding_model is this model's, vectors read only for the rows that
+// are new or re-embedded. Rows of deleted memories are not in the result. It
+// reports whether it emptied damaged vectors, which the worker then embeds again.
+func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool) {
+	old := r.index.Load()
+	oldAt := map[int64]int{}
+	if old != nil {
+		for i, e := range old.entries {
+			oldAt[e.id] = i
+		}
+	}
+	rs, err := conn.QueryContext(r.ctx, `SELECT id, ifnull(embedding_created_at, ''), ifnull(LOWER(project), ''), ifnull(scope, ''), ifnull(org, ''), ifnull(type, '')
+		FROM observations WHERE deleted_at IS NULL AND embedding_model = ? ORDER BY id DESC LIMIT ?`, emb.ID(), semanticMaxVectors+1)
+	if err != nil {
+		if r.ctx.Err() == nil {
+			semanticLogf("[qbit-jay] semantic search: refreshing the index failed: %v", err)
+		}
+		return false
+	}
+	var entries []vecEntry
+	for rs.Next() {
+		var e vecEntry
+		if err := rs.Scan(&e.id, &e.version, &e.project, &e.scope, &e.org, &e.typ); err != nil {
+			_ = rs.Close()
+			return false
+		}
+		entries = append(entries, e)
+	}
+	err = rs.Err()
+	_ = rs.Close()
+	if err != nil {
+		return false
+	}
+	if len(entries) > semanticMaxVectors {
+		entries = entries[:semanticMaxVectors]
+		r.warn.Do(func() {
+			semanticLogf("[qbit-jay] semantic search: more than %d embedded memories; only the newest %d are searched by meaning", semanticMaxVectors, semanticMaxVectors)
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
+
+	dim := emb.Dim()
+	next := &vecIndex{dim: dim, vecs: make([]float32, 0, len(entries)*dim)}
+	var need []int64
+	for _, e := range entries {
+		if i, ok := oldAt[e.id]; ok && old.entries[i].version == e.version {
+			continue
+		}
+		need = append(need, e.id)
+	}
+	fresh, bad, err := r.loadVectors(conn, need, dim)
+	if err != nil {
+		if r.ctx.Err() == nil {
+			semanticLogf("[qbit-jay] semantic search: reading vectors failed: %v", err)
+		}
+		return false
+	}
+	for _, e := range entries {
+		switch {
+		case bad[e.id]:
+			continue
+		case fresh[e.id] != nil:
+			next.entries = append(next.entries, e)
+			next.vecs = append(next.vecs, fresh[e.id]...)
+		default:
+			if i, ok := oldAt[e.id]; ok {
+				next.entries = append(next.entries, e)
+				next.vecs = append(next.vecs, old.vecs[i*dim:(i+1)*dim]...)
+			}
+		}
+	}
+	if len(bad) > 0 {
+		r.clearBad(conn, emb.ID(), bad)
+	}
+	r.index.Store(next)
+	return len(bad) > 0
+}
+
+// loadVectors reads and decodes the vectors of ids. A row whose value does not
+// decode with this model's dimension (damaged) is reported in bad.
+func (r *semanticRuntime) loadVectors(conn *sql.Conn, ids []int64, dim int) (map[int64][]float32, map[int64]bool, error) {
+	out, bad := map[int64][]float32{}, map[int64]bool{}
+	for len(ids) > 0 {
+		n := min(len(ids), 200)
+		in, args := inList(ids[:n])
+		ids = ids[n:]
+		rs, err := conn.QueryContext(r.ctx, `SELECT id, embedding FROM observations WHERE id IN `+in, args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rs.Next() {
+			var id int64
+			var blob []byte
+			if err := rs.Scan(&id, &blob); err != nil {
+				_ = rs.Close()
+				return nil, nil, err
+			}
+			v, err := semantic.DecodeVector(blob, dim)
+			if err != nil {
+				bad[id] = true
+				continue
+			}
+			out[id] = v
+		}
+		err = rs.Err()
+		_ = rs.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return out, bad, nil
+}
+
+// clearBad empties the embedding of rows that claim this model but hold no
+// vector of it, so that the next pass embeds them.
+func (r *semanticRuntime) clearBad(conn *sql.Conn, modelID string, bad map[int64]bool) {
+	ids := make([]int64, 0, len(bad))
+	for id := range bad {
+		ids = append(ids, id)
+	}
+	in, args := inList(ids)
+	args = append(args, modelID)
+	if _, err := conn.ExecContext(r.ctx, `UPDATE observations SET embedding = NULL, embedding_model = NULL, embedding_created_at = NULL
+		WHERE id IN `+in+` AND embedding_model = ?`, args...); err != nil && r.ctx.Err() == nil {
+		semanticLogf("[qbit-jay] semantic search: clearing damaged vectors failed: %v", err)
+	}
+}
+
+// ─── search ──────────────────────────────────────────────────────────────────
+
+// semanticFilter is the part of SearchOptions a vector is selected by.
+type semanticFilter struct{ typ, project, scope, org string }
+
+func newSemanticFilter(opts SearchOptions) semanticFilter {
+	f := semanticFilter{typ: opts.Type, project: opts.Project, org: opts.Org}
+	if opts.Scope != "" {
+		f.scope = normalizeScope(opts.Scope)
+	}
+	return f
+}
+
+func (f semanticFilter) match(typ, project, scope, org string) bool {
+	return (f.typ == "" || typ == f.typ) && (f.project == "" || project == f.project) &&
+		(f.scope == "" || scope == f.scope) && (f.org == "" || org == f.org)
+}
+
+// neighbors returns the ids of the k memories closest to query that match the
+// filters, closest first. It returns nil when semantic search cannot answer
+// now: no model loaded yet, no vectors, or a query with no known word.
+func (r *semanticRuntime) neighbors(ctx context.Context, query string, opts SearchOptions, k int) ([]int64, error) {
+	emb := r.embedder()
+	if emb == nil || k <= 0 {
+		return nil, nil
+	}
+	q := emb.Encode(query)
+	if semantic.Dot(q, q) == 0 {
+		return nil, nil
+	}
+	f := newSemanticFilter(opts)
+	top := semantic.NewTopK(k)
+	if r.background {
+		idx := r.index.Load()
+		if idx == nil {
+			return nil, nil
+		}
+		for i := range idx.entries {
+			e := &idx.entries[i]
+			if f.match(e.typ, e.project, e.scope, e.org) {
+				top.Add(e.id, semantic.Dot(q, idx.vecs[i*idx.dim:(i+1)*idx.dim]))
+			}
+		}
+	} else if err := r.scanDatabase(ctx, emb, q, f, top); err != nil {
+		return nil, err
+	}
+	hits := top.Sorted()
+	ids := make([]int64, len(hits))
+	for i, h := range hits {
+		ids[i] = h.ID
+	}
+	return ids, nil
+}
+
+// scanDatabase scores the matching rows straight from the database, in O(k)
+// memory: what a one-shot search does, with no worker and no index.
+func (r *semanticRuntime) scanDatabase(ctx context.Context, emb Embedder, q []float32, f semanticFilter, top *semantic.TopK) error {
+	sqlQ := `SELECT o.id, o.embedding FROM observations o WHERE o.deleted_at IS NULL AND o.embedding_model = ?`
+	args := []any{emb.ID()}
+	where, wargs := f.sql()
+	rs, err := r.s.db.QueryContext(ctx, sqlQ+where, append(args, wargs...)...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rs.Close() }()
+	buf := make([]float32, emb.Dim())
+	for rs.Next() {
+		var id int64
+		var blob []byte
+		if err := rs.Scan(&id, &blob); err != nil {
+			return err
+		}
+		if semantic.DecodeVectorInto(buf, blob) == nil {
+			top.Add(id, semantic.Dot(q, buf))
+		}
+	}
+	return rs.Err()
+}
+
+// sql is the filters as AND clauses on the alias o, with the same meaning as
+// the lexical search's (buildSearchFTSQuery2).
+func (f semanticFilter) sql() (string, []any) {
+	var b strings.Builder
+	var args []any
+	if f.typ != "" {
+		b.WriteString(" AND o.type = ?")
+		args = append(args, f.typ)
+	}
+	if f.project != "" {
+		b.WriteString(" AND LOWER(o.project) = ?")
+		args = append(args, f.project)
+	}
+	if f.scope != "" {
+		b.WriteString(" AND o.scope = ?")
+		args = append(args, f.scope)
+	}
+	if f.org != "" {
+		b.WriteString(" AND o.org = ?")
+		args = append(args, f.org)
+	}
+	return b.String(), args
+}
+
+// SemanticCounts reports how many live memories hold a fresh vector of the
+// given model (embedding_model equal and embedding_created_at equal to
+// updated_at) out of how many live memories there are.
+func (s *Store) SemanticCounts(ctx context.Context, modelID string) (fresh, live int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(CASE WHEN embedding IS NOT NULL AND embedding_model = ? AND embedding_created_at IS updated_at THEN 1 ELSE 0 END), 0),
+		COUNT(*) FROM observations WHERE deleted_at IS NULL`, modelID).Scan(&fresh, &live)
+	return fresh, live, err
+}

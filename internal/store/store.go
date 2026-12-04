@@ -988,9 +988,10 @@ type Store struct {
 	readinessDB             *sql.DB
 	twins                   twinCache // words of the recent memories, for the twin candidates of a save (M9 T4)
 
-	dbPath  string         // the exact database file this store opened; the compactor opens the same one
-	tierLog tierFailureLog // failing expansion tiers, logged once per class and interval (search_expand_log.go)
-	fts     *ftsCompactor  // always set by New; schedules runs only when cfg.FTSCompact is auto
+	dbPath  string           // the exact database file this store opened; the compactor opens the same one
+	sem     *semanticRuntime // opt-in semantic search; nil when off or no model is installed (semantic.go)
+	tierLog tierFailureLog   // failing expansion tiers, logged once per class and interval (search_expand_log.go)
+	fts     *ftsCompactor    // always set by New; schedules runs only when cfg.FTSCompact is auto
 
 	repairMu        sync.Mutex
 	repairDone      bool
@@ -1271,10 +1272,12 @@ func newStoreWithStartupContext(ctx context.Context, cfg Config, ownedStartup bo
 	succeeded = true
 	trace.Mark("store-ready")
 	s.startFTSCompaction()
+	s.startSemantic()
 	return s, nil
 }
 
 func (s *Store) Close() error {
+	s.stopSemantic()
 	s.stopFTSCompaction()
 	s.compatibilityClosed.Store(true)
 	if s.readinessDB != nil {
@@ -4743,7 +4746,11 @@ func (s *Store) AddObservationWithResult(p AddObservationParams) (AddObservation
 	if err != nil {
 		return AddObservationResult{}, err
 	}
-	return s.addPreparedObservation(p, title, content)
+	result, err := s.addPreparedObservation(p, title, content)
+	if err == nil {
+		s.semanticKick()
+	}
+	return result, err
 }
 
 func (s *Store) addPreparedObservation(p AddObservationParams, title, content string) (AddObservationResult, error) {
@@ -5983,6 +5990,7 @@ func (s *Store) updateObservation(id int64, p UpdateObservationParams, expected 
 	if err != nil {
 		return nil, err
 	}
+	s.semanticKick()
 	return updated, nil
 }
 
