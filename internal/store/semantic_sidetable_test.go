@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +159,9 @@ func TestSemanticMigratesTheColumnsT5Wrote(t *testing.T) {
 }
 
 func TestSemanticDropsTheVectorsOfDeletedMemories(t *testing.T) {
+	old := semanticScanEvery
+	semanticScanEvery = 30 * time.Millisecond // the rescan that tidies the table
+	t.Cleanup(func() { semanticScanEvery = old })
 	e := newSemEnv(t)
 	s := e.open(t, SemanticAuto, true)
 	soft := addMem(t, s, "proj", "Soft", "cache")
@@ -232,5 +236,93 @@ func TestSemanticOffOnADatabaseWithVectorsBehavesAsWithout(t *testing.T) {
 	id := addMem(t, off, "proj", "Fresh note", "written with the mode off")
 	if readEmb(t, off, id).blob != nil || vectorCount(t, off) != 6 {
 		t.Fatal("a save with the mode off wrote a vector")
+	}
+}
+
+// hookCounts counts the worker's heavy steps by name.
+func hookCounts(t *testing.T) func(string) int {
+	t.Helper()
+	var mu sync.Mutex
+	counts := map[string]int{}
+	old := semanticHook
+	semanticHook = func(event string) {
+		mu.Lock()
+		counts[event]++
+		mu.Unlock()
+	}
+	t.Cleanup(func() { semanticHook = old })
+	return func(event string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return counts[event]
+	}
+}
+
+// What a save triggers must stay light (T6: the worker's passes competed with
+// saves for the writer): the housekeeping that scans the tables and the full
+// refresh of the index run at start and on the periodic rescan, not after every
+// save; new vectors are appended to the index as they are written.
+func TestSemanticSteadyStatePassesDoNotRescanTheTables(t *testing.T) {
+	old := semanticScanEvery
+	semanticScanEvery = time.Hour
+	t.Cleanup(func() { semanticScanEvery = old })
+	oldDebounce := semanticDebounce
+	semanticDebounce = time.Millisecond
+	t.Cleanup(func() { semanticDebounce = oldDebounce })
+	count := hookCounts(t)
+	e := newSemEnv(t)
+	s := e.open(t, SemanticAuto, true)
+	first := addMem(t, s, "proj", "Invalidar entradas", "invalidar entradas viejas")
+	waitFresh(t, s, e.model)
+	waitIndexSize(t, s, 1)
+	housekeeping, syncs := count("housekeeping"), count("sync")
+	if housekeeping != 1 {
+		t.Fatalf("%d housekeeping passes at start", housekeeping)
+	}
+	for i := 0; i < 6; i++ {
+		id := addMem(t, s, "proj", fmt.Sprintf("Cache %d", i), "cache invalidation")
+		waitFresh(t, s, e.model)
+		waitIndexSize(t, s, 2+i)
+		got, err := s.sem.neighbors(context.Background(), "invalidar", SearchOptions{Project: "proj"}, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, g := range got {
+			found = found || g == id
+		}
+		if !found {
+			t.Fatalf("the new memory #%d is not in the index: %v", id, got)
+		}
+	}
+	if count("housekeeping") != housekeeping || count("sync") != syncs {
+		t.Fatalf("saves caused %d housekeeping passes and %d full index refreshes", count("housekeeping")-housekeeping, count("sync")-syncs)
+	}
+	// An edit replaces a vector the index holds: that is a full refresh.
+	c := "deploy release despliegue"
+	if _, err := s.UpdateObservation(first, UpdateObservationParams{Content: &c}); err != nil {
+		t.Fatal(err)
+	}
+	waitFresh(t, s, e.model)
+	deadline := time.Now().Add(5 * time.Second)
+	for count("sync") == syncs {
+		if time.Now().After(deadline) {
+			t.Fatal("an edit did not refresh the index")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitIndexSize(t *testing.T, s *Store, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if idx := s.sem.index.Load(); idx != nil && len(idx.entries) == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the index never held %d vectors", n)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

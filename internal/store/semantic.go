@@ -81,7 +81,8 @@ var (
 	semanticMaxVectors  = 50000                  // vectors the index holds; the newest memories win
 	semanticBusy        = 200 * time.Millisecond // longer than this waiting for a writer is contention
 	semanticMinPause    = 5 * time.Millisecond
-	semanticRetry       = 2 * time.Second // after a pass that stopped on a busy database
+	semanticHook        func(event string) // test seam: "housekeeping" and "sync", the heavy steps
+	semanticRetry       = 2 * time.Second  // after a pass that stopped on a busy database
 )
 
 // semanticMaxChars is how much of a memory's content is embedded (the model
@@ -104,6 +105,12 @@ type semanticRuntime struct {
 	closed atomic.Bool
 
 	index atomic.Pointer[vecIndex]
+	// Worker-goroutine state: vectors written since the index was last built or
+	// extended, the ids the index holds, and whether it must be rebuilt (a vector
+	// it holds was replaced).
+	fresh []freshRow
+	known map[int64]struct{}
+	dirty bool
 	warn  sync.Once // the cap on the index, said once
 }
 
@@ -216,13 +223,28 @@ func (r *semanticRuntime) run() {
 	}
 	tick := time.NewTicker(semanticScanEvery)
 	defer tick.Stop()
+	// The first pass and every rescan (the ticker) tidy the table and rebuild the
+	// index from it; a pass woken by a save only embeds what it finds and appends
+	// the new vectors to the index, so it does not scan the tables.
+	full := true
 	for {
-		retry := !r.housekeeping(conn)
+		retry, tidy := false, true
+		if full {
+			tidy = r.housekeeping(conn)
+			retry = !tidy
+		}
 		if !retry {
 			retry = r.drain(conn, emb)
 		}
-		if r.syncIndex(conn, emb) {
-			continue // damaged vectors were cleared: embed those rows now
+		if full || r.dirty {
+			if r.syncIndex(conn, emb) {
+				continue // damaged vectors were cleared: embed those rows now
+			}
+		} else {
+			r.appendIndex(conn, emb)
+		}
+		if tidy {
+			full = false // a failed housekeeping is tried again on the next pass
 		}
 		if retry {
 			if !sleepCtx(r.ctx, semanticRetry) {
@@ -240,14 +262,16 @@ func (r *semanticRuntime) run() {
 			case <-time.After(semanticDebounce):
 			}
 		case <-tick.C:
+			full = true
 		}
 	}
 }
 
 type pendingRow struct {
-	id        int64
-	text      string
-	updatedAt sql.NullString
+	id                       int64
+	text                     string
+	updatedAt                sql.NullString
+	project, scope, org, typ string
 }
 
 // drain embeds every memory whose vector is missing, foreign or stale, a batch
@@ -267,13 +291,16 @@ func (r *semanticRuntime) drain(conn *sql.Conn, emb Embedder) (retry bool) {
 		}
 		cursor = rows[len(rows)-1].id
 		vecs := make([][]byte, len(rows))
+		raw := make([][]float32, len(rows))
 		for i, row := range rows {
 			if r.ctx.Err() != nil {
 				return false
 			}
-			vecs[i] = semantic.EncodeVector(emb.Encode(row.text))
+			raw[i] = emb.Encode(row.text)
+			vecs[i] = semantic.EncodeVector(raw[i])
 		}
-		if err := r.write(conn, emb.ID(), rows, vecs); err != nil {
+		written, err := r.write(conn, emb.ID(), rows, vecs)
+		if err != nil {
 			if r.ctx.Err() != nil {
 				return false
 			}
@@ -281,8 +308,13 @@ func (r *semanticRuntime) drain(conn *sql.Conn, emb Embedder) (retry bool) {
 			r.s.tierLog.record(fmt.Errorf("semantic search: writing embeddings (will retry): %w", err))
 			return true
 		}
+		for i, row := range rows {
+			if written[i] {
+				r.fresh = append(r.fresh, freshRow{entry: vecEntry{id: row.id, version: row.updatedAt.String, project: row.project, scope: row.scope, org: row.org, typ: row.typ}, vec: raw[i]})
+			}
+		}
 		if batches++; batches%semanticSyncBatches == 0 {
-			r.syncIndex(conn, emb)
+			r.syncIndex(conn, emb) // a long backfill becomes searchable as it goes
 		}
 		// Polite: a pause as long as the batch took, so the worker uses at most
 		// half of the writer's time.
@@ -305,7 +337,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64) ([]pendingRow, error) {
-	rs, err := conn.QueryContext(r.ctx, `SELECT o.id, o.title, substr(o.content, 1, ?), o.updated_at
+	rs, err := conn.QueryContext(r.ctx, `SELECT o.id, o.title, substr(o.content, 1, ?), o.updated_at, ifnull(LOWER(o.project), ''), ifnull(o.scope, ''), ifnull(o.org, ''), ifnull(o.type, '')
 		FROM observations o LEFT JOIN semantic_vectors v ON v.observation_id = o.id
 		WHERE o.id > ? AND o.deleted_at IS NULL
 		  AND (v.observation_id IS NULL OR v.model IS NOT ? OR v.source_updated_at IS NOT o.updated_at)
@@ -318,7 +350,7 @@ func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64) (
 	for rs.Next() {
 		var p pendingRow
 		var title, content string
-		if err := rs.Scan(&p.id, &title, &content, &p.updatedAt); err != nil {
+		if err := rs.Scan(&p.id, &title, &content, &p.updatedAt, &p.project, &p.scope, &p.org, &p.typ); err != nil {
 			return nil, err
 		}
 		p.text = semanticText(title, content)
@@ -329,20 +361,24 @@ func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64) (
 
 // write stores one batch in one transaction. A row edited since it was read
 // (its updated_at moved) or deleted is skipped: the next pass embeds it again.
-func (r *semanticRuntime) write(conn *sql.Conn, modelID string, rows []pendingRow, vecs [][]byte) error {
+func (r *semanticRuntime) write(conn *sql.Conn, modelID string, rows []pendingRow, vecs [][]byte) ([]bool, error) {
 	tx, err := conn.BeginTx(r.ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	written := make([]bool, len(rows))
 	defer func() { _ = tx.Rollback() }()
 	for i, row := range rows {
-		if _, err := tx.ExecContext(r.ctx, `INSERT OR REPLACE INTO semantic_vectors(observation_id, model, source_updated_at, vector)
+		res, err := tx.ExecContext(r.ctx, `INSERT OR REPLACE INTO semantic_vectors(observation_id, model, source_updated_at, vector)
 			SELECT id, ?, updated_at, ? FROM observations WHERE id = ? AND updated_at IS ? AND deleted_at IS NULL`,
-			modelID, vecs[i], row.id, row.updatedAt); err != nil {
-			return err
+			modelID, vecs[i], row.id, row.updatedAt)
+		if err != nil {
+			return nil, err
 		}
+		n, _ := res.RowsAffected()
+		written[i] = n == 1
 	}
-	return tx.Commit()
+	return written, tx.Commit()
 }
 
 // ─── index ───────────────────────────────────────────────────────────────────
@@ -366,6 +402,10 @@ type vecIndex struct {
 // are new or re-embedded. Rows of deleted memories are not in the result. It
 // reports whether it emptied damaged vectors, which the worker then embeds again.
 func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool) {
+	if semanticHook != nil {
+		semanticHook("sync")
+	}
+	r.fresh, r.dirty = nil, false
 	old := r.index.Load()
 	oldAt := map[int64]int{}
 	if old != nil {
@@ -438,7 +478,47 @@ func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool)
 		r.clearBad(conn, emb.ID(), bad)
 	}
 	r.index.Store(next)
+	r.known = make(map[int64]struct{}, len(next.entries))
+	for _, e := range next.entries {
+		r.known[e.id] = struct{}{}
+	}
 	return len(bad) > 0
+}
+
+type freshRow struct {
+	entry vecEntry
+	vec   []float32
+}
+
+// appendIndex adds the vectors written since the last refresh to the index
+// without reading the tables: a snapshot that shares the old arrays and is
+// longer by the new rows (readers of the old snapshot never look past their
+// length). A vector that replaces one the index holds, a missing index or the
+// bound make it a full refresh instead.
+func (r *semanticRuntime) appendIndex(conn *sql.Conn, emb Embedder) {
+	fresh := r.fresh
+	r.fresh = nil
+	if len(fresh) == 0 {
+		return
+	}
+	old := r.index.Load()
+	if old == nil || len(old.entries)+len(fresh) > semanticMaxVectors {
+		r.syncIndex(conn, emb)
+		return
+	}
+	for _, f := range fresh {
+		if _, held := r.known[f.entry.id]; held {
+			r.syncIndex(conn, emb)
+			return
+		}
+	}
+	next := &vecIndex{dim: old.dim, entries: old.entries, vecs: old.vecs}
+	for _, f := range fresh {
+		next.entries = append(next.entries, f.entry)
+		next.vecs = append(next.vecs, f.vec...)
+		r.known[f.entry.id] = struct{}{}
+	}
+	r.index.Store(next)
 }
 
 // loadVectors reads and decodes the vectors of ids. A row whose value does not

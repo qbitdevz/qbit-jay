@@ -42,6 +42,9 @@ func (s *Store) SemanticCounts(ctx context.Context, modelID string) (fresh, live
 // is no foreign key to do it). It reports false when a step failed for a reason
 // a later pass may not hit.
 func (r *semanticRuntime) housekeeping(conn *sql.Conn) bool {
+	if semanticHook != nil {
+		semanticHook("housekeeping")
+	}
 	fail := func(what string, err error) bool {
 		if r.ctx.Err() == nil {
 			r.s.tierLog.record(fmt.Errorf("semantic search: %s: %w", what, err))
