@@ -665,7 +665,10 @@ func (r *semanticRuntime) clearBad(conn *sql.Conn, modelID string, bad map[int64
 type semanticFilter struct{ typ, project, scope, org string }
 
 func newSemanticFilter(opts SearchOptions) semanticFilter {
-	f := semanticFilter{typ: opts.Type, project: opts.Project, org: opts.Org}
+	// The project as the lexical search takes it (and as saves store it): the
+	// index holds the stored, lowercased name.
+	project, _ := NormalizeProject(opts.Project)
+	f := semanticFilter{typ: opts.Type, project: strings.ToLower(project), org: opts.Org}
 	if opts.Scope != "" {
 		f.scope = normalizeScope(opts.Scope)
 	}

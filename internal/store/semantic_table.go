@@ -71,7 +71,8 @@ func (r *semanticRuntime) housekeeping(conn *sql.Conn) bool {
 // empties the three columns, so a crash leaves the old state or the new one.
 // Values of any other tool are not touched.
 func (r *semanticRuntime) migrateReservedColumns(conn *sql.Conn) error {
-	const pick = `SELECT id FROM observations WHERE embedding_model LIKE 'qbit:%' ORDER BY id LIMIT 200`
+	// substr, not LIKE: LIKE is case-insensitive and would take another tool's "Qbit:...".
+	const pick = `SELECT id FROM observations WHERE substr(embedding_model, 1, 5) = 'qbit:' ORDER BY id LIMIT 200`
 	for r.ctx.Err() == nil {
 		tx, err := conn.BeginTx(r.ctx, nil)
 		if err != nil {
