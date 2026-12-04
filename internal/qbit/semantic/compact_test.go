@@ -23,7 +23,7 @@ type refUnigram struct {
 	unkCost float32
 }
 
-func loadRef(t *testing.T, path string) *refUnigram {
+func loadRef(t testing.TB, path string) *refUnigram {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -305,4 +305,30 @@ func TestRealTokenizerMatchesTheMapTokenizer(t *testing.T) {
 		}
 	}
 	t.Logf("%d texts: identical token ids", len(texts))
+}
+
+// BenchmarkRealTokenizer compares the map tokenizer of T5 with the compact one
+// on a memory-sized text (QBIT_JAY_M4_MODEL: a model directory).
+func BenchmarkRealTokenizer(b *testing.B) {
+	dir := os.Getenv("QBIT_JAY_M4_MODEL")
+	if dir == "" {
+		b.Skip("set QBIT_JAY_M4_MODEL to a model directory")
+	}
+	path := filepath.Join(dir, TokenizerFile)
+	ref := loadRef(b, path)
+	compact, err := loadUnigramJSON(path, "real")
+	if err != nil {
+		b.Fatal(err)
+	}
+	text := strings.Repeat("The search index retries failed writes con espera exponencial y la caché de sesión se invalida tras el despliegue. ", 4)
+	b.Run("map", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			ref.encode(text)
+		}
+	})
+	b.Run("compact", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			compact.encode(text)
+		}
+	})
 }

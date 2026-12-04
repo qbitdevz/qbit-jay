@@ -341,8 +341,14 @@ func (u *unigram) encode(text string) []int {
 			continue
 		}
 		matched := false
+		h := fnvOffset
 		for l := 1; l <= u.maxRune && i+l <= n; l++ {
-			pid, ok := u.c.lookup(text[off[i]:off[i+l]])
+			// FNV-1a of text[off[i]:off[i+l]], extended by the one rune added.
+			for k := off[i+l-1]; k < off[i+l]; k++ {
+				h ^= uint32(text[k])
+				h *= fnvPrime
+			}
+			pid, ok := u.c.lookupHashed(h, text[off[i]:off[i+l]])
 			if !ok {
 				continue
 			}

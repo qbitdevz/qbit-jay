@@ -20,7 +20,7 @@ import (
 //
 //	header (72 bytes, little-endian)
 //	  0  magic "QJT1"
-//	  4  version 1
+//	  4  version 2
 //	  8  n          number of pieces (ids 0..n-1)
 //	  12 tableSize  slots of the hash table, a power of two
 //	  16 unk        id of the unknown piece
@@ -34,7 +34,8 @@ import (
 //	offsets  (n+1) x uint32 into the blob
 //	blob     the pieces' bytes
 //	padding  to a multiple of 4
-//	table    tableSize x uint32: id+1, 0 = empty (open addressing, FNV-1a, linear probing)
+//	table    tableSize x (uint32 id+1, uint32 hash): id+1 = 0 is empty (open addressing,
+//	         FNV-1a, linear probing; the stored hash saves comparing the text of a collision)
 //
 // The file is a cache of tokenizer.json, not a second source: it is keyed to the
 // install record's sha256 of the JSON, checked with a CRC, and rebuilt from the
@@ -47,7 +48,7 @@ const (
 	TokenizerCache = "tokenizer.bin"
 
 	compactMagic      = "QJT1"
-	compactVersion    = 1
+	compactVersion    = 2
 	compactHeaderSize = 72
 )
 
@@ -64,16 +65,21 @@ type compactVocab struct {
 	scores  []byte // n x float32
 	offsets []byte // (n+1) x uint32
 	blob    []byte
-	table   []byte // tableSize x uint32
+	table   []byte // tableSize x (id+1, hash)
 }
 
 func keyDigest(key string) [32]byte { return sha256.Sum256([]byte(key)) }
 
+const (
+	fnvOffset = uint32(2166136261)
+	fnvPrime  = uint32(16777619)
+)
+
 func fnv1a(s string) uint32 {
-	h := uint32(2166136261)
+	h := fnvOffset
 	for i := 0; i < len(s); i++ {
 		h ^= uint32(s[i])
-		h *= 16777619
+		h *= fnvPrime
 	}
 	return h
 }
@@ -101,7 +107,7 @@ func buildCompact(vocab []vocabEntry, unk int, key string) []byte {
 		tableSize <<= 1
 	}
 	padded := (blobLen + 3) &^ 3
-	total := compactHeaderSize + n*4 + (n+1)*4 + padded + tableSize*4
+	total := compactHeaderSize + n*4 + (n+1)*4 + padded + tableSize*8
 	b := make([]byte, total)
 	scores := b[compactHeaderSize:]
 	offsets := b[compactHeaderSize+n*4:]
@@ -117,9 +123,11 @@ func buildCompact(vocab []vocabEntry, unk int, key string) []byte {
 	binary.LittleEndian.PutUint32(offsets[n*4:], uint32(pos))
 	mask := uint32(tableSize - 1)
 	for piece, id := range final {
-		for h := fnv1a(piece) & mask; ; h = (h + 1) & mask {
-			if binary.LittleEndian.Uint32(table[h*4:]) == 0 {
-				binary.LittleEndian.PutUint32(table[h*4:], uint32(id)+1)
+		hash := fnv1a(piece)
+		for h := hash & mask; ; h = (h + 1) & mask {
+			if binary.LittleEndian.Uint32(table[h*8:]) == 0 {
+				binary.LittleEndian.PutUint32(table[h*8:], uint32(id)+1)
+				binary.LittleEndian.PutUint32(table[h*8+4:], hash)
 				break
 			}
 		}
@@ -156,7 +164,7 @@ func unigramFromCompact(b []byte, key string) (*unigram, error) {
 		return nil, errCompact
 	}
 	padded := (blobLen + 3) &^ 3
-	if len(b) != compactHeaderSize+n*4+(n+1)*4+padded+tableSize*4 {
+	if len(b) != compactHeaderSize+n*4+(n+1)*4+padded+tableSize*8 {
 		return nil, fmt.Errorf("%w: wrong size", errCompact)
 	}
 	if crc32.ChecksumIEEE(b[compactHeaderSize:]) != binary.LittleEndian.Uint32(b[32:]) {
@@ -180,11 +188,18 @@ func unigramFromCompact(b []byte, key string) (*unigram, error) {
 }
 
 // lookup returns the id of piece.
-func (c *compactVocab) lookup(piece string) (int32, bool) {
-	for h := fnv1a(piece) & c.mask; ; h = (h + 1) & c.mask {
-		v := binary.LittleEndian.Uint32(c.table[h*4:])
+func (c *compactVocab) lookup(piece string) (int32, bool) { return c.lookupHashed(fnv1a(piece), piece) }
+
+// lookupHashed is lookup for a caller that has the FNV-1a hash of piece already
+// (the tokenizer extends it one rune at a time).
+func (c *compactVocab) lookupHashed(hash uint32, piece string) (int32, bool) {
+	for h := hash & c.mask; ; h = (h + 1) & c.mask {
+		v := binary.LittleEndian.Uint32(c.table[h*8:])
 		if v == 0 {
 			return 0, false
+		}
+		if binary.LittleEndian.Uint32(c.table[h*8+4:]) != hash {
+			continue
 		}
 		id := int(v - 1)
 		lo := binary.LittleEndian.Uint32(c.offsets[id*4:])
