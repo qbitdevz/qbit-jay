@@ -363,3 +363,7 @@ The user chose to optimize and measure again. Vectors now live in a side table `
 | Real-memory recall, scoped (second set), unscoped | +9.2 (CI +6.0 to +12.8), +6.8 | unchanged, to the digit | T4's +14.8 still not reproduced |
 
 The save gate needed two more changes the measurement itself pointed to: the worker's passes after a save scanned the tables (a write transaction and 10,000 probes each), which showed as +20 % and then +11 % in two intermediate 20-round runs; a save now names the memory to embed. Token ids and vectors did not change with the compact tokenizer (3,010 texts identical on the real vocabulary, same digest for the reference texts, cosine against Python 0.99999991). The recommendation stands as in L6: opt-in, off by default; it now costs what the gates asked, and its real-memory gain is roughly +9 to +15 points scoped, +7 to +8 unscoped.
+
+### After the review (L11): the relevance floor
+
+Appended hits now need a cosine of at least 0.45 with the query, chosen on E2 only. It costs nothing on the synthetic sets and about half of the real-memory gain (scoped +9.2 to +4.0 points, unscoped +6.8 to +4.4, zero results 7.2 % to 4.0 %); the numbers above that quote +9.2 and +6.8 are the version without the floor. Detail in `docs/qbit/BASELINE.md`, "M4 fixes after review".
