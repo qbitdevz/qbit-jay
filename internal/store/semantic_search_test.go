@@ -246,11 +246,8 @@ func TestSemanticOneShotSearchScansTheDatabase(t *testing.T) {
 	if err := server.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var before int
 	pre := e.open(t, SemanticOff, false)
-	if err := pre.db.QueryRow(`SELECT COUNT(*) FROM observations WHERE embedding IS NOT NULL`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	before := vectorCount(t, pre)
 	_ = pre.Close()
 
 	s := e.open(t, SemanticAuto, false)
@@ -264,10 +261,7 @@ func TestSemanticOneShotSearchScansTheDatabase(t *testing.T) {
 	if len(got) != 5 || got[0].ID != m["literal"] || got[0].Match != "" || got[1].Match != MatchSemantic {
 		t.Fatalf("one-shot results %v", ids(got))
 	}
-	var after int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM observations WHERE embedding IS NOT NULL`).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
+	after := vectorCount(t, s)
 	if after != before {
 		t.Fatalf("a one-shot search wrote embeddings: %d -> %d", before, after)
 	}

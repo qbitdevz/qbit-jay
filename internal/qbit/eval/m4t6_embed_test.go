@@ -77,7 +77,7 @@ func TestM4T6Embed(t *testing.T) {
 		ready := m4WaitSemantic(t, l)
 		rss1, hwm := m4ProcMem()
 		var vecs, bytes int64
-		if err := l.RawDB().QueryRow(`SELECT COUNT(embedding), COALESCE(SUM(LENGTH(embedding)),0) FROM observations WHERE deleted_at IS NULL`).Scan(&vecs, &bytes); err != nil {
+		if err := l.RawDB().QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(v.vector)),0) FROM semantic_vectors v JOIN observations o ON o.id = v.observation_id WHERE o.deleted_at IS NULL`).Scan(&vecs, &bytes); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.Unsetenv("QBIT_JAY_SEMANTIC")

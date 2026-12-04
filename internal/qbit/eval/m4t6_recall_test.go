@@ -188,8 +188,11 @@ func t6Pending(db *sql.DB) (pending, total int, err error) {
 	if err != nil {
 		return
 	}
-	err = db.QueryRow(`SELECT COUNT(*) FROM observations WHERE deleted_at IS NULL
-		AND (embedding IS NULL OR embedding_created_at IS NOT updated_at)`).Scan(&pending)
+	err = db.QueryRow(`SELECT COUNT(*) FROM observations o LEFT JOIN semantic_vectors v ON v.observation_id = o.id
+		WHERE o.deleted_at IS NULL AND (v.observation_id IS NULL OR v.source_updated_at IS NOT o.updated_at)`).Scan(&pending)
+	if err != nil && strings.Contains(err.Error(), "no such table") {
+		pending, err = total, nil // the worker has not created the side table yet
+	}
 	return
 }
 

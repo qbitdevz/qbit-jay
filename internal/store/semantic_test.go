@@ -86,11 +86,37 @@ type embRow struct {
 func readEmb(t *testing.T, s *Store, id int64) embRow {
 	t.Helper()
 	var r embRow
-	if err := s.db.QueryRow(`SELECT embedding, embedding_model, embedding_created_at, updated_at FROM observations WHERE id = ?`, id).
-		Scan(&r.blob, &r.model, &r.created, &r.updated); err != nil {
+	query := `SELECT NULL, NULL, NULL, updated_at FROM observations WHERE id = ?`
+	if hasVectorTable(t, s) {
+		query = `SELECT v.vector, v.model, v.source_updated_at, o.updated_at FROM observations o
+			LEFT JOIN semantic_vectors v ON v.observation_id = o.id WHERE o.id = ?`
+	}
+	if err := s.db.QueryRow(query, id).Scan(&r.blob, &r.model, &r.created, &r.updated); err != nil {
 		t.Fatal(err)
 	}
 	return r
+}
+
+func hasVectorTable(t *testing.T, s *Store) bool {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'semantic_vectors'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n > 0
+}
+
+// vectorCount is the number of rows of the side table (0 when there is none).
+func vectorCount(t *testing.T, s *Store) int {
+	t.Helper()
+	if !hasVectorTable(t, s) {
+		return 0
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM semantic_vectors`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func captureLog(t *testing.T) *bytes.Buffer {
@@ -228,26 +254,28 @@ func TestSemanticVectorIsRefreshedWhenContentChanges(t *testing.T) {
 	}
 }
 
-// A value another tool left in the columns is not a vector of this model: it is
-// never read as one and the worker overwrites it.
-func TestSemanticForeignAndDamagedValuesAreReplaced(t *testing.T) {
+// Whatever another tool left in the reserved columns is not ours to read or
+// write; a damaged value in our own table is replaced.
+func TestSemanticForeignColumnsStayAndDamagedVectorsAreReplaced(t *testing.T) {
 	e := newSemEnv(t)
 	pre := e.open(t, SemanticOff, false)
 	foreign := addMem(t, pre, "proj", "Cache", "cache")
 	damaged := addMem(t, pre, "proj", "Retry", "retry")
-	if _, err := pre.db.Exec(`UPDATE observations SET embedding = ?, embedding_model = 'ollama:bge-m3', embedding_created_at = updated_at WHERE id = ?`,
-		[]byte(`{"version":1,"vector":[0.1,0.2]}`), foreign); err != nil {
+	foreignBlob := []byte(`{"version":1,"vector":[0.1,0.2]}`)
+	if _, err := pre.db.Exec(`UPDATE observations SET embedding = ?, embedding_model = 'ollama:bge-m3', embedding_created_at = updated_at WHERE id = ?`, foreignBlob, foreign); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pre.db.Exec(`UPDATE observations SET embedding = ?, embedding_model = ?, embedding_created_at = updated_at WHERE id = ?`,
-		[]byte("QJV1 truncated"), e.model, damaged); err != nil {
+	if _, err := pre.db.Exec(semanticVectorsDDL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pre.db.Exec(`INSERT INTO semantic_vectors(observation_id, model, source_updated_at, vector) SELECT id, ?, updated_at, ? FROM observations WHERE id = ?`,
+		e.model, []byte("QJV1 truncated"), damaged); err != nil {
 		t.Fatal(err)
 	}
 	if err := pre.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s := e.open(t, SemanticAuto, true)
-	// A damaged value counts as fresh by its columns, so wait for it to decode.
 	deadline := time.Now().Add(10 * time.Second)
 	for _, id := range []int64{foreign, damaged} {
 		for {
@@ -257,12 +285,20 @@ func TestSemanticForeignAndDamagedValuesAreReplaced(t *testing.T) {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("#%d not replaced: %v %+v", id, err, r.model)
+				t.Fatalf("#%d not embedded: %v %+v", id, err, r.model)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
 	waitFresh(t, s, e.model)
+	var model sql.NullString
+	var blob []byte
+	if err := s.db.QueryRow(`SELECT embedding_model, embedding FROM observations WHERE id = ?`, foreign).Scan(&model, &blob); err != nil {
+		t.Fatal(err)
+	}
+	if model.String != "ollama:bge-m3" || !bytes.Equal(blob, foreignBlob) {
+		t.Fatalf("the reserved columns of another tool were touched: %q %q", model.String, blob)
+	}
 }
 
 func TestSemanticAutoWithoutModelBehavesAsOffAndSaysSoOnce(t *testing.T) {

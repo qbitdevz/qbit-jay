@@ -1,0 +1,184 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
+)
+
+// M4 L9: the vectors live in a table of their own, not in the memory's row.
+
+// ftsDigest hashes every block of the full-text index: any write that touches
+// the indexed columns of an observation changes it.
+func ftsDigest(t *testing.T, s *Store) string {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT id, block FROM observations_fts_data ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	h := sha256.New()
+	for rows.Next() {
+		var id int64
+		var b []byte
+		if err := rows.Scan(&id, &b); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(h, "%d:", id)
+		h.Write(b)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func rowsDump(t *testing.T, s *Store) string {
+	t.Helper()
+	var out sql.NullString
+	if err := s.db.QueryRow(`SELECT group_concat(id || '|' || title || '|' || content || '|' || updated_at, ';') FROM (SELECT * FROM observations ORDER BY id)`).Scan(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out.String
+}
+
+func TestSemanticVectorWritesNeverTouchTheMemoryRowOrTheTextIndex(t *testing.T) {
+	e := newSemEnv(t)
+	pre := e.open(t, SemanticOff, false)
+	for i := 0; i < 12; i++ {
+		addMem(t, pre, "proj", fmt.Sprintf("Cache %d", i), "cache invalidation despliegue")
+	}
+	rowsBefore, before := rowsDump(t, pre), ftsDigest(t, pre)
+	if err := pre.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := e.open(t, SemanticAuto, true)
+	waitFresh(t, s, e.model)
+	if n := vectorCount(t, s); n != 12 {
+		t.Fatalf("%d vectors", n)
+	}
+	var reserved int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM observations WHERE embedding IS NOT NULL OR embedding_model IS NOT NULL OR embedding_created_at IS NOT NULL`).Scan(&reserved); err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 0 {
+		t.Fatalf("%d memories had their reserved embedding columns written", reserved)
+	}
+	if rowsDump(t, s) != rowsBefore {
+		t.Fatal("embedding changed a memory row")
+	}
+	if ftsDigest(t, s) != before {
+		t.Fatal("embedding wrote to the full-text index")
+	}
+}
+
+func TestSemanticModeOffAndNoModelCreateNoTable(t *testing.T) {
+	captureLog(t)
+	e := newSemEnv(t)
+	noModel := e.config(SemanticAuto, true)
+	noModel.SemanticDir = t.TempDir()
+	for name, cfg := range map[string]Config{"off": e.config(SemanticOff, true), "no model": noModel} {
+		s, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addMem(t, s, "proj", "Cache "+name, "cache "+name)
+		time.Sleep(50 * time.Millisecond)
+		if hasVectorTable(t, s) {
+			t.Fatalf("%s: the side table exists", name)
+		}
+		_ = s.Close()
+	}
+	// A one-shot search never creates it either.
+	s := e.open(t, SemanticAuto, false)
+	if _, err := s.SearchContext(context.Background(), "invalidar", SearchOptions{Project: "proj", Limit: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if hasVectorTable(t, s) {
+		t.Fatal("a one-shot search created the side table")
+	}
+	if fresh, live, err := s.SemanticCounts(context.Background(), e.model); err != nil || fresh != 0 || live != 2 {
+		t.Fatalf("counts without a table: %d %d %v", fresh, live, err)
+	}
+}
+
+// What T5 wrote into the reserved columns moves to the side table and the
+// columns are emptied; another tool's values stay where they are.
+func TestSemanticMigratesTheColumnsT5Wrote(t *testing.T) {
+	e := newSemEnv(t)
+	pre := e.open(t, SemanticOff, false)
+	t5 := addMem(t, pre, "proj", "Cache", "cache")
+	other := addMem(t, pre, "proj", "Retry", "retry")
+	gone := addMem(t, pre, "proj", "Old", "tabla")
+	// A unit vector the real embedding is not, so that keeping it (fresh) can
+	// be told from computing it again.
+	marker := make([]float32, fakeDim)
+	marker[7] = 1
+	blob := semantic.EncodeVector(marker)
+	for _, id := range []int64{t5, gone} {
+		if _, err := pre.db.Exec(`UPDATE observations SET embedding = ?, embedding_model = ?, embedding_created_at = updated_at WHERE id = ?`, blob, e.model, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pre.db.Exec(`UPDATE observations SET embedding = ?, embedding_model = 'ollama:x', embedding_created_at = 'x' WHERE id = ?`, []byte("other tool"), other); err != nil {
+		t.Fatal(err)
+	}
+	if err := pre.DeleteObservation(gone, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := pre.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := e.open(t, SemanticAuto, true)
+	waitFresh(t, s, e.model)
+	r := readEmb(t, s, t5)
+	if !bytes.Equal(r.blob, blob) || r.created.String != r.updated {
+		t.Fatalf("the T5 vector was not moved as it was: %v %+v", r.blob, r)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM observations WHERE embedding_model LIKE 'qbit:%' OR (id = ? AND embedding IS NOT NULL)`, t5).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the columns were not emptied: %d %v", n, err)
+	}
+	var model sql.NullString
+	var other2 []byte
+	if err := s.db.QueryRow(`SELECT embedding_model, embedding FROM observations WHERE id = ?`, other).Scan(&model, &other2); err != nil {
+		t.Fatal(err)
+	}
+	if model.String != "ollama:x" || string(other2) != "other tool" {
+		t.Fatalf("another tool's columns were touched: %q %q", model.String, other2)
+	}
+	if g := readEmb(t, s, gone); g.blob != nil {
+		t.Fatal("a deleted memory kept its vector")
+	}
+}
+
+func TestSemanticDropsTheVectorsOfDeletedMemories(t *testing.T) {
+	e := newSemEnv(t)
+	s := e.open(t, SemanticAuto, true)
+	soft := addMem(t, s, "proj", "Soft", "cache")
+	hard := addMem(t, s, "proj", "Hard", "retry")
+	keep := addMem(t, s, "proj", "Keep", "deploy")
+	waitFresh(t, s, e.model)
+	if err := s.DeleteObservation(soft, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteObservation(hard, true); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for vectorCount(t, s) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d vectors left", vectorCount(t, s))
+		}
+		s.semanticKick()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if readEmb(t, s, keep).blob == nil {
+		t.Fatal("the live memory lost its vector")
+	}
+}

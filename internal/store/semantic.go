@@ -15,20 +15,29 @@ import (
 	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic"
 )
 
-// M4 (S8): embeddings in the reserved `embedding`, `embedding_model` and
-// `embedding_created_at` columns, computed off the request path.
+// M4 (S8, L9): embeddings in a table of their own, computed off the request path.
 //
-//   - embedding: the vector (semantic.EncodeVector: header + float32), of the
-//     memory's title, a newline and its first 20,000 characters of content;
-//   - embedding_model: "qbit:<model>@<sha prefix>" (Record.ModelID). Any other
-//     value (NULL, or what another tool wrote there, such as an Engram JSON
-//     cache imported with the database) is not a vector of this model: it is
-//     never read as one, and the worker overwrites it;
-//   - embedding_created_at: the `updated_at` the vector was computed from. A
-//     row is fresh when it equals the row's updated_at, so an edit (which sets
-//     updated_at) makes the vector stale exactly, with no clock comparison, and
-//     the write is a compare-and-set on it: an edit that lands while a vector
+//	semantic_vectors(observation_id INTEGER PRIMARY KEY, model TEXT, source_updated_at TEXT, vector BLOB)
+//
+//   - vector: semantic.EncodeVector (header + float32) of the memory's title, a
+//     newline and its first 20,000 characters of content;
+//   - model: "qbit:<model>@<sha prefix>" (Record.ModelID); a row of another model
+//     is stale and is overwritten, never read;
+//   - source_updated_at: the `updated_at` of the memory the vector was computed
+//     from. A vector is fresh when it equals the row's updated_at, so an edit
+//     (which sets updated_at) makes it stale exactly, with no clock comparison,
+//     and the write is a compare-and-set on it: an edit that lands while a vector
 //     is being computed wins, and the row is simply embedded again.
+//
+// Why a side table and not the columns upstream reserved in `observations`
+// (decision L9, after the T6 gates): a vector written into the memory's row
+// widens every row and its UPDATE fires the full-text triggers (delete and
+// insert of the FTS row), which together made search, context and save slower
+// even with the mode off. The table is created by the worker when it first runs
+// (an additive CREATE TABLE IF NOT EXISTS: with the mode off, or no model, the
+// database is not touched), has no trigger, and the reserved columns of
+// `observations` are never written. A vector T5 wrote into them is moved here
+// and the columns emptied; whatever another tool left there is left alone.
 //
 // The worker runs only in the long-running servers (Config.SemanticBackground).
 // It has its own SQLite connection, because the store's pool is one connection
@@ -41,12 +50,12 @@ import (
 // type and the vector), built and refreshed by the worker; it is bounded
 // (semanticMaxVectors, the newest memories win) and never read from the
 // database on the search path. A one-shot `qbit-jay search` has no worker: it
-// scans the rows that match the filters, straight from the database.
+// scans the rows that match the filters, straight from the side table.
 
 // Embedder is the embedding model the store uses; *semantic.Model is the
 // production one. Encode must be safe for concurrent use.
 type Embedder interface {
-	// ID is the value written to embedding_model next to every vector.
+	// ID is the model identity stored next to every vector.
 	ID() string
 	Dim() int
 	// Encode returns the normalized vector of text, or the zero vector when it
@@ -208,7 +217,10 @@ func (r *semanticRuntime) run() {
 	tick := time.NewTicker(semanticScanEvery)
 	defer tick.Stop()
 	for {
-		retry := r.drain(conn, emb)
+		retry := !r.housekeeping(conn)
+		if !retry {
+			retry = r.drain(conn, emb)
+		}
 		if r.syncIndex(conn, emb) {
 			continue // damaged vectors were cleared: embed those rows now
 		}
@@ -293,10 +305,11 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 func (r *semanticRuntime) pending(conn *sql.Conn, modelID string, after int64) ([]pendingRow, error) {
-	rs, err := conn.QueryContext(r.ctx, `SELECT id, title, substr(content, 1, ?), updated_at FROM observations
-		WHERE id > ? AND deleted_at IS NULL
-		  AND (embedding IS NULL OR embedding_model IS NOT ? OR embedding_created_at IS NOT updated_at)
-		ORDER BY id LIMIT ?`, semanticMaxChars, after, modelID, semanticBatch)
+	rs, err := conn.QueryContext(r.ctx, `SELECT o.id, o.title, substr(o.content, 1, ?), o.updated_at
+		FROM observations o LEFT JOIN semantic_vectors v ON v.observation_id = o.id
+		WHERE o.id > ? AND o.deleted_at IS NULL
+		  AND (v.observation_id IS NULL OR v.model IS NOT ? OR v.source_updated_at IS NOT o.updated_at)
+		ORDER BY o.id LIMIT ?`, semanticMaxChars, after, modelID, semanticBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -323,8 +336,9 @@ func (r *semanticRuntime) write(conn *sql.Conn, modelID string, rows []pendingRo
 	}
 	defer func() { _ = tx.Rollback() }()
 	for i, row := range rows {
-		if _, err := tx.ExecContext(r.ctx, `UPDATE observations SET embedding = ?, embedding_model = ?, embedding_created_at = ?
-			WHERE id = ? AND updated_at IS ? AND deleted_at IS NULL`, vecs[i], modelID, row.updatedAt, row.id, row.updatedAt); err != nil {
+		if _, err := tx.ExecContext(r.ctx, `INSERT OR REPLACE INTO semantic_vectors(observation_id, model, source_updated_at, vector)
+			SELECT id, ?, updated_at, ? FROM observations WHERE id = ? AND updated_at IS ? AND deleted_at IS NULL`,
+			modelID, vecs[i], row.id, row.updatedAt); err != nil {
 			return err
 		}
 	}
@@ -359,8 +373,9 @@ func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool)
 			oldAt[e.id] = i
 		}
 	}
-	rs, err := conn.QueryContext(r.ctx, `SELECT id, ifnull(embedding_created_at, ''), ifnull(LOWER(project), ''), ifnull(scope, ''), ifnull(org, ''), ifnull(type, '')
-		FROM observations WHERE deleted_at IS NULL AND embedding_model = ? ORDER BY id DESC LIMIT ?`, emb.ID(), semanticMaxVectors+1)
+	rs, err := conn.QueryContext(r.ctx, `SELECT v.observation_id, ifnull(v.source_updated_at, ''), ifnull(LOWER(o.project), ''), ifnull(o.scope, ''), ifnull(o.org, ''), ifnull(o.type, '')
+		FROM semantic_vectors v JOIN observations o ON o.id = v.observation_id
+		WHERE o.deleted_at IS NULL AND v.model = ? ORDER BY v.observation_id DESC LIMIT ?`, emb.ID(), semanticMaxVectors+1)
 	if err != nil {
 		if r.ctx.Err() == nil {
 			semanticLogf("[qbit-jay] semantic search: refreshing the index failed: %v", err)
@@ -434,7 +449,7 @@ func (r *semanticRuntime) loadVectors(conn *sql.Conn, ids []int64, dim int) (map
 		n := min(len(ids), 200)
 		in, args := inList(ids[:n])
 		ids = ids[n:]
-		rs, err := conn.QueryContext(r.ctx, `SELECT id, embedding FROM observations WHERE id IN `+in, args...)
+		rs, err := conn.QueryContext(r.ctx, `SELECT observation_id, vector FROM semantic_vectors WHERE observation_id IN `+in, args...)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -461,7 +476,7 @@ func (r *semanticRuntime) loadVectors(conn *sql.Conn, ids []int64, dim int) (map
 	return out, bad, nil
 }
 
-// clearBad empties the embedding of rows that claim this model but hold no
+// clearBad deletes the rows of the side table that claim this model but hold no
 // vector of it, so that the next pass embeds them.
 func (r *semanticRuntime) clearBad(conn *sql.Conn, modelID string, bad map[int64]bool) {
 	ids := make([]int64, 0, len(bad))
@@ -470,8 +485,7 @@ func (r *semanticRuntime) clearBad(conn *sql.Conn, modelID string, bad map[int64
 	}
 	in, args := inList(ids)
 	args = append(args, modelID)
-	if _, err := conn.ExecContext(r.ctx, `UPDATE observations SET embedding = NULL, embedding_model = NULL, embedding_created_at = NULL
-		WHERE id IN `+in+` AND embedding_model = ?`, args...); err != nil && r.ctx.Err() == nil {
+	if _, err := conn.ExecContext(r.ctx, `DELETE FROM semantic_vectors WHERE observation_id IN `+in+` AND model = ?`, args...); err != nil && r.ctx.Err() == nil {
 		semanticLogf("[qbit-jay] semantic search: clearing damaged vectors failed: %v", err)
 	}
 }
@@ -533,11 +547,15 @@ func (r *semanticRuntime) neighbors(ctx context.Context, query string, opts Sear
 // scanDatabase scores the matching rows straight from the database, in O(k)
 // memory: what a one-shot search does, with no worker and no index.
 func (r *semanticRuntime) scanDatabase(ctx context.Context, emb Embedder, q []float32, f semanticFilter, top *semantic.TopK) error {
-	sqlQ := `SELECT o.id, o.embedding FROM observations o WHERE o.deleted_at IS NULL AND o.embedding_model = ?`
+	sqlQ := `SELECT v.observation_id, v.vector FROM semantic_vectors v JOIN observations o ON o.id = v.observation_id
+		WHERE o.deleted_at IS NULL AND v.model = ?`
 	args := []any{emb.ID()}
 	where, wargs := f.sql()
 	rs, err := r.s.db.QueryContext(ctx, sqlQ+where, append(args, wargs...)...)
 	if err != nil {
+		if isNoVectorTable(err) {
+			return nil // no worker ever ran here: nothing is embedded
+		}
 		return err
 	}
 	defer func() { _ = rs.Close() }()
@@ -577,14 +595,4 @@ func (f semanticFilter) sql() (string, []any) {
 		args = append(args, f.org)
 	}
 	return b.String(), args
-}
-
-// SemanticCounts reports how many live memories hold a fresh vector of the
-// given model (embedding_model equal and embedding_created_at equal to
-// updated_at) out of how many live memories there are.
-func (s *Store) SemanticCounts(ctx context.Context, modelID string) (fresh, live int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT
-		COALESCE(SUM(CASE WHEN embedding IS NOT NULL AND embedding_model = ? AND embedding_created_at IS updated_at THEN 1 ELSE 0 END), 0),
-		COUNT(*) FROM observations WHERE deleted_at IS NULL`, modelID).Scan(&fresh, &live)
-	return fresh, live, err
 }

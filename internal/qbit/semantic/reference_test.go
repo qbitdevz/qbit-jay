@@ -1,7 +1,11 @@
 package semantic_test
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,4 +110,34 @@ func TestRealModelMatchesPythonReference(t *testing.T) {
 		}
 	}
 	t.Logf("%d texts, minimum cosine(go, python) = %.8f", len(texts), minCos)
+}
+
+// realDigestBefore is the sha256 over the float32 bits of Encode for every
+// reference text, computed with the map-based tokenizer of T5 before the compact
+// tokenizer replaced it: the vectors are bit-identical, so the token ids are.
+const realDigestBefore = "6689f531a7c9967974247c1eacca5f4fe6edb0bfe8f18cbb0fd3ed08f9ed1863"
+
+// TestRealModelDigest needs only QBIT_JAY_M4_MODEL (a model directory with an
+// install record, e.g. the one `semantic install` wrote).
+func TestRealModelDigest(t *testing.T) {
+	dir := os.Getenv("QBIT_JAY_M4_MODEL")
+	if dir == "" {
+		t.Skip("set QBIT_JAY_M4_MODEL to an installed model directory")
+	}
+	m, err := semantic.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	h := sha256.New()
+	for _, text := range referenceTexts() {
+		for _, x := range m.Encode(text) {
+			_ = binary.Write(h, binary.LittleEndian, math.Float32bits(x))
+		}
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	t.Logf("digest %s", got)
+	if realDigestBefore != "" && got != realDigestBefore {
+		t.Fatalf("vectors changed: digest %s, want %s", got, realDigestBefore)
+	}
 }
