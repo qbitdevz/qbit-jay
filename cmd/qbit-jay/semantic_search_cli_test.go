@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/qbitdevz/qbit-jay/internal/qbit/semantic/semantictest"
 	"github.com/qbitdevz/qbit-jay/internal/store"
 )
 
@@ -17,7 +16,7 @@ import (
 func TestCmdSearchSemanticOffAndAuto(t *testing.T) {
 	cfg := testConfig(t)
 	model := filepath.Join(t.TempDir(), "model")
-	id := semantictest.WriteModel(t, model).ModelID()
+	id := fakeModel(t, model).ModelID()
 	cfg.SemanticDir = model
 
 	// Seed with the feature off, then let a server-mode store embed.

@@ -217,6 +217,3 @@ func fakeModel(t testing.TB, dir string) semantic.Record {
 	}
 	return rec
 }
-
-// fakeDim is the dimension of the fake model.
-const fakeDim = 8
