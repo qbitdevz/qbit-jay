@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -71,7 +72,14 @@ type InstallOptions struct {
 	Progress io.Writer
 	// Force downloads and verifies again even when the same model is installed.
 	Force bool
+	// IdleTimeout aborts a download that receives no byte for this long (not an
+	// overall limit: the weights are 512 MB). Zero means 60 s.
+	IdleTimeout time.Duration
 }
+
+// renameFile is os.Rename; tests replace it to simulate a file that cannot be
+// replaced (on Windows, the weights held open by a running mcp or serve).
+var renameFile = os.Rename
 
 func (o InstallOptions) logf(format string, args ...any) {
 	if o.Progress != nil {
@@ -113,40 +121,76 @@ func Install(ctx context.Context, dir string, m Manifest, opt InstallOptions) (R
 		client = defaultClient()
 	}
 	opt.logf("Installing %s (%s), license: %s", m.Name, m.Source, m.License)
-	var parts []string
-	cleanup := func() {
-		for _, p := range parts {
-			_ = os.Remove(p)
-		}
-	}
+	// A verified .part file is kept when the swap below fails, so that a retry
+	// does not download 512 MB again.
 	for _, f := range m.Files {
 		part := filepath.Join(dir, f.Name+".part")
-		parts = append(parts, part)
+		if partMatches(part, f) {
+			opt.logf("Reusing the verified download of %s", f.Name)
+			continue
+		}
 		opt.logf("Downloading %s (%d bytes) ...", f.Name, f.Size)
-		if err := download(ctx, client, f, part); err != nil {
-			cleanup()
+		if err := download(ctx, client, f, part, opt.idle()); err != nil {
+			// A failed download leaves nothing behind (as before); the verified
+			// files are kept only when the swap, not the download, fails.
+			for _, g := range m.Files {
+				_ = os.Remove(filepath.Join(dir, g.Name+".part"))
+			}
 			return Record{}, false, fmt.Errorf("%s: %w", f.Name, err)
 		}
 		opt.logf("Verified %s sha256 %s", f.Name, f.SHA256)
 	}
-	// Everything matches the pin: put the files in place and write the record
-	// last, so that an interruption leaves "not installed", never a half model.
-	_ = os.Remove(filepath.Join(dir, RecordName))
+	// Everything matches the pin. Put the files in place so that a failure at any
+	// step leaves the previous install valid: each current file is first moved to
+	// <name>.old, then the new one to <name>; on a failure the moves are undone
+	// and the downloads stay for a retry. (On Windows a running mcp or serve holds
+	// the weights open, and moving them fails here, before anything changed.) The
+	// record of the previous install is replaced last.
 	rec := Record{Name: m.Name, Revision: m.Revision, License: m.License, Source: m.Source, InstalledAt: time.Now().UTC().Format(time.RFC3339)}
-	for _, f := range m.Files {
-		if err := os.Rename(filepath.Join(dir, f.Name+".part"), filepath.Join(dir, f.Name)); err != nil {
-			cleanup()
-			return Record{}, false, err
+	var movedOld, placed []string
+	rollback := func() {
+		// Our own new files go back to .part (the download is kept); the old ones
+		// come back from .old. These moves are not the ones that can be blocked.
+		for _, name := range placed {
+			_ = os.Rename(filepath.Join(dir, name), filepath.Join(dir, name+".part"))
 		}
+		for _, name := range movedOld {
+			_ = os.Rename(filepath.Join(dir, name+".old"), filepath.Join(dir, name))
+		}
+	}
+	swapErr := func(err error) error {
+		rollback()
+		return fmt.Errorf("cannot replace the installed model (%w); the previous install is untouched and the verified download is kept: stop any running `qbit-jay mcp`/`serve` and run the command again", err)
+	}
+	for _, f := range m.Files {
+		cur := filepath.Join(dir, f.Name)
+		if _, err := os.Stat(cur); err == nil {
+			_ = os.Remove(cur + ".old")
+			if err := renameFile(cur, cur+".old"); err != nil {
+				return Record{}, false, swapErr(err)
+			}
+			movedOld = append(movedOld, f.Name)
+		}
+	}
+	for _, f := range m.Files {
+		if err := renameFile(filepath.Join(dir, f.Name+".part"), filepath.Join(dir, f.Name)); err != nil {
+			return Record{}, false, swapErr(err)
+		}
+		placed = append(placed, f.Name)
 		rec.Files = append(rec.Files, RecordFile{Name: f.Name, SHA256: f.SHA256, Size: f.Size})
 	}
 	notice := fmt.Sprintf("Model: %s\nRevision: %s\nSource: %s\nLicense: %s\n\nDownloaded by `qbit-jay semantic install`; the files are the model authors' work and keep their license.\n",
 		m.Name, m.Revision, m.Source, m.License)
 	if err := os.WriteFile(filepath.Join(dir, "NOTICE.txt"), []byte(notice), 0o644); err != nil {
-		return Record{}, false, err
+		return Record{}, false, swapErr(err)
 	}
 	if err := WriteRecord(dir, rec); err != nil {
+		// The new files are named in no record: put the old ones back.
+		rollback()
 		return Record{}, false, err
+	}
+	for _, name := range movedOld {
+		_ = os.Remove(filepath.Join(dir, name+".old"))
 	}
 	// Prepare the compact tokenizer now (about a second) so that no search pays
 	// for it; if it cannot be written, the first open builds it.
@@ -175,7 +219,22 @@ func sameModel(rec Record, m Manifest) bool {
 
 // download fetches f to path, refusing more bytes than the pinned size and any
 // content whose size or sha256 differs from the pin.
-func download(ctx context.Context, client *http.Client, f File, path string) error {
+func download(parent context.Context, client *http.Client, f File, path string, idle time.Duration) error {
+	// The limit is on silence, not on the total: every read that returns bytes
+	// pushes the deadline back, so a slow but live 512 MB download completes.
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	var stalled atomic.Bool
+	watchdog := time.AfterFunc(idle, func() { stalled.Store(true); cancel() })
+	defer watchdog.Stop()
+	err := downloadTo(ctx, client, f, path, func() { watchdog.Reset(idle) })
+	if err != nil && stalled.Load() && parent.Err() == nil {
+		return fmt.Errorf("the download stalled: no data for %s (check the connection and run the command again)", idle)
+	}
+	return err
+}
+
+func downloadTo(ctx context.Context, client *http.Client, f File, path string, beat func()) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
 	if err != nil {
 		return err
@@ -193,7 +252,7 @@ func download(ctx context.Context, client *http.Client, f File, path string) err
 		return err
 	}
 	sum := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(out, sum), io.LimitReader(resp.Body, f.Size+1))
+	n, copyErr := io.Copy(io.MultiWriter(out, sum, beatWriter(beat)), io.LimitReader(resp.Body, f.Size+1))
 	if closeErr := out.Close(); copyErr == nil {
 		copyErr = closeErr
 	}
@@ -207,6 +266,27 @@ func download(ctx context.Context, client *http.Client, f File, path string) err
 		return fmt.Errorf("sha256 %s does not match the pin %s", got, f.SHA256)
 	}
 	return nil
+}
+
+type beatWriter func()
+
+func (b beatWriter) Write(p []byte) (int, error) { b(); return len(p), nil }
+
+func (o InstallOptions) idle() time.Duration {
+	if o.IdleTimeout > 0 {
+		return o.IdleTimeout
+	}
+	return 60 * time.Second
+}
+
+// partMatches reports whether path is a complete, verified download of f.
+func partMatches(path string, f File) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != f.Size {
+		return false
+	}
+	got, err := fileSHA256(path)
+	return err == nil && got == f.SHA256
 }
 
 // Status is the state of the model directory.
