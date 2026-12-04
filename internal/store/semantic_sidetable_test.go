@@ -182,3 +182,55 @@ func TestSemanticDropsTheVectorsOfDeletedMemories(t *testing.T) {
 		t.Fatal("the live memory lost its vector")
 	}
 }
+
+// With the mode off, a database that holds vectors answers exactly like the same
+// database without them: search, context and what a save stores. (Their speed
+// is the 8-round diagnostic of docs/qbit/BASELINE.md, "side table".)
+func TestSemanticOffOnADatabaseWithVectorsBehavesAsWithout(t *testing.T) {
+	e := newSemEnv(t)
+	seed := e.open(t, SemanticOff, false)
+	for i, title := range []string{"Invalidar entradas", "Cache invalidation", "Guardar en caché", "Retry backoff", "Database note", "Deploy release"} {
+		addMem(t, seed, "proj", title, fmt.Sprintf("content %d cache retry deploy", i))
+	}
+	observe := func(s *Store) string {
+		var out string
+		for _, q := range []string{"invalidar", "cache", "retry", "nothing at all", "deploy release"} {
+			rs, err := s.SearchContext(context.Background(), q, SearchOptions{Project: "proj", Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out += fmt.Sprintf("%s:%v;", q, ids(rs))
+			ps, err := s.SearchPreviewsContext(context.Background(), q, SearchOptions{Project: "proj", Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out += fmt.Sprintf("%v;", previewIDs(ps))
+		}
+		ctx, err := s.FormatContext("proj", "project")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out + rowsDump(t, s) + ctx
+	}
+	without := observe(seed)
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bg := e.open(t, SemanticAuto, true)
+	waitFresh(t, bg, e.model)
+	if err := bg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	off := e.open(t, SemanticOff, true)
+	if vectorCount(t, off) != 6 {
+		t.Fatalf("%d vectors in the database", vectorCount(t, off))
+	}
+	if got := observe(off); got != without {
+		t.Fatalf("a database with vectors answers differently with the mode off:\n%s\nvs\n%s", got, without)
+	}
+	// A save with the mode off stores a row and no vector.
+	id := addMem(t, off, "proj", "Fresh note", "written with the mode off")
+	if readEmb(t, off, id).blob != nil || vectorCount(t, off) != 6 {
+		t.Fatal("a save with the mode off wrote a vector")
+	}
+}
