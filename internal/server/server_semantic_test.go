@@ -23,6 +23,7 @@ func openSemanticStore(t *testing.T, data, model string, mut func(*store.Config)
 		t.Fatal(err)
 	}
 	cfg.DataDir, cfg.SemanticDir = data, model
+	cfg.SemanticMinCosine = -1 // the fake model's vectors are arbitrary: no relevance floor
 	if mut != nil {
 		mut(&cfg)
 	}

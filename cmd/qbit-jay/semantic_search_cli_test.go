@@ -83,6 +83,7 @@ func TestCmdSearchSemanticOffAndAuto(t *testing.T) {
 	t.Setenv("QBIT_JAY_SEMANTIC", "auto")
 	c := applySemanticEnv(cfg, "search")
 	c.SemanticDir = model
+	c.SemanticMinCosine = -1 // the fake model's vectors are arbitrary: no relevance floor
 	on := search(c)
 	for _, want := range []string{"Found 3 memories", "Invalidar entradas", "Cache invalidation", "| match: semantic"} {
 		if !strings.Contains(on, want) {

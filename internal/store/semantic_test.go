@@ -33,7 +33,10 @@ func newSemEnv(t *testing.T) semEnv {
 
 func (e semEnv) config(mode SemanticMode, background bool) Config {
 	return Config{DataDir: e.data, MaxObservationLength: 50000, MaxSearchResults: 20, MaxContextResults: 20,
-		Semantic: mode, SemanticDir: e.dir, SemanticBackground: background}
+		Semantic: mode, SemanticDir: e.dir, SemanticBackground: background,
+		// The fake model's vectors are arbitrary: no relevance floor in these tests
+		// (the floor has its own).
+		SemanticMinCosine: -1}
 }
 
 func (e semEnv) open(t *testing.T, mode SemanticMode, background bool) *Store {

@@ -37,6 +37,7 @@ func (w semWorld) open(t *testing.T, mut func(*store.Config)) *store.Store {
 	cfg.DataDir = w.data
 	cfg.SearchExpand = store.SearchExpandAuto
 	cfg.SemanticDir = w.model
+	cfg.SemanticMinCosine = -1 // the fake model's vectors are arbitrary: no relevance floor
 	if mut != nil {
 		mut(&cfg)
 	}
