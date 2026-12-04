@@ -480,12 +480,19 @@ func TestM4Quality(t *testing.T) {
 	if storage == "" {
 		storage = "f32"
 	}
-	model := m4LoadModel(t, storage)
-	defer func() { _ = model.Close() }()
 	lex := m4Lex(t)
 	c, sets := m4Sets(t)
-	emb, took := m4Embed(t, model, c, string(storage))
-	fmt.Printf("\nmodel %s (%s), dim %d, embedded %d memories in %v (16 workers)\n", model.Name, storage, model.Dim, len(c.Memories), took)
+	var emb *m4Emb
+	if dir := os.Getenv("QBIT_JAY_M4_VECS"); dir != "" {
+		emb = m4FromVecs(t, dir, c)
+		fmt.Printf("\nprecomputed vectors from %s, dim %d\n", dir, len(emb.vecs[0]))
+	} else {
+		model := m4LoadModel(t, storage)
+		defer func() { _ = model.Close() }()
+		var took time.Duration
+		emb, took = m4Embed(t, model, c, string(storage))
+		fmt.Printf("\nmodel %s (%s), dim %d, embedded %d memories in %v (16 workers)\n", model.Name, storage, model.Dim, len(c.Memories), took)
+	}
 
 	prep := map[string]m4Prep{}
 	byName := map[string]m4Set{}
@@ -627,6 +634,46 @@ func TestM4Quality(t *testing.T) {
 		}
 	}
 	_ = strconv.Itoa
+
+	// Diagnostic, not a product feature: es→en queries ranked against the English
+	// memories of the project only (the memory language is ground truth), to see
+	// whether a model's cross-language signal is there but outranked by Spanish
+	// memories of the same topic.
+	fmt.Println("\n### diagnostic: es→en recall@5 by embeddings only, all memories of the project against English memories only")
+	fmt.Println("\n| set | queries | all memories | English memories only |\n| --- | --- | --- | --- |")
+	for _, s := range sets {
+		byKey := map[string]Memory{}
+		for _, m := range c.Memories {
+			byKey[m.Key] = m
+		}
+		n, hitAll, hitEN := 0, 0, 0
+		for qi, q := range s.f.Queries {
+			m := byKey[q.Mem]
+			if q.Lang != "es" || m.Lang != "en" {
+				continue
+			}
+			n++
+			qv := emb.enc(q.Query)
+			for _, id := range prep[s.name].embIdx[qi][:min(5, len(prep[s.name].embIdx[qi]))] {
+				if id == m.Index {
+					hitAll++
+				}
+			}
+			var en []int
+			for _, i := range emb.byProj[m.Project] {
+				if c.Memories[i].Lang == "en" {
+					en = append(en, i)
+				}
+			}
+			sort.Slice(en, func(a, b int) bool { return Dot(qv, emb.vecs[en[a]]) > Dot(qv, emb.vecs[en[b]]) })
+			for _, id := range en[:5] {
+				if id == m.Index {
+					hitEN++
+				}
+			}
+		}
+		fmt.Printf("| %s | %d | %.1f %% | %.1f %% |\n", s.name, n, 100*float64(hitAll)/float64(n), 100*float64(hitEN)/float64(n))
+	}
 }
 
 // ---- reference check against the Python model2vec ----

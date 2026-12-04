@@ -279,6 +279,14 @@ func TestM4Twins(t *testing.T) {
 		return 2 * r.CandRecall * r.CandPrecision / (r.CandRecall + r.CandPrecision)
 	}
 	thetas := []float32{0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9}
+	if v := os.Getenv("QBIT_JAY_M4_FLOORS"); v != "" { // another model has another cosine range
+		thetas = nil
+		for _, f := range strings.Split(v, ",") {
+			if x, err := strconv.ParseFloat(f, 32); err == nil {
+				thetas = append(thetas, float32(x))
+			}
+		}
+	}
 	build := map[string]func(s stream, theta float32) []e4Rec{
 		"embeddings only (top 2)": func(s stream, th float32) []e4Rec {
 			r := runs[s.idx]
