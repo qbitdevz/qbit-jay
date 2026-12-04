@@ -82,6 +82,7 @@ var (
 	semanticBusy        = 200 * time.Millisecond // longer than this waiting for a writer is contention
 	semanticMinPause    = 5 * time.Millisecond
 	semanticMaxTouched  = 4096             // memories a wake-up may name before the worker scans instead
+	semanticSyncFault   func() error       // test seam: makes the index refresh fail
 	semanticHook        func(event string) // test seam: "housekeeping" and "sync", the heavy steps
 	semanticRetry       = 2 * time.Second  // after a pass that stopped on a busy database
 )
@@ -115,7 +116,9 @@ type semanticRuntime struct {
 	fresh    []freshRow
 	known    map[int64]struct{}
 	dirty    bool
-	warn     sync.Once // the cap on the index, said once
+	// syncFailed asks the loop to back off after an index refresh that failed.
+	syncFailed bool
+	warn       sync.Once // the cap on the index, said once
 }
 
 type embHolder struct{ e Embedder }
@@ -282,6 +285,9 @@ func (r *semanticRuntime) run() {
 			}
 		} else {
 			r.appendIndex(conn, emb)
+		}
+		if r.syncFailed {
+			r.syncFailed, retry = false, true // back off: the refresh is redone on the next pass
 		}
 		if tidy {
 			full = false // a failed housekeeping is tried again on the next pass
@@ -470,7 +476,18 @@ func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool)
 	if semanticHook != nil {
 		semanticHook("sync")
 	}
-	r.fresh, r.dirty = nil, false
+	// Until the new index is stored nothing is forgotten: the vectors written
+	// since the last refresh stay in r.fresh, and a failure leaves the index
+	// marked for another full refresh and asks the loop to back off.
+	failed := func() bool {
+		r.dirty, r.syncFailed = true, true
+		return false
+	}
+	if semanticSyncFault != nil {
+		if err := semanticSyncFault(); err != nil {
+			return failed()
+		}
+	}
 	old := r.index.Load()
 	oldAt := map[int64]int{}
 	if old != nil {
@@ -483,23 +500,23 @@ func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool)
 		WHERE o.deleted_at IS NULL AND v.model = ? ORDER BY v.observation_id DESC LIMIT ?`, emb.ID(), semanticMaxVectors+1)
 	if err != nil {
 		if r.ctx.Err() == nil {
-			semanticLogf("[qbit-jay] semantic search: refreshing the index failed: %v", err)
+			r.s.tierLog.recordAs("semantic search", fmt.Errorf("refreshing the index: %w", err))
 		}
-		return false
+		return failed()
 	}
 	var entries []vecEntry
 	for rs.Next() {
 		var e vecEntry
 		if err := rs.Scan(&e.id, &e.version, &e.project, &e.scope, &e.org, &e.typ); err != nil {
 			_ = rs.Close()
-			return false
+			return failed()
 		}
 		entries = append(entries, e)
 	}
 	err = rs.Err()
 	_ = rs.Close()
 	if err != nil {
-		return false
+		return failed()
 	}
 	if len(entries) > semanticMaxVectors {
 		entries = entries[:semanticMaxVectors]
@@ -521,9 +538,9 @@ func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool)
 	fresh, bad, err := r.loadVectors(conn, need, dim)
 	if err != nil {
 		if r.ctx.Err() == nil {
-			semanticLogf("[qbit-jay] semantic search: reading vectors failed: %v", err)
+			r.s.tierLog.recordAs("semantic search", fmt.Errorf("reading vectors: %w", err))
 		}
-		return false
+		return failed()
 	}
 	for _, e := range entries {
 		switch {
@@ -539,15 +556,18 @@ func (r *semanticRuntime) syncIndex(conn *sql.Conn, emb Embedder) (cleared bool)
 			}
 		}
 	}
-	if len(bad) > 0 {
-		r.clearBad(conn, emb.ID(), bad)
+	r.fresh, r.dirty = nil, false
+	cleared = len(bad) > 0
+	if cleared && !r.clearBad(conn, emb.ID(), bad) {
+		// Not at once: after the backoff, with another refresh.
+		cleared, r.dirty, r.syncFailed = false, true, true
 	}
 	r.index.Store(next)
 	r.known = make(map[int64]struct{}, len(next.entries))
 	for _, e := range next.entries {
 		r.known[e.id] = struct{}{}
 	}
-	return len(bad) > 0
+	return cleared
 }
 
 type freshRow struct {
@@ -623,16 +643,20 @@ func (r *semanticRuntime) loadVectors(conn *sql.Conn, ids []int64, dim int) (map
 
 // clearBad deletes the rows of the side table that claim this model but hold no
 // vector of it, so that the next pass embeds them.
-func (r *semanticRuntime) clearBad(conn *sql.Conn, modelID string, bad map[int64]bool) {
+func (r *semanticRuntime) clearBad(conn *sql.Conn, modelID string, bad map[int64]bool) bool {
 	ids := make([]int64, 0, len(bad))
 	for id := range bad {
 		ids = append(ids, id)
 	}
 	in, args := inList(ids)
 	args = append(args, modelID)
-	if _, err := conn.ExecContext(r.ctx, `DELETE FROM semantic_vectors WHERE observation_id IN `+in+` AND model = ?`, args...); err != nil && r.ctx.Err() == nil {
-		semanticLogf("[qbit-jay] semantic search: clearing damaged vectors failed: %v", err)
+	if _, err := conn.ExecContext(r.ctx, `DELETE FROM semantic_vectors WHERE observation_id IN `+in+` AND model = ?`, args...); err != nil {
+		if r.ctx.Err() == nil {
+			r.s.tierLog.recordAs("semantic search", fmt.Errorf("clearing damaged vectors: %w", err))
+		}
+		return false
 	}
+	return true
 }
 
 // ─── search ──────────────────────────────────────────────────────────────────
