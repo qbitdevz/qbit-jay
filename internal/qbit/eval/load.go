@@ -48,7 +48,9 @@ func Open(dir string) (*Loaded, error) {
 	// measures the save with the duplicate handling. Upstream has no such field.
 	e4SetSaveDedupe(&cfg)
 	// M4 T6: the product's opt-in semantic search (QBIT_JAY_SEMANTIC=auto); a no-op on upstream.
-	m4SetSemantic(&cfg)
+	if err := m4SetSemantic(&cfg); err != nil {
+		return nil, err
+	}
 	if n, err := strconv.Atoi(os.Getenv("QBIT_JAY_EVAL_EXPAND_BELOW")); err == nil {
 		cfg.SearchExpandBelow = n
 	}

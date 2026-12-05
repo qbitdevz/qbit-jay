@@ -111,3 +111,18 @@ func TestM4T6FloorSweep(t *testing.T) {
 		_ = auto.Close()
 	}
 }
+
+// A floor that does not parse fails the evaluation instead of being ignored.
+func TestM4FloorValueMustParse(t *testing.T) {
+	t.Setenv("QBIT_JAY_SEMANTIC", "auto")
+	t.Setenv("QBIT_JAY_M4_FLOOR", "0,45")
+	var cfg store.Config
+	err := m4SetSemantic(&cfg)
+	if err == nil || !strings.Contains(err.Error(), "0,45") {
+		t.Fatalf("m4SetSemantic = %v, want an error naming the value", err)
+	}
+	t.Setenv("QBIT_JAY_M4_FLOOR", "0.45")
+	if err := m4SetSemantic(&cfg); err != nil || cfg.SemanticMinCosine != 0.45 {
+		t.Fatalf("0.45: %v %v", err, cfg.SemanticMinCosine)
+	}
+}

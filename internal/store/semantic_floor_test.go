@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-
 // The append fills free slots with the nearest memories however weak; a
 // minimum cosine keeps out hits that are not about the query.
 func TestSemanticFloorKeepsOutUnrelatedHits(t *testing.T) {
@@ -33,5 +32,34 @@ func TestSemanticFloorDefaultIsSet(t *testing.T) {
 	}
 	if got := (&Store{}).semanticFloor(); got != semanticMinCosine {
 		t.Fatalf("unset config floor = %v, want the default %v", got, semanticMinCosine)
+	}
+}
+
+// The floor applies on the one-shot path too (no worker, no index: the vectors
+// are scored straight from the database).
+func TestSemanticFloorAppliesToTheOneShotScan(t *testing.T) {
+	e := newSemEnv(t)
+	server, m := seedSemantic(t, e)
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := e.open(t, SemanticAuto, false)
+	if s.sem == nil || s.sem.background {
+		t.Fatal("expected a one-shot runtime")
+	}
+	s.cfg.SemanticMinCosine = 0.5 // the cache memories are near "invalidar", the rest are not
+	got, err := s.SearchContext(context.Background(), "invalidar", SearchOptions{Project: "proj", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[int64]bool{}
+	for _, r := range got {
+		have[r.ID] = true
+	}
+	if !have[m["literal"]] || !have[m["english"]] || !have[m["spanish2"]] {
+		t.Fatalf("a hit above the floor is missing: %v", ids(got))
+	}
+	if have[m["retry"]] || have[m["db"]] {
+		t.Fatalf("a hit below the floor was appended: %v", ids(got))
 	}
 }

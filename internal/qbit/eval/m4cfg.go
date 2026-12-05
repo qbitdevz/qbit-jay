@@ -4,6 +4,7 @@ package eval
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"reflect"
 	"strconv"
@@ -27,14 +28,14 @@ func m4SemanticOn() bool {
 }
 
 // m4SetSemantic applies QBIT_JAY_SEMANTIC to the store config when the tree has it.
-func m4SetSemantic(cfg *store.Config) {
+func m4SetSemantic(cfg *store.Config) error {
 	if !m4SemanticOn() {
-		return
+		return nil
 	}
 	v := reflect.ValueOf(cfg).Elem()
 	mode := v.FieldByName("Semantic")
 	if !mode.IsValid() {
-		return
+		return nil
 	}
 	mode.SetString("auto")
 	v.FieldByName("SemanticDir").SetString(os.Getenv("QBIT_JAY_SEMANTIC_DIR"))
@@ -43,11 +44,14 @@ func m4SetSemantic(cfg *store.Config) {
 	// chose the floor, on E2 dev only); unset leaves the product's default.
 	if raw := strings.TrimSpace(os.Getenv("QBIT_JAY_M4_FLOOR")); raw != "" {
 		if f := v.FieldByName("SemanticMinCosine"); f.IsValid() {
-			if x, err := strconv.ParseFloat(raw, 64); err == nil {
-				f.SetFloat(x)
+			x, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				return fmt.Errorf("QBIT_JAY_M4_FLOOR=%q is not a number", raw)
 			}
+			f.SetFloat(x)
 		}
 	}
+	return nil
 }
 
 // m4MatchOf reads the Match marker of a search result (fork only; "" upstream).
