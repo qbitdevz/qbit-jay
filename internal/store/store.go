@@ -237,7 +237,8 @@ type SearchResult struct {
 	Observation
 	Rank float64 `json:"rank"`
 	// Match is empty for a result of the query as written, "expanded" or
-	// "approximate" for one that only the query expansion found (M4.1).
+	// "approximate" for one that only the query expansion found (M4.1), and
+	// "semantic" for one found by meaning (M4, opt-in).
 	Match string `json:"match,omitempty"`
 }
 
@@ -259,7 +260,8 @@ type SearchPreviewResult struct {
 	CreatedAt   string  `json:"created_at"`
 	Rank        float64 `json:"rank"`
 	// Match is empty for a result of the query as written, "expanded" or
-	// "approximate" for one that only the query expansion found (M4.1).
+	// "approximate" for one that only the query expansion found (M4.1), and
+	// "semantic" for one found by meaning (M4, opt-in).
 	Match string `json:"match,omitempty"`
 }
 
@@ -918,6 +920,21 @@ type Config struct {
 	// save_dedupe.go). The zero value is off; qbit-jay's commands select auto
 	// only with QBIT_JAY_SAVE_DEDUPE=auto.
 	SaveDedupe SaveDedupeMode
+	// Semantic selects the opt-in semantic search (see semantic_mode.go). The
+	// zero value is off; qbit-jay's commands select auto only with
+	// QBIT_JAY_SEMANTIC=auto.
+	Semantic SemanticMode
+	// SemanticDir is the directory of the installed embedding model; it is read
+	// only when Semantic is auto.
+	SemanticDir string
+	// SemanticBackground starts the background embedder (new and changed
+	// memories, then the backfill of the existing ones). Only the long-running
+	// servers set it; a one-shot search loads the model, searches and exits.
+	SemanticBackground bool
+	// SemanticMinCosine is the weakest cosine an appended semantic hit may have:
+	// 0 uses the built-in floor, a negative value turns the floor off (the
+	// evaluation sweeps it).
+	SemanticMinCosine float64
 }
 
 func DefaultConfig() (Config, error) {
@@ -977,9 +994,10 @@ type Store struct {
 	readinessDB             *sql.DB
 	twins                   twinCache // words of the recent memories, for the twin candidates of a save (M9 T4)
 
-	dbPath  string         // the exact database file this store opened; the compactor opens the same one
-	tierLog tierFailureLog // failing expansion tiers, logged once per class and interval (search_expand_log.go)
-	fts     *ftsCompactor  // always set by New; schedules runs only when cfg.FTSCompact is auto
+	dbPath  string           // the exact database file this store opened; the compactor opens the same one
+	sem     *semanticRuntime // opt-in semantic search; nil when off or no model is installed (semantic.go)
+	tierLog tierFailureLog   // failing expansion tiers, logged once per class and interval (search_expand_log.go)
+	fts     *ftsCompactor    // always set by New; schedules runs only when cfg.FTSCompact is auto
 
 	repairMu        sync.Mutex
 	repairDone      bool
@@ -1260,10 +1278,12 @@ func newStoreWithStartupContext(ctx context.Context, cfg Config, ownedStartup bo
 	succeeded = true
 	trace.Mark("store-ready")
 	s.startFTSCompaction()
+	s.startSemantic()
 	return s, nil
 }
 
 func (s *Store) Close() error {
+	s.stopSemantic()
 	s.stopFTSCompaction()
 	s.compatibilityClosed.Store(true)
 	if s.readinessDB != nil {
@@ -4732,7 +4752,11 @@ func (s *Store) AddObservationWithResult(p AddObservationParams) (AddObservation
 	if err != nil {
 		return AddObservationResult{}, err
 	}
-	return s.addPreparedObservation(p, title, content)
+	result, err := s.addPreparedObservation(p, title, content)
+	if err == nil {
+		s.semanticKick(result.ID)
+	}
+	return result, err
 }
 
 func (s *Store) addPreparedObservation(p AddObservationParams, title, content string) (AddObservationResult, error) {
@@ -5972,6 +5996,7 @@ func (s *Store) updateObservation(id int64, p UpdateObservationParams, expected 
 	if err != nil {
 		return nil, err
 	}
+	s.semanticKick(id)
 	return updated, nil
 }
 
@@ -6582,6 +6607,17 @@ func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOpti
 			}
 		}
 	}
+	// M4 S9 (opt-in): fill what is left up to the limit by meaning, behind
+	// everything above. Off, or with no model, this returns results as they are.
+	results, err = appendSemantic(ctx, s, query, opts, limit, results,
+		func(r SearchResult) int64 { return r.ID },
+		func(r *SearchResult, m string) { r.Match = m },
+		func(ids []int64, f semanticFilter) ([]SearchResult, error) {
+			return s.fetchSemanticObservations(ctx, ids, f)
+		})
+	if err != nil {
+		return nil, err
+	}
 	return results, nil
 }
 
@@ -6738,6 +6774,16 @@ func (s *Store) SearchPreviewsContext(ctx context.Context, query string, opts Se
 				return nil, err
 			}
 		}
+	}
+	// M4 S9 (opt-in), as in SearchContext.
+	results, err = appendSemantic(ctx, s, query, opts, limit, results,
+		func(r SearchPreviewResult) int64 { return r.ID },
+		func(r *SearchPreviewResult, m string) { r.Match = m },
+		func(ids []int64, f semanticFilter) ([]SearchPreviewResult, error) {
+			return s.fetchSemanticPreviews(ctx, ids, f)
+		})
+	if err != nil {
+		return nil, err
 	}
 	return results, nil
 }

@@ -492,6 +492,7 @@ Empieza cuando haya al menos 2–4 semanas de telemetría real del usuario.
 - Restricciones de la opción 2: sin CGO por defecto; el modelo multilingüe no puede inflar el binario (descarga opcional bajo demanda o modelo estático pequeño tipo model2vec, a evaluar con un spike); calcular embeddings en segundo plano sin bloquear `mem_save`.
 - **Antes de construir la opción 2**, revisar si upstream ya está implementándola en esas columnas y alinearse con su diseño para no chocar.
 - Aceptación: en el evaluador de búsqueda con consultas reales en español e inglés, recall@5 +10 puntos o más; latencia y tamaño dentro de los gates.
+- **Nota del 2026-12-04 (L9 de `odd/tasks/qbit-jay-m4-semantic.md`):** los vectores no se guardan en las columnas reservadas `embedding` / `embedding_model`, sino en una tabla aparte (`semantic_vectors`). Guardarlos en la fila de la memoria hacía más lentos búsqueda, contexto y guardado aun con la búsqueda semántica apagada (T6). Las columnas reservadas quedan sin escribir, compatibles con Engram.
 
 **M5. Aviso de memorias posiblemente obsoletas** (H7; confirmada por el usuario, Q5)
 

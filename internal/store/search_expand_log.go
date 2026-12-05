@@ -88,8 +88,16 @@ type tierFailureLog struct {
 }
 
 // record logs err unless its class was logged less than tierLogInterval ago.
-func (l *tierFailureLog) record(err error) {
+func (l *tierFailureLog) record(err error) { l.recordAs("search expansion tier", err) }
+
+// recordAs is record for another source of search-side failures (the semantic
+// worker and append), named by label: the same bounded log, one line per label
+// and class per interval.
+func (l *tierFailureLog) recordAs(label string, err error) {
 	class := classifyTierError(err)
+	if label != "search expansion tier" {
+		class = label + "/" + class
+	}
 	l.mu.Lock()
 	now := time.Now()
 	if l.now != nil {
@@ -115,5 +123,5 @@ func (l *tierFailureLog) record(err error) {
 	if suppressed > 0 {
 		extra = fmt.Sprintf("; %d similar failures suppressed since the last line", suppressed)
 	}
-	log.Printf("[store] search expansion tier failed (class %s%s): %s", class, extra, sanitizeTierError(err))
+	log.Printf("[store] %s failed (class %s%s): %s", label, class, extra, sanitizeTierError(err))
 }

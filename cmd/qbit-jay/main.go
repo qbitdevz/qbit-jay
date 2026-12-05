@@ -819,6 +819,7 @@ func main() {
 	cfg = applyFTSCompactEnv(cfg, os.Args[1])
 	cfg = applySearchExpandEnv(cfg)
 	cfg = applySaveDedupeEnv(cfg)
+	cfg = applySemanticEnv(cfg, os.Args[1])
 
 	if os.Args[1] == "instance-id" {
 		id, err := store.EnsureInstanceID(cfg.DataDir)
@@ -903,6 +904,8 @@ func main() {
 		cmdStats(cfg)
 	case "telemetry":
 		cmdTelemetry(cfg)
+	case "semantic":
+		cmdSemantic(cfg)
 	case "export":
 		if _, err := cmdExport(cfg); err != nil {
 			fatal(err)
@@ -4328,6 +4331,12 @@ Commands:
   stats --telemetry  Summarize local usage telemetry (telemetry.db, never leaves this machine)
   telemetry clear [--yes]
                      Delete the local telemetry file; off with QBIT_JAY_TELEMETRY=off
+  semantic install [--force]
+                     Download the opt-in embedding model (potion-multilingual-128M, MIT,
+                     512 MB, pinned by sha256) into <data dir>/semantic; the only command
+                     that fetches it
+  semantic status [--verify]
+                     Show whether QBIT_JAY_SEMANTIC is on and the model installed
   export [file] [--project PROJECT|--all]
                      Export memories to JSON (default: engram-export.json)
   import <file>      Import memories from a JSON export file
@@ -4384,6 +4393,8 @@ Environment:
   QBIT_JAY_DATA_DIR  qbit-jay data directory. Empty or whitespace-only values use the
                      platform default; nonblank values are used as provided (default: ~/.qbit-jay)
   QBIT_JAY_PORT    Override HTTP server port (default: 7437)
+  QBIT_JAY_SEMANTIC  off (default) or auto: with the model installed (semantic install), mem_search
+                     appends results found by meaning, marked match: semantic, behind the usual ones
   QBIT_JAY_TELEMETRY  Local-only usage telemetry in <data dir>/telemetry.db; off, 0 or false disables it (default: on)
   QBIT_JAY_PROJECT Process-level default project override, applied by every entry point
                      with one precedence rule: explicit request project (qbit-jay save --project,

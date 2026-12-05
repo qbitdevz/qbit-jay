@@ -26,6 +26,7 @@ func TestM11Measure(t *testing.T) {
 	round, _ := strconv.Atoi(os.Getenv("QBIT_JAY_M11_ROUND"))
 	for _, size := range sizesFromEnv(t) {
 		l, c, openMs, prepMs := m11Copy(t, root, size)
+		waitMs := float64(m4WaitSemantic(t, l).Microseconds()) / 1000
 		res := M11Result{Label: label, Commit: os.Getenv("QBIT_JAY_EVAL_COMMIT"), Size: size, Round: round, OpenMs: openMs,
 			DBBytes: l.DBBytes(), Counters: map[string]float64{"prepare_ms": prepMs}}
 		if cs := m11LastCompaction; cs.Steps > 0 {
@@ -35,8 +36,12 @@ func TestM11Measure(t *testing.T) {
 			res.Counters["compact_steps"] = float64(cs.Steps)
 		}
 		m11LastCompaction = compactStats{}
+		if m4SemanticOn() {
+			res.Counters["semantic_ready_ms"] = waitMs
+		}
 		ops, err := RunM11(l, c, m11SizesFromEnv(t), profiler(t, os.Getenv("QBIT_JAY_M11_PROF"), fmt.Sprintf("%s-n%d", label, size)))
 		res.Ops = ops
+		res.Counters["rss_kb"], res.Counters["hwm_kb"] = m4ProcMem()
 		printOps(t, label, size, ops)
 		// The result is written even when a call failed (it carries the error
 		// counts), and a failed size does not skip the next ones; the test
