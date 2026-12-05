@@ -16,3 +16,6 @@ internal/store/testdata/migrate_copy_upgraded_provenance.json text eol=lf
 internal/setup/plugins/pi/runtime-contract.json text eol=lf
 # Embedded and hashed data: TestVocabIsTheMeasuredOne pins the SHA-256 of the vocabulary bytes.
 internal/qbit/queryexpand/vocab_es_en.txt text eol=lf
+# The fake model fixture is compared and hashed byte for byte (TestFakeModelTestdata).
+internal/qbit/semantic/testdata/fake-model/*.json text eol=lf
+internal/qbit/semantic/testdata/fake-model/*.safetensors binary

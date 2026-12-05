@@ -1,3 +1,5 @@
+//go:build realmodel
+
 package semantic_test
 
 import (
